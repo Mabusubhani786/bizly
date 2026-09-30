@@ -1,2 +1,60 @@
-# bizly
-Bizly is a mobile-first, multi-tenant web app that lets vendors of any size take dine-in and take-away orders, manage inventory, and track sales analytics, without any online payment processing.
+# Bizly
+
+*Run your business, the easy way.*
+
+Bizly is a mobile-first, multi-tenant web app that lets independent vendors — from a
+single street stall to a multi-location enterprise — take dine-in and take-away
+orders, manage inventory, and track sales analytics.
+
+**Payments are recorded, not processed.** There is no payment gateway, no online
+checkout, and no card/UPI/wallet handling. Staff record how an order was settled
+(e.g. cash) after the customer pays outside the platform.
+
+Full product scope: [`proj_prd/Bizly_Product_Requirements_Specification.md`](proj_prd/Bizly_Product_Requirements_Specification.md)
+
+## Roles
+
+| Role | What they do |
+|---|---|
+| **Super Admin** | Onboards vendors, manages plans, monitors platform health. Never sees vendor business data. |
+| **Vendor Owner** | Full control of their tenant: settings, staff, catalog, pricing, orders, inventory, analytics. |
+| **Vendor Staff** | Takes orders within owner-set permissions (discount cap, revenue visibility). |
+
+Tenant data is strictly isolated. Accounts are soft-deleted with 30-day retention.
+
+## Stack
+
+**Backend** — Node + TypeScript, Fastify, MongoDB (Mongoose), JWT auth (hand-rolled
+HS256, refresh-token rotation), bcryptjs.
+
+**Frontend** — Vite, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, TanStack Router.
+
+## Getting started
+
+Two terminals.
+
+**Backend** (port 4000):
+```bash
+cd backend
+npm install
+cp .env.example .env   # then fill in values
+npm run dev
+```
+
+**Frontend**:
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## Layout
+
+```
+backend/    Fastify API (auth, users, roles)
+frontend/   Vite + React web app
+proj_prd/   Product Requirements Specification
+```
+
+> **Working name.** "Bizly" has not been cleared for trademark, domain, or app-store
+> availability. See OQ-01 in the PRD.
