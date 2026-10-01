@@ -13,7 +13,7 @@ export const parentDbName = (() => {
   return fromUri || process.env.DB_NAME || "bizly";
 })();
 
-/** Every client database is `<parent>_client_<customerId>`. */
+/** Every client database is `<parent>_client_<customer_code>`. */
 export const clientDbPrefix = `${parentDbName}_client_`;
 
 const buildMongoUri = () => {

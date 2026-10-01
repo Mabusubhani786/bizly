@@ -1,10 +1,16 @@
+import { useEffect, useState } from "react"
 import {
   Link,
   Outlet,
   createFileRoute,
+  redirect,
+  useNavigate,
   useRouterState,
 } from "@tanstack/react-router"
 import { menuItems } from "@/config/menu"
+import { ensureSession, getUserById, logout } from "@/lib/api"
+import { describeInstant, readSession, signInPath } from "@/lib/session"
+import type { User } from "@/lib/types"
 import {
   Sidebar,
   SidebarContent,
@@ -25,11 +31,22 @@ import {
 } from "@/components/ui/sidebar"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 export const Route = createFileRoute("/__mainLayout")({
   component: RouteComponent,
+  // The app is only reachable with a live session. `ensureSession` rather than a
+  // plain read, so an access token that aged out while the tab was closed is
+  // refreshed here instead of bouncing the user out of a week-old login.
+  //
+  // Only a *dead refresh token* redirects. The access token is short-lived by
+  // design (1h against a 7d refresh), so treating an expired access token as
+  // signed-out would throw people out every hour.
+  beforeLoad: async () => {
+    if (!(await ensureSession())) throw redirect({ to: signInPath() })
+  },
 })
 
 function RouteComponent() {
@@ -53,6 +70,68 @@ function AppSidebar() {
     select: (state) => state.location.pathname,
   })
   const { state } = useSidebar()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  // Read once: `beforeLoad` has already guaranteed a live session by the time
+  // this renders, and a refresh can move the clock under us mid-render.
+  // ponytail: no subscription or interval — the label refreshes on navigation.
+  // Add one if the countdown ever needs to tick live.
+  const [session] = useState(() => readSession())
+  const [user, setUser] = useState<User | null>(null)
+
+  // Fetch the signed-in user by the id in the session (taken from the token's
+  // `sub`) so the footer shows a real name and role instead of placeholders.
+  //
+  // `role_name` is display only — the server authorises on `role_code`. Failures
+  // are swallowed on purpose: a sidebar is not worth an error boundary, and the
+  // footer falls back to the token's own claims.
+  useEffect(() => {
+    const userId = session?.user_id
+    if (!userId) return
+
+    let cancelled = false
+    getUserById(userId)
+      .then((record) => {
+        if (!cancelled) setUser(record)
+      })
+      .catch(() => {
+        if (!cancelled) setUser(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+    // Re-fetch when the id changes, not on every render — `session` is captured
+    // once above, so this runs once per mount.
+  }, [session?.user_id])
+
+  // Prefer the fetched record; fall back to the token's own claims so the footer
+  // shows the right person immediately rather than "User" for a few hundred ms.
+  const claims = (session?.decode_token.user_data ?? {}) as Partial<User>
+  const name =
+    [user?.first_name, user?.last_name].filter(Boolean).join(" ") ||
+    [claims.first_name, claims.last_name].filter(Boolean).join(" ") ||
+    user?.user_name ||
+    claims.user_name ||
+    "User"
+  const email = user?.email ?? claims.email ?? ""
+  // `role_name` is the label joined from `role_id`; older users have no role_id,
+  // so fall back to the raw code rather than showing nothing.
+  const role = user?.role_name ?? claims.role_name ?? user?.role_code ?? claims.role_code ?? ""
+  const initial = name.trim().charAt(0).toUpperCase() || "U"
+
+  const onLogout = async () => {    setBusy(true)
+    // Read the tenant BEFORE logout clears storage — this is the only moment it
+    // is available, and the sign-in URL is built from it.
+    const path = signInPath()
+    try {
+      await logout()
+    } finally {
+      // Navigate even if revoke threw: `logout` wipes storage either way, so
+      // staying put would leave a signed-in-looking app with no session.
+      await navigate({ to: path })
+    }
+  }
 
   return (
     <Sidebar collapsible="icon">
@@ -117,13 +196,15 @@ function AppSidebar() {
               >
                 <Avatar size="sm">
                   <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">
-                    U
+                    {initial}
                   </AvatarFallback>
                 </Avatar>
                 {state === "expanded" && (
                   <div className="flex flex-col gap-0.5 leading-none">
-                    <span className="font-semibold">User</span>
-                    <span className="text-xs text-muted-foreground">user@email.com</span>
+                    <span className="truncate font-semibold">{name}</span>
+                    {role && (
+                      <span className="truncate text-xs text-muted-foreground">{role}</span>
+                    )}
                   </div>
                 )}
               </PopoverTrigger>
@@ -132,25 +213,47 @@ function AppSidebar() {
                   <div className="flex items-center gap-2 rounded-md p-2 hover:bg-sidebar-accent">
                     <Avatar size="sm">
                       <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">
-                        U
+                        {initial}
                       </AvatarFallback>
                     </Avatar>
-                    <div className="flex flex-col gap-0.5 leading-none">
-                      <span className="font-semibold">User</span>
-                      <span className="text-xs text-muted-foreground">user@email.com</span>
+                    <div className="flex min-w-0 flex-col gap-0.5 leading-none">
+                      <span className="truncate font-semibold">{name}</span>
+                      {role && (
+                        <span className="truncate text-xs text-muted-foreground">{role}</span>
+                      )}
+                      {email && (
+                        <span className="truncate text-xs text-muted-foreground">{email}</span>
+                      )}
                     </div>
                   </div>
                   <div className="h-px bg-border" />
-                  <button className="flex items-center gap-2 rounded-md p-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent">
+                  <Button
+                    variant="ghost"
+                    className="h-auto w-full justify-start p-2 text-sm font-normal text-sidebar-foreground hover:bg-sidebar-accent"
+                  >
                     Profile
-                  </button>
-                  <button className="flex items-center gap-2 rounded-md p-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent">
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="h-auto w-full justify-start p-2 text-sm font-normal text-sidebar-foreground hover:bg-sidebar-accent"
+                  >
                     Settings
-                  </button>
+                  </Button>
                   <div className="h-px bg-border" />
-                  <button className="flex items-center gap-2 rounded-md p-2 text-sm text-destructive hover:bg-destructive/10">
-                    Log out
-                  </button>
+                  {/* Expiry on the user's own clock, from the stored zone. */}
+                  {session && (
+                    <p className="px-2 text-xs text-muted-foreground">
+                      Session expires {describeInstant(session.access_expires_at, session).local}
+                    </p>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="h-auto w-full justify-start p-2 text-sm font-normal text-destructive hover:bg-destructive/10"
+                    disabled={busy}
+                    onClick={onLogout}
+                  >
+                    {busy ? "Signing out…" : "Log out"}
+                  </Button>
                 </div>
               </PopoverContent>
             </Popover>

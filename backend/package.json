@@ -11,7 +11,7 @@
     "db:setup": "npm run db:schema && npm run db:post-install",
     "db:docs": "tsx src/db/schema-docs.ts",
     "db:reset": "tsx src/db/reset.ts",
-    "db:fresh": "npm run db:reset && npm run db:schema && npm run db:post-install",
+    "db:fresh": "npm run db:reset -- --force && npm run db:schema && npm run db:post-install",
     "dev": "nodemon --watch index.ts --watch src --ext ts --exec \"tsx index.ts\"",
     "start": "nodemon --watch index.ts --watch src --ext ts --exec \"tsx index.ts\""
   },
@@ -20,6 +20,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@fastify/cors": "^11.3.0",
     "bcryptjs": "^3.0.3",
     "dotenv": "^16.3.1",
     "fastify": "^5.8.4",

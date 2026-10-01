@@ -147,7 +147,7 @@ database per client.
 | Database | Contains | Purpose |
 |---|---|---|
 | \`bizly\` (parent) | ${parent.length} collections | Platform-level records only: tenants, logins, roles, subscriptions, audit trail. Nothing a single vendor owns. |
-| \`bizly_client_<customerId>\` | ${client.length} collections | Everything one vendor owns — their catalog, orders and stock. One database per customer, created on onboarding. |
+| \`bizly_client_<customer_code>\` | ${client.length} collections | Everything one vendor owns — their catalog, orders and stock. One database per customer, created on onboarding. |
 
 The split exists so a client database can be dropped or restored whole, and so
 vendor data is never mixed with platform data.
@@ -166,7 +166,7 @@ ${section(
 ---
 ${section(
   `Client databases — ${client.length} collections`,
-  `Lives in \`bizly_client_<customerId>\`. Every one of these is owned by exactly one client, so there is **no \`customer\` collection here** — the tenant record lives in the parent database.`,
+  `Lives in \`bizly_client_<customer_code>\`. Every one of these is owned by exactly one client, so there is **no \`customer\` collection here** — the tenant record lives in the parent database.`,
   client
 )}
 ## Commands

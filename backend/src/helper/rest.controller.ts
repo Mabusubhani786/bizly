@@ -1,8 +1,14 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import mongoose, { type Model } from "mongoose";
 import {
+  buildPagination,
+  errorMessage,
   formatFailResponse,
   formatSuccessResponse,
+  omitPageParams,
+  parsePage,
+  successMessage,
+  type Action,
 } from "@/helper/response-formatter.ts";
 
 type SaveOperation = "create" | "update";
@@ -50,8 +56,11 @@ export default abstract class RestController<
   protected readonly lookupID: string;
   protected readonly searchAble: boolean;
   protected readonly orderBy: string | undefined;
-  private static readonly DEFAULT_PAGE = 1;
-  private static readonly DEFAULT_PAGE_COUNT = 10;
+
+  /** Wording derived from tableName, so every subclass stays consistent. */
+  protected msg(action: Action): string {
+    return successMessage(this.tableName, action);
+  }
 
   protected abstract readonly model: Model<any>;
 
@@ -79,6 +88,19 @@ export default abstract class RestController<
     return response;
   }
 
+  /**
+   * Runs on records returned by getAll/getById, after the query has resolved.
+   * For controllers that enrich reads with a second lookup (e.g. User resolving
+   * `role_name` from `role_id`). Default is a pass-through, so controllers that
+   * do not need it stay unchanged.
+   */
+  protected async postFind(
+    records: unknown[],
+    _request: FastifyRequest
+  ): Promise<unknown[]> {
+    return records;
+  }
+
   protected getSearchFields(): string[] {
     return [];
   }
@@ -99,7 +121,7 @@ export default abstract class RestController<
       return reply.code(201).send(
         formatSuccessResponse({
           data: response,
-          message: "Created successfully",
+          message: this.msg("created"),
           pagination: {
             count: 1,
             current_page: 1,
@@ -114,24 +136,25 @@ export default abstract class RestController<
   public readonly getAll = async (request: FastifyRequest, reply: FastifyReply) => {
     return this.withErrorHandling(reply, async () => {
       const query = this.buildSearchQuery(request);
-      const { page, pageCount, hasPagination } = this.getPaginationOptions(request);
+      const pageReq = parsePage(request.query as Record<string, unknown>);
+      const { page, limit: pageCount, skip, requested: hasPagination } = pageReq;
       const queryBuilder = this.model.find(query).lean();
 
       if (hasPagination) {
-        queryBuilder.skip((page - 1) * pageCount).limit(pageCount);
+        queryBuilder.skip(skip).limit(pageCount);
       }
 
       if (this.orderBy) {
         queryBuilder.sort(this.orderBy);
       }
 
-      const records = await queryBuilder.exec();
+      const records = await this.postFind(await queryBuilder.exec(), request);
 
       if (!hasPagination) {
         return reply.send(
           formatSuccessResponse({
             data: records,
-            message: "Fetched successfully",
+            message: this.msg("fetched"),
             totalRecordCount: records.length,
             keyValue: this.extractKeyValueFilters(request),
           })
@@ -139,18 +162,13 @@ export default abstract class RestController<
       }
 
       const totalCount = await this.model.countDocuments(query).exec();
-      const totalPageCount = totalCount > 0 ? Math.ceil(totalCount / pageCount) : 0;
+
 
       return reply.send(
         formatSuccessResponse({
           data: records,
-          message: "Fetched successfully",
-          pagination: {
-            count: pageCount,
-            current_page: page,
-            total_page_count: totalPageCount,
-            total_record_count: totalCount,
-          },
+          message: this.msg("fetched"),
+          pagination: buildPagination(pageReq, totalCount),
         })
       );
     });
@@ -176,8 +194,8 @@ export default abstract class RestController<
 
       return reply.send(
         formatSuccessResponse({
-          data: record,
-          message: "Fetched successfully",
+          data: (await this.postFind([record], request))[0],
+          message: this.msg("fetched"),
           pagination: {
             count: 1,
             current_page: 1,
@@ -220,7 +238,7 @@ export default abstract class RestController<
       return reply.send(
         formatSuccessResponse({
           data: response,
-          message: "Updated successfully",
+          message: this.msg("updated"),
           pagination: {
             count: 1,
             current_page: 1,
@@ -253,7 +271,7 @@ export default abstract class RestController<
       return reply.send(
         formatSuccessResponse({
           data: { success: true, [this.lookupID]: lookupValue },
-          message: "Deleted successfully",
+          message: this.msg("deleted"),
           pagination: {
             count: 1,
             current_page: 1,
@@ -277,15 +295,12 @@ export default abstract class RestController<
   }
 
   private buildSearchQuery(request: FastifyRequest): Record<string, unknown> {
-    const query = this.normalizeQueryFilters(
-      request.query as Record<string, unknown>
+    const query = omitPageParams(
+      this.normalizeQueryFilters(request.query as Record<string, unknown>)
     );
     const idParam = query.id;
     delete query.id;
     delete query.q;
-    delete query.page;
-    delete query.page_count;
-    delete query.limit;
 
     const queryParts: Record<string, unknown>[] = [];
     if (Object.keys(query).length > 0) {
@@ -407,40 +422,13 @@ export default abstract class RestController<
     return { $and: parts };
   }
 
-  private getPaginationOptions(request: FastifyRequest): {
-    page: number;
-    pageCount: number;
-    hasPagination: boolean;
-  } {
-    const requestQuery = request.query as Record<string, unknown>;
-    const hasPage = requestQuery.page !== undefined;
-    const hasPageCount =
-      requestQuery.page_count !== undefined || requestQuery.limit !== undefined;
-    const hasPagination = hasPage || hasPageCount;
-    const rawPage = Number(requestQuery.page);
-    const rawPageCount = Number(requestQuery.page_count ?? requestQuery.limit);
-
-    const page = Number.isInteger(rawPage) && rawPage > 0
-      ? rawPage
-      : RestController.DEFAULT_PAGE;
-    const pageCount =
-      Number.isInteger(rawPageCount) && rawPageCount > 0
-        ? rawPageCount
-        : RestController.DEFAULT_PAGE_COUNT;
-
-    return { page, pageCount, hasPagination };
-  }
-
   private extractKeyValueFilters(
     request: FastifyRequest
   ): Record<string, unknown> {
-    const query = this.normalizeQueryFilters(
-      request.query as Record<string, unknown>
+    const query = omitPageParams(
+      this.normalizeQueryFilters(request.query as Record<string, unknown>)
     );
 
-    delete query.page;
-    delete query.page_count;
-    delete query.limit;
     delete query.q;
 
     return query;
@@ -465,7 +453,7 @@ export default abstract class RestController<
       if (error instanceof mongoose.Error.ValidationError) {
         return reply.code(400).send(
           formatFailResponse({
-            message: "Validation failed",
+            message: errorMessage(this.tableName, "VALIDATION_FAILED"),
             data: [error.errors],
           })
         );
@@ -473,7 +461,7 @@ export default abstract class RestController<
 
       return reply.code(500).send(
         formatFailResponse({
-          message: "Internal server error",
+          message: errorMessage(this.tableName, "INTERNAL_ERROR"),
         })
       );
     }

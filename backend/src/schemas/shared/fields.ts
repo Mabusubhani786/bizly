@@ -85,7 +85,22 @@ export const softDeleteFields = () => ({
   deleted_by: { type: Schema.Types.ObjectId, ref: "User" },
 });
 
-/** Standard timestamp field names, matching the existing codebase convention. */
+/**
+ * Standard schema options, matching the existing codebase convention.
+ *
+ * `versionKey: false` drops Mongoose's `__v` field. Nothing in this codebase
+ * used it for optimistic concurrency (it was only ever filtered out of generated
+ * schema docs), so it was dead weight that leaked into every API response and
+ * into the `user_data` claim of every access token.
+ *
+ * Note: this only stops `__v` being written from now on. Documents written
+ * before this change still have the field stored, so it will keep appearing in
+ * reads until a one-time `$unset` migration runs against each collection.
+ *
+ * The name says "timestamps" but it now carries the version-key setting too;
+ * rename to `schemaOptions` if these options grow again.
+ */
 export const timestampOptions = {
   timestamps: { createdAt: "created_date", updatedAt: "updated_date" },
+  versionKey: false,
 } as const;

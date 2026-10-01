@@ -1,45 +1,65 @@
-import { Link, createFileRoute } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 
 export const Route = createFileRoute("/__authLayout/validate")({
   component: RouteComponent,
 })
 
+/**
+ * Email verification shell only — no verify/resend endpoint exists yet, so
+ * neither action is wired up.
+ *
+ * `autoComplete="one-time-code"` plus `inputMode="numeric"` is what lets iOS and
+ * Android offer the delivered code above the keyboard. `pattern="[0-9]*"` keeps
+ * the numeric keypad on desktop browsers too. None of the three work with a
+ * plain `type="text"`, which is why the field is a shadcn `Input` carrying
+ * these attributes rather than a bare `<input>`.
+ */
 function RouteComponent() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2 text-center">
-        <h1 className="text-base font-semibold tracking-tight">
+        <h1 className="text-lg font-semibold tracking-tight">
           Verify your email
         </h1>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Enter the 6-digit code sent to your email.
         </p>
       </div>
+
       <form className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          <label htmlFor="code" className="text-xs font-medium">
+          <Label htmlFor="code" className="text-sm">
             Verification code
-          </label>
-          <input
+          </Label>
+          <Input
             id="code"
             type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]*"
             placeholder="000000"
             maxLength={6}
-            className="flex h-8 w-full rounded-md border bg-transparent px-3 text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="h-9 tracking-[0.3em]"
           />
         </div>
-        <button
-          type="submit"
-          className="flex h-8 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
-        >
+
+        <Button type="submit" className="h-9 w-full">
           Verify
-        </button>
+        </Button>
       </form>
-      <p className="text-center text-xs text-muted-foreground">
+
+      <p className="text-center text-sm text-muted-foreground">
         Didn&apos;t receive a code?{" "}
-        <button type="button" className="underline underline-offset-4 hover:text-primary">
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto p-0 align-baseline"
+        >
           Resend
-        </button>
+        </Button>
       </p>
     </div>
   )

@@ -5,8 +5,10 @@ import {
   isRoleCode,
 } from "@/modules/role.definitions.ts";
 import {
+  errorMessage,
   formatFailResponse,
   formatSuccessResponse,
+  successMessage,
 } from "@/helper/response-formatter.ts";
 
 /**
@@ -24,7 +26,7 @@ class RoleController {
     reply.send(
       formatSuccessResponse({
         data: [...ROLE_DEFINITIONS],
-        message: "Roles fetched successfully",
+        message: successMessage("roles", "listed"),
         totalRecordCount: ROLE_DEFINITIONS.length,
       })
     );
@@ -38,14 +40,14 @@ class RoleController {
 
     if (!isRoleCode(role_code)) {
       return reply.code(404).send(
-        formatFailResponse({ message: "Role not found", data: [{ role_code }] })
+        formatFailResponse({ message: errorMessage("roles", "NOT_FOUND"), data: [{ role_code }] })
       );
     }
 
     return reply.send(
       formatSuccessResponse({
         data: getRoleDefinition(role_code),
-        message: "Role fetched successfully",
+        message: successMessage("roles", "fetched"),
       })
     );
   };

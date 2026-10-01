@@ -1,63 +1,81 @@
 import { Link, createFileRoute } from "@tanstack/react-router"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 
 export const Route = createFileRoute("/__authLayout/sign-up")({
   component: RouteComponent,
 })
 
+/**
+ * Sign-up shell only — there is no sign-up endpoint yet, so the form has no
+ * `onSubmit` and the button is a placeholder.
+ *
+ * `autoComplete` is set per field rather than reusing the sign-in form's
+ * `username`/`current-password` pair: these are brand-new credentials, and
+ * password managers key off the exact tokens to decide whether to offer to
+ * generate and save a new password.
+ */
 function RouteComponent() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2 text-center">
-        <h1 className="text-base font-semibold tracking-tight">
-          Sign up
-        </h1>
-        <p className="text-xs text-muted-foreground">
+        <h1 className="text-lg font-semibold tracking-tight">Sign up</h1>
+        <p className="text-sm text-muted-foreground">
           Create an account to get started.
         </p>
       </div>
+
       <form className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          <label htmlFor="name" className="text-xs font-medium">
+          <Label htmlFor="name" className="text-sm">
             Name
-          </label>
-          <input
+          </Label>
+          <Input
             id="name"
             type="text"
             placeholder="John Doe"
-            className="flex h-8 w-full rounded-md border bg-transparent px-3 text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            autoComplete="name"
+            className="h-9"
           />
         </div>
+
         <div className="flex flex-col gap-2">
-          <label htmlFor="email" className="text-xs font-medium">
+          <Label htmlFor="email" className="text-sm">
             Email
-          </label>
-          <input
+          </Label>
+          <Input
             id="email"
             type="email"
             placeholder="m@example.com"
-            className="flex h-8 w-full rounded-md border bg-transparent px-3 text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            autoComplete="email"
+            className="h-9"
           />
         </div>
+
         <div className="flex flex-col gap-2">
-          <label htmlFor="password" className="text-xs font-medium">
+          <Label htmlFor="password" className="text-sm">
             Password
-          </label>
-          <input
+          </Label>
+          <Input
             id="password"
             type="password"
-            className="flex h-8 w-full rounded-md border bg-transparent px-3 text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            autoComplete="new-password"
+            className="h-9"
           />
         </div>
-        <button
-          type="submit"
-          className="flex h-8 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
-        >
+
+        <Button type="submit" className="h-9 w-full">
           Sign up
-        </button>
+        </Button>
       </form>
-      <p className="text-center text-xs text-muted-foreground">
+
+      <p className="text-center text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link to="/sign-in" className="underline underline-offset-4 hover:text-primary">
+        <Link
+          to="/sign-in"
+          className="underline underline-offset-4 hover:text-primary"
+        >
           Sign in
         </Link>
       </p>

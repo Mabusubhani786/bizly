@@ -18,6 +18,7 @@ import { Route as _mainLayoutIndexRouteImport } from './routes/__mainLayout/inde
 import { Route as _mainLayoutAboutRouteImport } from './routes/__mainLayout/about'
 import { Route as _mainLayoutHomeRouteImport } from './routes/__mainLayout/home'
 import { Route as _mainLayoutSettingsRouteImport } from './routes/__mainLayout/settings'
+import { Route as _authLayoutCustomer_codeSignInRouteImport } from './routes/__authLayout/$customer_code/sign-in'
 
 const _authLayoutRoute = _authLayoutRouteImport.update({
   id: '/__authLayout',
@@ -62,6 +63,12 @@ const _mainLayoutSettingsRoute = _mainLayoutSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => _mainLayoutRoute,
 } as any)
+const _authLayoutCustomer_codeSignInRoute =
+  _authLayoutCustomer_codeSignInRouteImport.update({
+    id: '/$customer_code/sign-in',
+    path: '/$customer_code/sign-in',
+    getParentRoute: () => _authLayoutRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
@@ -71,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRoute
+  '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
 }
 export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
@@ -80,6 +88,7 @@ export interface FileRoutesByTo {
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRoute
+  '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -92,6 +101,7 @@ export interface FileRoutesById {
   '/__mainLayout/home': typeof _mainLayoutHomeRoute
   '/__mainLayout/settings': typeof _mainLayoutSettingsRoute
   '/__mainLayout/': typeof _mainLayoutIndexRoute
+  '/__authLayout/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -103,6 +113,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/home'
     | '/settings'
+    | '/$customer_code/sign-in'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -112,6 +123,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/home'
     | '/settings'
+    | '/$customer_code/sign-in'
   id:
     | '__root__'
     | '/__authLayout'
@@ -123,6 +135,7 @@ export interface FileRouteTypes {
     | '/__mainLayout/home'
     | '/__mainLayout/settings'
     | '/__mainLayout/'
+    | '/__authLayout/$customer_code/sign-in'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -195,6 +208,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof _mainLayoutSettingsRouteImport
       parentRoute: typeof _mainLayoutRoute
     }
+    '/__authLayout/$customer_code/sign-in': {
+      id: '/__authLayout/$customer_code/sign-in'
+      path: '/$customer_code/sign-in'
+      fullPath: '/$customer_code/sign-in'
+      preLoaderRoute: typeof _authLayoutCustomer_codeSignInRouteImport
+      parentRoute: typeof _authLayoutRoute
+    }
   }
 }
 
@@ -202,12 +222,14 @@ interface _authLayoutRouteChildren {
   _authLayoutSignInRoute: typeof _authLayoutSignInRoute
   _authLayoutSignUpRoute: typeof _authLayoutSignUpRoute
   _authLayoutValidateRoute: typeof _authLayoutValidateRoute
+  _authLayoutCustomer_codeSignInRoute: typeof _authLayoutCustomer_codeSignInRoute
 }
 
 const _authLayoutRouteChildren: _authLayoutRouteChildren = {
   _authLayoutSignInRoute: _authLayoutSignInRoute,
   _authLayoutSignUpRoute: _authLayoutSignUpRoute,
   _authLayoutValidateRoute: _authLayoutValidateRoute,
+  _authLayoutCustomer_codeSignInRoute: _authLayoutCustomer_codeSignInRoute,
 }
 
 const _authLayoutRouteWithChildren = _authLayoutRoute._addFileChildren(

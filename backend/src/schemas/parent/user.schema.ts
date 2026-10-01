@@ -35,8 +35,23 @@ export interface IUser {
   // null only for SUPER_ADMIN, who is not customer-scoped.
   customer_id: mongoose.Types.ObjectId | null;
   role_code: RoleCode;
+  /**
+   * The `role` collection row this grant came from, so the response can resolve
+   * `role_name` without the client hardcoding labels.
+   *
+   * `role_code` stays the authority (see the file header) — this is a pointer for
+   * display, not a second source of truth. `role_code` and `role_id` can
+   * disagree if a role row is edited or deactivated; the client must render
+   * `role_name` as a label and keep authorising on `role_code`.
+   *
+   * sparse: existing users predate this field, and a non-sparse index would put
+   * every one of them in the same null bucket.
+   */
+  role_id?: mongoose.Types.ObjectId;
   status: UserStatus;
 
+  /** FR-002: the login handle. Either user_name or email authenticates. */
+  user_name: string;
   first_name: string;
   middle_name?: string;
   last_name: string;
@@ -81,6 +96,7 @@ const userSchema = new Schema<UserDocument>(
       enum: ROLE_CODES,
       index: true,
     },
+    role_id: { type: Schema.Types.ObjectId, ref: "Role", index: true, sparse: true },
     status: {
       type: String,
       required: true,
@@ -92,6 +108,19 @@ const userSchema = new Schema<UserDocument>(
     first_name: { type: String, required: true, trim: true, maxlength: 100 },
     middle_name: { type: String, trim: true, maxlength: 100 },
     last_name: { type: String, required: true, trim: true, maxlength: 100 },
+    // Unique platform-wide, like email. sparse: existing rows have no user_name
+    // yet, and a plain unique index would collide on every one of them.
+    user_name: {
+      type: String,
+      required: true,
+      unique: true,
+      sparse: true,
+      trim: true,
+      lowercase: true,
+      minlength: 3,
+      maxlength: 64,
+      match: /^[a-z0-9._-]+$/,
+    },
     // FR-003 / EC-19: email is unique platform-wide, not per customer.
     email: {
       type: String,
