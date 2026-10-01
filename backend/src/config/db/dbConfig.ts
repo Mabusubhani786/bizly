@@ -3,6 +3,19 @@ import mongoose from "mongoose";
 
 dotenv.config();
 
+/**
+ * The parent database name. Client databases are named after it, so a cluster
+ * keeps every tenant visibly grouped. Read from the URI when one is supplied,
+ * since `MONGODB_URI` carries the db name and `DB_NAME` is then redundant.
+ */
+export const parentDbName = (() => {
+  const fromUri = process.env.MONGODB_URI?.match(/mongodb\+srv:\/\/[^/]+\/([^?]+)/)?.[1];
+  return fromUri || process.env.DB_NAME || "bizly";
+})();
+
+/** Every client database is `<parent>_client_<customerId>`. */
+export const clientDbPrefix = `${parentDbName}_client_`;
+
 const buildMongoUri = () => {
   const envUri = process.env.MONGODB_URI;
   if (envUri) {

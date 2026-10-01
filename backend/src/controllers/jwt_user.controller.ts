@@ -1,19 +1,20 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import mongoose from "mongoose";
-import JwtAuth from "@/modules/jwt_auth.model.ts";
-import User, { type IUser } from "@/modules/user.model.ts";
+import UserAuthToken from "@/schemas/parent/user-auth-token.schema.ts";
+import User, { type IUser } from "@/schemas/parent/user.schema.ts";
 import {
   generateAccessToken,
   generateRefreshToken,
 } from "@/helper/jwtTokenGenerater.ts";
 import { verifyPassword } from "@/helper/password.helper.ts";
+import { hashToken } from "@/helper/token.helper.ts";
 import {
   formatFailResponse,
   formatSuccessResponse,
 } from "@/helper/response-formatter.ts";
 
 interface JwtUserTokenRequestBody {
-  user_name: string;
+  email: string;
   password: string;
 }
 
@@ -56,21 +57,20 @@ class JwtUserController {
     reply: FastifyReply
   ) => {
     try {
-      const userName = request.body?.user_name?.trim();
+      const email = request.body?.email?.trim();
       const password = request.body?.password;
 
-      if (!userName || !password) {
+      if (!email || !password) {
         return reply.code(400).send(
           formatFailResponse({
-            message: "user_name and password are required",
+            message: "email and password are required",
           })
         );
       }
 
-      const user = await User.findOne({
-        user_name: userName,
-        is_active: true,
-      })
+      // select("+password") because the field is select:false by default.
+      const user = await User.findOne({ email, status: "active" })
+        .select("+password")
         .lean<UserRecord>()
         .exec();
 
@@ -98,29 +98,27 @@ class JwtUserController {
 
       const accessToken = generateAccessToken({
         sub: userId,
-        user_name: user.user_name,
+        email: user.email,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
         sub: userId,
-        user_name: user.user_name,
+        email: user.email,
       });
 
       const deviceInfo = String(request.headers["user-agent"] ?? "");
       const ipAddress = request.ip;
 
-      await JwtAuth.create({
+      await UserAuthToken.create({
+        customer_id: user.customer_id,
         user_id: user._id,
-        user_data: userSnapshot,
-        access_token: accessToken.token,
-        refresh_token: refreshToken.token,
+        // Hashed, never the token itself (stack §7.3).
+        refresh_token_hash: hashToken(refreshToken.token),
         access_expires_at: accessToken.expiresAt,
         refresh_expires_at: refreshToken.expiresAt,
         is_revoked: false,
         device_info: deviceInfo,
         ip_address: ipAddress,
-        created_by: user.user_name,
-        updated_by: user.user_name,
       });
 
       return reply.send(
@@ -176,8 +174,8 @@ class JwtUserController {
         );
       }
 
-      const tokenRecord = await JwtAuth.findOne({
-        access_token: accessTokenValue,
+      const tokenRecord = await UserAuthToken.findOne({
+        refresh_token_hash: hashToken(accessTokenValue),
         is_revoked: false,
       })
         .lean()
@@ -192,7 +190,7 @@ class JwtUserController {
       }
 
       if (new Date(tokenRecord.refresh_expires_at).getTime() <= Date.now()) {
-        await JwtAuth.updateOne(
+        await UserAuthToken.updateOne(
           { _id: tokenRecord._id },
           { is_revoked: true, revoked_at: new Date() }
         ).exec();
@@ -205,7 +203,7 @@ class JwtUserController {
       }
 
       const user = await User.findById(tokenRecord.user_id).lean<UserRecord>().exec();
-      if (!user || !user.is_active) {
+      if (!user || user.status !== "active") {
         return reply.code(404).send(
           formatFailResponse({
             message: "User not found",
@@ -218,23 +216,23 @@ class JwtUserController {
 
       const accessToken = generateAccessToken({
         sub: userId,
-        user_name: user.user_name,
+        email: user.email,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
         sub: userId,
-        user_name: user.user_name,
+        email: user.email,
       });
 
-      await JwtAuth.updateOne(
+      // FR-020 rotation: the new hash replaces the old, so the previous refresh
+      // token can never be replayed.
+      await UserAuthToken.updateOne(
         { _id: tokenRecord._id, is_revoked: false },
         {
-          access_token: accessToken.token,
-          refresh_token: refreshToken.token,
+          refresh_token_hash: hashToken(refreshToken.token),
           access_expires_at: accessToken.expiresAt,
           refresh_expires_at: refreshToken.expiresAt,
-          user_data: userSnapshot,
-          updated_by: user.user_name,
+          rotated_at: new Date(),
         }
       ).exec();
 
@@ -283,9 +281,9 @@ class JwtUserController {
         );
       }
 
-      const revoked = await JwtAuth.findOneAndUpdate(
+      const revoked = await UserAuthToken.findOneAndUpdate(
         {
-          access_token: accessTokenValue,
+          refresh_token_hash: hashToken(accessTokenValue),
           user_id: new mongoose.Types.ObjectId(userId),
           is_revoked: false,
         },

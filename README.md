@@ -11,6 +11,7 @@ checkout, and no card/UPI/wallet handling. Staff record how an order was settled
 (e.g. cash) after the customer pays outside the platform.
 
 Full product scope: [`proj_prd/Bizly_Product_Requirements_Specification.md`](proj_prd/Bizly_Product_Requirements_Specification.md)
+Implementation plan and current scope: [`proj_prd/Bizly_Implementation_Plan.md`](proj_prd/Bizly_Implementation_Plan.md)
 
 ## Roles
 
@@ -53,8 +54,11 @@ npm run dev
 ```
 backend/    Fastify API (auth, users, roles)
 frontend/   Vite + React web app
-proj_prd/   Product Requirements Specification
+proj_prd/   Product Requirements Specification, tech stack, implementation plan
 ```
+
+> **Node version.** Requires Node 20.19+ (Fastify 5 / Vite 8). Run `nvm use`
+> before `npm install` in both apps.
 
 > **Working name.** "Bizly" has not been cleared for trademark, domain, or app-store
 > availability. See OQ-01 in the PRD.

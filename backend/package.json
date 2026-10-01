@@ -4,8 +4,14 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "build": "tsc -p tsconfig.json",
+    "db:schema": "tsx src/db/schema.ts",
+    "db:client": "tsx src/db/client-schema.ts",
+    "db:post-install": "tsx src/db/post-install.ts",
+    "db:setup": "npm run db:schema && npm run db:post-install",
+    "db:docs": "tsx src/db/schema-docs.ts",
+    "db:reset": "tsx src/db/reset.ts",
+    "db:fresh": "npm run db:reset && npm run db:schema && npm run db:post-install",
     "dev": "nodemon --watch index.ts --watch src --ext ts --exec \"tsx index.ts\"",
     "start": "nodemon --watch index.ts --watch src --ext ts --exec \"tsx index.ts\""
   },

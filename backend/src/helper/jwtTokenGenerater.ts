@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 
 interface TokenPayload {
   sub: string;
-  user_name: string;
+  email: string;
   user_data?: Record<string, unknown>;
   type: "access" | "refresh";
   iat: number;
@@ -67,11 +67,11 @@ const generateToken = (
 
 export const generateAccessToken = (payload: {
   sub: string;
-  user_name: string;
+  email: string;
   user_data?: Record<string, unknown>;
 }): GeneratedToken => generateToken(payload, "access");
 
 export const generateRefreshToken = (payload: {
   sub: string;
-  user_name: string;
+  email: string;
 }): GeneratedToken => generateToken(payload, "refresh");

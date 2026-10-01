@@ -59,12 +59,12 @@ Fastify is selected instead of a heavier backend framework because Bizly require
 | Language | TypeScript |
 | API | REST + JSON |
 | API Documentation | `@fastify/swagger` + OpenAPI |
-| Validation | Zod |
-| Fastify Validation Adapter | `fastify-type-provider-zod` |
+| Validation | Zod → **Fastify JSON Schema** *(revised — see §38)* |
+| Fastify Validation Adapter | `fastify-type-provider-zod` *(not required — native schema validation)* |
 | Serialization | Fastify schemas / `fast-json-stringify` |
-| Database Driver | Official `mongodb` driver |
+| Database Driver | Mongoose *(revised — see §38)* |
 | Authentication Session | Secure HTTP-only cookie session |
-| Password Hashing | `@node-rs/argon2` |
+| Password Hashing | `@node-rs/argon2` → **bcryptjs** *(revised — see §38)* |
 | Authorization | Fastify `preHandler` guards |
 | Rate Limiting | `@fastify/rate-limit` |
 | Security Headers | `@fastify/helmet` |
@@ -72,9 +72,12 @@ Fastify is selected instead of a heavier backend framework because Bizly require
 | Compression | `@fastify/compress` |
 | Backpressure | `@fastify/under-pressure` |
 | Logging | Pino / Fastify logger |
-| Environment Validation | Zod |
+| Environment Validation | Zod *(deferred — env parsing is not yet needed)* |
 | Background Jobs | MongoDB-backed scheduler |
 | File Storage | Amazon S3 |
+| Multipart Upload | `@fastify/multipart` *(added — see §38)* |
+| Spreadsheet Parsing | `exceljs` — CSV + XLSX *(added — see §38)* |
+| QR + Barcode Rendering | `bwip-js` — server-side PNG |
 | Email | Amazon SES |
 | Error Monitoring | Sentry |
 | Testing | Vitest + Fastify `inject` |
@@ -418,7 +421,11 @@ auditEvents
 sessions
 counters
 jobs
+importBatches  (optional, if import history is retained — F-22)
 ```
+
+The `publicToken` for published menus (F-23) lives on the `menus` document as a
+sparse unique index; it needs no collection of its own.
 
 ## Data strategy
 
@@ -481,7 +488,14 @@ stockLedgers:
 auditEvents:
   { tenantId: 1, createdAt: -1 }
   { tenantId: 1, actorId: 1, createdAt: -1 }
+
+menus:
+  { tenantId: 1, publicToken: 1 }   # sparse unique — F-23 public lookup
 ```
+
+The `menus.publicToken` index is the single hottest read in F-23: it is the only
+query on the public route, and it is unauthenticated, so it must never degrade to
+a collection scan (stack §10 hot-path rules).
 
 Indexes must be validated with MongoDB `explain()`.
 
@@ -715,6 +729,13 @@ Recommended format:
 
 **Code 128**
 
+> **Revised (F-23, see §39).** The bill carries a **QR code** rather than a
+> linear Code 128 barcode, because a QR is readable by any phone camera without a
+> dedicated scanner, which is the actual staff workflow. The payload and the
+> `billCode` format are unchanged: the QR encodes the compact bill reference and
+> nothing else. `bwip-js` renders both, so the scanner pipeline below is retained
+> for the Code 128 case.
+
 The bill displays:
 
 ```text
@@ -795,7 +816,13 @@ REST endpoints are organized by business module.
 /api/v1/analytics
 /api/v1/notifications
 /api/v1/audit
+/api/v1/import          # F-22 — multipart, :entity ∈ category|product|menu|inventory
+/api/v1/public/menu     # F-23 — unauthenticated, read-only, token-scoped
 ```
+
+The `/api/v1/public/*` prefix is the **only** unauthenticated surface in the API.
+It is deliberately segregated so that a route added under it cannot inherit the
+tenant-scoped session guards by accident.
 
 Use:
 
@@ -831,7 +858,9 @@ src/
 │   ├── cancellations/
 │   ├── analytics/
 │   ├── notifications/
-│   └── audit/
+│   ├── audit/
+│   ├── import/
+│   └── publicMenu/
 ├── database/
 │   ├── collections/
 │   ├── indexes/
@@ -859,6 +888,13 @@ repository
   ↓
 MongoDB
 ```
+
+> **Revised (see §38).** This four-layer ceremony is collapsed to three for the
+> current implementation. The retained generic REST controller already merges
+> routes, service and repository for plain CRUD modules, so it is used for those.
+> Explicit services are written only where business logic exists — orders,
+> pricing, stock, analytics, import, public menu. Add the repository layer back
+> when a module needs to hide more than one storage detail.
 
 Routes must remain thin.
 
@@ -1170,7 +1206,7 @@ Required controls:
 
 ## Unit Tests
 
-**Vitest**
+**`node --test`** *(revised — see §38 R-4)*
 
 Test:
 
@@ -1182,6 +1218,8 @@ Test:
 - Permission logic.
 - Inventory calculations.
 - Return calculations.
+- Import row validation and upsert behaviour.
+- Public menu payload allow-list (no-leak assertion).
 
 ## API Tests
 
@@ -1194,6 +1232,8 @@ Fastify injection tests for:
 - Cancellation.
 - Returns.
 - Analytics permissions.
+- Import upload and per-row report.
+- Public menu isolation and revocation.
 
 ## Database Tests
 
@@ -1414,10 +1454,10 @@ Never use production data in development.
 | Frontend Build | Vite |
 | Backend | Node.js + Fastify + TypeScript |
 | Database | MongoDB Atlas |
-| Database Driver | Official MongoDB Driver |
+| Database Driver | Mongoose *(§38 R-1)* |
 | Architecture | Modular Monolith |
 | API | REST |
-| Validation | Zod |
+| Validation | Fastify JSON Schema *(§38 R-2)* |
 | State | TanStack Query + Zustand |
 | Forms | React Hook Form |
 | Tables | TanStack Table |
@@ -1430,9 +1470,12 @@ Never use production data in development.
 | Icons | Lucide |
 | Animation | Motion / LazyMotion |
 | Barcode | bwip-js |
+| QR Code | bwip-js — server-rendered PNG *(F-23, §39)* |
 | Barcode Scan | BarcodeDetector + fallback |
+| Bulk Import | exceljs — CSV + XLSX *(F-22, §39)* |
+| File Upload | @fastify/multipart *(F-22, §39)* |
 | Authentication | Email/username + password |
-| Password Hash | Argon2id |
+| Password Hash | bcryptjs *(§38 R-3)* |
 | Sessions | Secure HTTP-only cookies |
 | Files | S3 |
 | CDN | Cloud CDN |
@@ -1440,13 +1483,16 @@ Never use production data in development.
 | Monitoring | Sentry |
 | Logging | Pino |
 | Jobs | MongoDB-backed scheduler |
-| Unit Testing | Vitest |
+| Unit Testing | `node --test` *(§38 R-4)* |
 | E2E | Playwright |
 | Load Testing | k6 |
 | Package Manager | pnpm |
 | Code Quality | ESLint + Prettier |
 | PWA | vite-plugin-pwa |
 | Connectivity | Online-only |
+
+> Rows marked *(§38 …)* supersede the corresponding decision stated earlier in
+> this document. Bulk import (F-22) and QR (F-23) are specified in §39.
 
 ---
 
@@ -1492,3 +1538,131 @@ The architecture intentionally avoids unnecessary technologies that could increa
 **Primary engineering objective:**
 
 > Make the order-entry experience feel instant while keeping server-side financial calculations authoritative, MongoDB transactions safe, tenant isolation strict, and the application scalable without introducing unnecessary infrastructure.
+
+---
+
+# 38. Stack Revisions — 2026-10-01
+
+This section records deliberate departures from the decisions stated earlier in
+this document, with the reason for each. It supersedes the affected rows in §2
+and §36; everything not listed here stands as originally written.
+
+| # | Original decision | Revised decision | Reason |
+|---|---|---|---|
+| R-1 | Official `mongodb` driver (§2, §9) | **Mongoose** | Already installed with working schemas. The official driver offers no functional advantage here — transactions and conditional atomic updates behave the same, and the model layer removes hand-written mapping code. |
+| R-2 | Zod validation (§2, §37) | **Fastify JSON Schema** | A native platform feature with zero dependencies. It also feeds `@fastify/swagger` directly (§2 requires OpenAPI), which Zod would need an adapter to reach. |
+| R-3 | `@node-rs/argon2` (§2, §7.3) | **bcryptjs** | Already installed. Argon2id is the stronger choice in the abstract, but it is a native module; bcryptjs avoids a build dependency for the current stage. Revisit before production. |
+| R-4 | Vitest (§2, §30) | **`node --test`** | Built in. No test framework dependency is needed for the checks that matter at this stage. Revisit when the suite outgrows the built-in runner. |
+| R-5 | Code 128 barcode (§16) | **QR code** | A QR is readable by any phone camera, which is the real staff workflow; a Code 128 needs a dedicated scanner. Payload format is unchanged and `bwip-js` renders both. |
+| R-6 | pnpm monorepo with shared packages (§32) | **Single `money` module inside the API** | Server-side pricing is authoritative (§15), so the frontend never needs to compute totals — there is no drift to prevent, and no shared package is required. Revisit if client-side pricing is ever added. |
+| R-7 | Four-layer module structure (§19) | **Three layers for CRUD modules** | See the note in §19. |
+
+## Added dependencies
+
+| Package | Purpose | Why required |
+|---|---|---|
+| `exceljs` | Read CSV and XLSX | No stdlib spreadsheet parser. Its built-in CSV reader covers `.csv` with the same dependency, so no separate CSV library is needed. |
+| `@fastify/multipart` | File upload, size limits | Not built into Fastify; standard plugin. |
+| `bwip-js` | QR and Code 128 rendering | Already mandated by §16; now also serves the F-23 QR surfaces. |
+
+### Rejected alternatives
+
+| Rejected | Reason |
+|---|---|
+| `xlsx` (SheetJS) from npm | The npm registry is pinned at `0.18.5`, which carries **CVE-2023-30533** (prototype pollution). Patched versions ship only from `cdn.sheetjs.com`, not npm. |
+| Legacy `.xls` support | `.xls` is a legacy BIFF format; `exceljs` does not read it. Users re-save as `.xlsx`. Tracked as OQ-17. |
+| A separate CSV parsing library | `exceljs` already reads CSV; a second parser would be redundant. |
+| A background import job | Not yet needed at the current catalog sizes. See §39. |
+
+---
+
+# 39. Import & QR Architecture
+
+## 39.1 Bulk Import (F-22)
+
+```text
+Owner
+  ↓  POST /api/v1/import/:entity   (multipart)
+Fastify + @fastify/multipart      (size cap enforced here)
+  ↓
+exceljs                           (csv + xlsx → rows)
+  ↓
+Row validator                     (per row, independent)
+  ↓  valid rows
+MongoDB transaction               (upsert on natural key)
+  ↓
+Per-row report  →  Owner
+```
+
+**Order of operations.** Validate every row *first*, then write only the valid
+ones. This is what lets a failing row be reported without rolling back the
+successful ones, which is the PRD requirement (§19 line 689).
+
+**Upsert key.**
+
+| Entity | Natural key |
+|---|---|
+| category | `name` (per tenant) |
+| product | `sku` (per tenant) |
+| menu | `name` (per tenant) |
+| inventory | `sku` (per tenant) |
+
+Import never deletes. Rows absent from the file are untouched.
+
+**Money.** Decimal columns are parsed and converted to integer minor units by the
+shared `money` module before they reach MongoDB. Floating point never enters the
+pipeline.
+
+**Caps.**
+
+```text
+File size       5 MB
+Rows            5000
+Transaction     single
+```
+
+> `ponytail:` whole-file import in a single synchronous transaction. The ceiling
+> is 5000 rows held in memory with one HTTP request occupying a worker for the
+> duration. Upgrade to a chunked background job with progress polling when a real
+> vendor's catalog crosses that line — the per-row report shape is already what
+> the polling UI would consume.
+
+## 39.2 QR Surfaces (F-23)
+
+| Surface | Endpoint | Auth | Payload |
+|---|---|---|---|
+| Bill QR | `GET /api/v1/orders/:id/bill-qr.png` | Session | `billCode` only |
+| Menu QR image | `GET /api/v1/public/menu/:token/qr.png` | None | Public URL |
+| Public menu data | `GET /api/v1/public/menu/:token` | None | Display fields only |
+
+**Public route security.** This is the only unauthenticated read path in the
+system, and it inverts the normal tenant-scope rule: scope comes from the token
+lookup, never from a client-supplied tenant id (§8).
+
+Controls:
+
+- `publicToken` is 24 cryptographically random bytes, base64url-encoded.
+- Sparse unique index on `menus.publicToken`.
+- Only `published` menus resolve; unpublish or regenerate revokes immediately.
+- The response is built from an explicit allow-list, never by stripping fields
+  from a full menu document. Deny-by-default: a new field on the menu model
+  cannot leak until it is deliberately added to the allow-list.
+- No `sku`, stock count, cost price, tenant id, order or revenue data.
+
+**Bill download.** The bill is server-rendered HTML and downloaded through the
+browser's own print-to-PDF. No PDF library is required, and the print stylesheet
+is a single `@media print` rule. §16 already places printer support out of scope.
+
+> `ponytail:` bills download via browser print rather than a server PDF
+> generator. The ceiling is that the output is the browser's rendering rather
+> than a byte-stable document, so a vendor needing archival PDFs needs a real
+> generator later.
+
+## 39.3 Read-Only Boundary
+
+The public menu page is display-only. It has no cart, no checkout, no ordering
+and no customer account, which is what keeps it clear of the PRD's exclusion of
+customer-facing QR **ordering** (§7 out-of-scope list).
+
+Any future move toward customer ordering is a scope change requiring fresh
+client approval — tracked as OQ-16.

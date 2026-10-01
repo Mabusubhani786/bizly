@@ -22,12 +22,8 @@ const registerRoutes = async (server: FastifyInstance) => {
   server.patch("/users/:id", userController.update);
   server.delete("/users/:id", userController.remove);
 
-  server.post("/roles", roleController.create);
-  server.get("/roles", roleController.getAll);
-  server.get("/roles/:id", roleController.getById);
-  server.put("/roles/:id", roleController.update);
-  server.patch("/roles/:id", roleController.update);
-  server.delete("/roles/:id", roleController.remove);
+  server.get("/api/v1/roles", roleController.getAll);
+  server.get("/api/v1/roles/:role_code", roleController.getByCode);
 };
 
 export default registerRoutes;

@@ -1,7 +1,7 @@
 import RestController from "@/helper/rest.controller.ts";
 import { hashPassword, isPasswordHashed } from "@/helper/password.helper.ts";
-import User from "@/modules/user.model.ts";
-import type { IUser } from "@/modules/user.model.ts";
+import User from "@/schemas/parent/user.schema.ts";
+import type { IUser } from "@/schemas/parent/user.schema.ts";
 
 class UserController extends RestController<IUser, Partial<IUser>> {
   protected override readonly model = User;

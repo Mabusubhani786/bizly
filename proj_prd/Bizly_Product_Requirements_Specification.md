@@ -81,9 +81,15 @@ Every vendor, whatever its size, runs its counter, kitchen and books from one ph
 ### In scope `[E]`
 Tenant/vendor management, plans, auth & RBAC, vendor settings, staff & permissions, categories, products, special menus, pricing rules (discount/tax/charge), order capture (dine-in/take-away), manual payment recording, inventory, cancellations, returns, analytics (5 periods), notifications, audit log, soft-delete lifecycle, platform health.
 
+Also in scope by client request (2026-10-01), documented as **F-22 Bulk Import** and **F-23 QR Codes**:
+- Bulk import of categories, products, menus and inventory from CSV and XLSX files (F-22).
+- QR codes on bills, downloadable and scannable for bill retrieval (F-23).
+- QR codes on published menus resolving to a **read-only** public menu page (F-23).
+
 ### Out of scope
 - **Any online payment: gateways, online checkout, card/UPI/wallet processing, payment links, online subscription billing.**
-- Customer-facing ordering app/QR ordering and customer accounts.
+- Customer-facing **ordering** app and customer accounts. A public **read-only** menu display is permitted by F-23; it has no cart, no checkout and no customer account. See OQ-16.
+- Customer accounts, login or session for end customers.
 - Delivery/logistics management.
 - Native mobile apps.
 - Accounting/ERP integration, payroll, supplier/purchase-order management (`[A]`, confirm in OQ-08).
@@ -133,6 +139,8 @@ Tenant/vendor management, plans, auth & RBAC, vendor settings, staff & permissio
 | M10 | Analytics | Financial and operational reports | Owner, Staff (permitted) | M7, M9 |
 | M11 | Notifications | In-app and email alerts | All | M1–M10 |
 | M12 | Audit & Data Lifecycle | Audit trail, soft-delete, retention purge | System, Owner | all |
+| M13 | Bulk Data Import | Load catalog and inventory from CSV/XLSX | Owner | M5, M8 |
+| M14 | QR & Bill Retrieval | Bill QR, public read-only menu QR | Owner, Staff, End customer (read-only) | M5, M7 |
 
 **Module business rules & E2E flow (summary):**
 
@@ -147,6 +155,8 @@ Tenant/vendor management, plans, auth & RBAC, vendor settings, staff & permissio
 - **M9:** Cancellation (before completion) or return (after completion) with reason; stock and totals adjusted; recorded in analytics.
 - **M10:** Aggregates orders/returns/cancellations over the five periods, respecting revenue visibility.
 - **M11/M12:** Event-driven notifications; all sensitive actions audited.
+- **M13:** Owner uploads a CSV/XLSX file → system parses and validates every row → valid rows are created or updated → a per-row report returns errors without blocking the valid rows.
+- **M14:** Confirmed bill shows a QR encoding only the `billCode`; scanning it resolves the bill. A published menu shows a QR resolving to a public read-only menu page containing name, description, price and image only.
 
 ## 10. Feature Requirements
 
@@ -439,6 +449,85 @@ Defined in §18. AC-30.
 ### F-21 Differentiators (Phase 2) `[R]`, pending Section 37
 The Project Idea mentions **multi-currency, offline PWA, AI forecasting** as differentiators but the referenced Section 37 was not provided. They are **not confirmed requirements**. See §25 and OQ-02 for the recommended treatment. Notably, offline PWA conflicts with "fully online" (OQ-02).
 
+### F-22 Bulk Data Import (M13)
+| Field | Definition |
+|---|---|
+| Purpose / value | Load a catalog and opening inventory without manual entry, so a vendor with many products becomes order-ready quickly |
+| Actors | Owner (Staff only if permitted) |
+| Preconditions | Tenant Active; not in plan read-only mode |
+| Trigger | Owner selects "Import" on a catalog or inventory screen |
+| Inputs | A single **CSV** or **XLSX** file, plus the target entity: category, product, menu or inventory |
+| Main flow | Upload file → parse → validate **every** row → create or update each valid row → return a per-row report listing successes and failures |
+| Alternative | Re-upload a corrected file; import only a subset by uploading fewer columns; import via manual entry instead |
+| Business rules | Header row is required and names the columns. Money columns are decimal in the file and are stored as integer minor units. A row is validated independently: **a failing row never blocks the valid rows.** Import is an **upsert** matched on the natural key (`sku` for products and inventory; `name` for categories and menus), so re-uploading a corrected sheet updates rather than duplicates. Rows absent from the file are untouched — **import never deletes.** Tenant scope comes from the session. Catalog size is still unlimited (BR-003). Legacy `.xls` is not supported; `.xlsx` is. |
+| Validations | Required columns present; price ≥ 0; valid category/menu/sku references resolve within the tenant; numeric columns are numeric; uniqueness of category name and product SKU per tenant |
+| Data | Categories, products, menus, menu items, product stock fields |
+| Processing | Row validation → upsert within one transaction for the valid set |
+| Output | Per-row report: total, imported, failed, and a message per failed row with its row number |
+| Notifications | None |
+| Permissions | Owner only by default; Staff if the owner grants catalog-edit permission |
+| Errors | Unsupported file type, unreadable file, missing required columns, or file over the size limit → rejected with a clear reason and **nothing imported**; unresolvable references → that row only fails |
+| Edge cases | Empty file; header-only file (reports 0 imported); duplicate natural key within the same file; a category renamed between imports leaves old products referencing a missing name (reported per row); mixed encodings `[A]` |
+| Dependencies | F-08, F-09, F-10, F-15 |
+| AC | AC-32, AC-33, AC-34, AC-35 |
+
+**Column contracts.** First row is the header. `*` = required.
+
+```text
+category   name*, description, display_order, active
+
+product    name*, category(ref by name), price*, sku, description,
+           track_inventory, opening_stock, low_stock_threshold, active
+
+menu       name*, products(ref by sku, pipe-separated), active
+
+inventory  sku(ref)*, stock*, low_stock_threshold
+```
+
+**Import response.**
+
+```json
+{
+  "total": 412,
+  "imported": 409,
+  "failed": 3,
+  "rows": [
+    { "rowNumber": 17, "status": "failed", "error": "price 'abc' is not a number" }
+  ]
+}
+```
+
+### F-23 QR Codes & Bill Retrieval (M14)
+| Field | Definition |
+|---|---|
+| Purpose / value | Let a bill be retrieved from a printed or digital bill without searching, and let a customer browse a menu by scanning a code |
+| Actors | Owner, Staff (generate/render); End customer (view public menu only, no login) |
+| Preconditions | For the bill QR: order is Confirmed or later, so a `billCode` exists. For a menu QR: menu exists, contains at least one product, and is published |
+| Trigger | Bill is displayed, or the owner publishes a menu |
+| Inputs | None at runtime; the payload is generated server-side |
+| Main flow | **Bill QR:** confirmed order → bill renders with a QR encoding only the `billCode` → scan resolves the bill via an indexed, tenant-scoped lookup → bill may also be downloaded. **Menu QR:** owner publishes a menu → the platform issues a random public token → a QR encodes the public URL → a customer scanning it sees a read-only menu |
+| Alternative | Owner regenerates the menu token to revoke the previous link; owner unpublishes the menu to take it offline; a staff member prints the bill and the customer scans it physically |
+| Business rules | The QR payload contains **only the compact code** — no prices, names, totals or customer data (stack §16). The public menu response contains **only** menu name, description, product name, description, price and image. It must never expose `sku`, stock counts, cost price, tenant id, staff data, orders or revenue. The public menu is **read-only**: no cart, no checkout, no ordering, no customer account — this is the deliberate boundary against the line 86 exclusion (see OQ-16). Publishing a menu requires a token; unpublishing or regenerating revokes the link immediately. Tenant scope for the public route comes from the token lookup itself, never from a client-supplied tenant id. |
+| Validations | Menu has ≥1 product before it can be published; token is unguessable random bytes |
+| Data | Menu `publicToken` and `published` flag; existing `billCode` on the order |
+| Processing | Server-side QR image generation |
+| Output | Bill QR image; public read-only menu page |
+| Notifications | None |
+| Permissions | Bill QR: authenticated tenant user. Public menu: no authentication, read-only |
+| Errors | Unpublished or revoked token → not found; a token from another tenant is never resolved; expired session on the bill QR route → redirected to login |
+| Edge cases | A customer scans a menu QR after the owner unpublishes; a bill QR is shared outside the tenant; the menu is emptied after publishing; a menu contains only unavailable products; menu image is missing so a placeholder renders |
+| Dependencies | F-10, F-12, F-13 |
+| AC | AC-36, AC-37, AC-38 |
+
+**Permission matrix additions.**
+
+| Capability | Super Admin | Vendor Owner | Vendor Staff | End Customer |
+|---|---|---|---|---|
+| View bill QR | ○ | ● | ● | ○ |
+| Publish menu / generate menu QR | ○ | ● | ○ | ○ |
+| View public menu page | ○ | ● | ● | ● (read-only) |
+| Order from public menu page | ○ | ○ | ○ | ○ — not permitted |
+
 ---
 
 ## 11. E2E User Journeys
@@ -494,6 +583,12 @@ Owner requests deletion (or Super Admin initiates) → Super Admin confirms with
 
 ### J-8 Staff Permission Change
 Owner edits staff → saves → audit entry → staff's next request uses new limits. Failure: plan limit reached on creation.
+
+### J-9 Catalog Bulk Import
+Owner opens Import on a catalog screen → picks entity type → uploads a CSV/XLSX file → **Validation** each row independently → **Logic** upsert on the natural key → **Data** rows created or updated in one transaction → **Result** per-row report with row numbers for failures → Owner fixes the listed rows and re-uploads → success. Failure: unreadable/unsupported file → nothing imported; a bad value → only that row fails; oversized file → rejected whole. Cancellation: upload abandoned before confirm.
+
+### J-10 Bill Retrieval by QR
+Staff opens a confirmed order → bill renders with a QR → **Integration** none (client-side scan) → **Result** scanned code resolves the bill through an indexed tenant-scoped lookup → bill displays with items and totals → staff may download the bill. Failure: expired session → login redirect; unknown code → not found. Alternative: menu QR path — owner publishes a menu → customer scans → public read-only menu displays; owner unpublishes → link stops resolving.
 
 ## 12. Business Requirements
 
@@ -579,6 +674,20 @@ Owner edits staff → saves → audit entry → staff's next request uses new li
 | FR-058 | All deletions of business records are soft deletes; hard deletion occurs only via tenant purge. | F-03/F-20 |
 | FR-059 | Plan limits (staff, locations) are enforced when adding staff or locations. | F-02 |
 | FR-060 | Expired plans move the tenant to read-only after the grace period; data remains viewable. | F-02 |
+| FR-061 | Owner can upload a CSV or XLSX file to import categories, products, menus or inventory; the first row names the columns. | F-22 |
+| FR-062 | The system validates each row independently and returns a per-row report; a failing row never blocks the valid rows. | F-22 |
+| FR-063 | Import is an upsert on the natural key (`sku` for products/inventory, `name` for categories/menus); re-uploading a corrected file updates rather than duplicates. | F-22 |
+| FR-064 | Import never deletes records absent from the file. | F-22 |
+| FR-065 | Money columns are parsed as decimals and stored as integer minor units, never floating point. | F-22 |
+| FR-066 | An unreadable file, unsupported type, missing required column or over-limit file is rejected as a whole with nothing imported. | F-22 |
+| FR-067 | Import is tenant-scoped from the session and may not write to another tenant's catalog. | F-22 |
+| FR-068 | Every confirmed order exposes a QR code encoding only the `billCode`; the bill can be viewed and downloaded. | F-23 |
+| FR-069 | Scanning a bill QR resolves the bill through an indexed, tenant-scoped lookup. | F-23 |
+| FR-070 | Owner can publish a menu; the platform issues an unguessable random public token, and the QR encodes the public URL. | F-23 |
+| FR-071 | The public menu response contains only name, description, price and image; it never exposes `sku`, stock, cost, tenant id, orders or revenue. | F-23 |
+| FR-072 | The public menu page is read-only: no cart, no checkout, no ordering, no customer account. | F-23 |
+| FR-073 | Unpublishing or regenerating a menu token revokes the previous link immediately. | F-23 |
+| FR-074 | QR payloads carry no prices, names, totals or customer data. | F-23 |
 
 ## 14. Non-Functional Requirements
 
@@ -593,6 +702,7 @@ Owner edits staff → saves → audit entry → staff's next request uses new li
 | NFR-SEC-1 | Security | Tenant ID enforced at data-access layer on every query; automated tests verify no cross-tenant reads. | BR-001 |
 | NFR-SEC-2 | Security | TLS 1.2+ in transit, encryption at rest, salted-hash passwords, rate limiting on auth endpoints. | Standard protection |
 | NFR-SEC-3 | Security | Super Admin credentials and roles technically cannot query vendor business tables (separate access policy). | BR-002 |
+| NFR-SEC-4 | Security | The public menu route exposes only name, description, price and image; it must never return `sku`, stock, cost, tenant id, orders or revenue, and is scoped by an unguessable token alone. | RULE-18, BR-001 |
 | NFR-PRIV-1 | Privacy | Customer name/phone are optional and used only for order records; deleted with tenant purge. | Data minimization |
 | NFR-ACC-1 | Accessibility | Meets WCAG 2.1 AA for core order and analytics screens; touch targets ≥ 44 px. | Mobile-first |
 | NFR-USE-1 | Usability | A first-time staff member can complete an order in ≤ 6 taps beyond item selection `[A]`; layout usable from 360 px width. | Mobile-first |
@@ -620,6 +730,10 @@ Owner edits staff → saves → audit entry → staff's next request uses new li
 | RULE-12 | No online payment, gateway or online refund exists in the platform. |
 | RULE-13 | Manual subscription payment only, recorded by Super Admin. |
 | RULE-14 | Super Admin never accesses vendor business data. |
+| RULE-15 | A failing import row never blocks valid rows; the per-row report is the contract. |
+| RULE-16 | Import never deletes and never duplicates; it upserts on the natural key only. |
+| RULE-17 | A QR payload contains only the compact code — never financial, customer or tenant data. |
+| RULE-18 | The public menu route is unauthenticated, read-only, and scoped by an unguessable token alone. |
 
 ## 16. Data Requirements
 
@@ -633,7 +747,8 @@ Owner edits staff → saves → audit entry → staff's next request uses new li
 | Location | Tenant | name, address, active | Active ⇄ Inactive (soft) |
 | Category | Tenant | name, order, active | soft-delete |
 | Product | Tenant | name, price, category(ies), SKU, tracking flag, availability | soft-delete |
-| Special Menu / Menu Item | Tenant | name, schedule, product prices | soft-delete |
+| Special Menu / Menu Item | Tenant | name, schedule, product prices, publicToken, published | soft-delete; menu published `[E]` (F-23) |
+| Import Batch (optional `[R]`) | Tenant | entity, filename, counts, report, actor | retained as history |
 | Discount / Tax / Charge rule | Tenant | type, value, scope, version | versioned, soft-delete |
 | Order / Order Item | Tenant | number, type, location, staff, status, totals snapshot, rules snapshot | Draft → Completed / Cancelled |
 | Payment Record | Tenant | method label, amount, change, reference | immutable |
@@ -642,9 +757,9 @@ Owner edits staff → saves → audit entry → staff's next request uses new li
 | Notification | System | recipient, channel, status | rolling retention |
 | Audit Event | System/Tenant | actor, action, entity, before/after, timestamp | immutable |
 
-**Relationships:** Plan 1—N Tenant · Tenant 1—N User/Location/Category/Product/Menu/Order · Category N—M Product · Menu N—M Product · Order 1—N Order Item · Order 1—N Payment/Return/Cancellation · Product 1—N Stock Ledger.
+**Relationships:** Plan 1—N Tenant · Tenant 1—N User/Location/Category/Product/Menu/Order · Category N—M Product · Menu N—M Product · Order 1—N Order Item · Order 1—N Payment/Return/Cancellation · Product 1—N Stock Ledger · Menu 1—1 public token (when published).
 
-**Data inputs/outputs:** inputs via forms/CSV import; outputs are bills (print/PDF), analytics views, optional CSV export of orders and stock for Owner `[R]`.
+**Data inputs/outputs:** inputs via forms, CSV/XLSX import (F-22); outputs are bills (print/PDF, QR per F-23), QR-coded menus (F-23), analytics views, optional CSV export of orders and stock for Owner `[R]`.
 
 **Validations:** money as decimal, ≥ 0; quantities positive; unique constraints (tenant-scoped) for category name, SKU, order number; timezones/currencies from standard lists.
 
@@ -687,6 +802,8 @@ Only justified integrations are included. No payment gateway integration exists 
 | Vendor creation | Formats, required | Unique email, plan active | Field errors; nothing partially created |
 | Login | Format | Status of tenant/user, lockout | Generic error; lock notice |
 | Catalog CRUD | Required, price ≥ 0, image limits | Unique name/SKU | Field-level messages; CSV per-row report |
+| Bulk import (F-22) | File type, size, required columns present | Row-level: numeric columns, ≥0 price, resolvable references, uniqueness | Whole-file rejection for unreadable/oversized/missing-column; per-row report otherwise |
+| QR / public menu (F-23) | n/a | Menu published and non-empty; token valid | 404 for revoked/unpublished token; auth gate on bill routes |
 | Order create | ≥1 item, qty, type | Availability, stock, discount ≤ limit, plan not read-only | Block confirm with reason; draft preserved |
 | Payment | Amount numeric | Covers total unless pay-later; split sums | Inline error |
 | Cancel/Return | Reason required | State, window, quantities | Rejected with explanation |
@@ -726,6 +843,15 @@ Only justified integrations are included. No payment gateway integration exists 
 | EC-18 | Analytics period with no orders | Zeros and empty-state message |
 | EC-19 | Duplicate Owner email in another tenant | Rejected |
 | EC-20 | Network drop after Confirm tap | Client reconciles by idempotency key; no duplicate |
+| EC-21 | Import file has a duplicate natural key within itself | Later row wins; earlier rows reported as updated; no duplicate records |
+| EC-22 | Import file references a category or SKU that does not exist | That row fails with a per-row message; all other rows import |
+| EC-23 | Import file is header-only or empty | Accepted, reports 0 imported / 0 failed; no error |
+| EC-24 | Import file exceeds the size limit | Rejected as a whole with a clear reason; nothing imported |
+| EC-25 | Import file mixes encodings or has a UTF-8 BOM | BOM stripped; unparseable rows reported individually |
+| EC-26 | Menu is unpublished after a customer scanned its QR | Link resolves to not-found; customer sees no menu content |
+| EC-27 | A bill QR is scanned by someone outside the tenant | Session/auth gate applies; no bill data is returned to an unauthenticated caller |
+| EC-28 | Published menu contains zero available products | Page renders with an empty-state message rather than failing |
+| EC-29 | Owner re-uploads a file that omits previously imported rows | Omitted rows are left untouched, not deleted |
 
 ## 21. Acceptance Criteria
 
@@ -762,6 +888,13 @@ Only justified integrations are included. No payment gateway integration exists 
 | AC-29 | **Given** dine-in and take-away orders **When** viewing analytics **Then** count and value are shown for each type. |
 | AC-30 | **Given** stock crosses a threshold **When** the order confirms **Then** exactly one low-stock notification is created. |
 | AC-31 | **Given** a discount override or price change **When** it occurs **Then** an audit event with actor, time and before/after values is stored. |
+| AC-32 | **Given** a valid CSV/XLSX of 100 products **When** the Owner imports it **Then** 100 products exist in the tenant and the report shows `imported: 100`. |
+| AC-33 | **Given** an import file where 3 rows have invalid values **When** it is imported **Then** the 97 valid rows are created and the report lists exactly 3 failures with row numbers and reasons; nothing is rolled back. |
+| AC-34 | **Given** an Owner re-uploads a file changing one product's price **Then** that product is updated, no duplicate is created, and products absent from the file are untouched. |
+| AC-35 | **Given** an unreadable file or a file missing the `price` column **When** it is uploaded **Then** the import is rejected as a whole with a clear reason and zero records are written. |
+| AC-36 | **Given** a Confirmed order **When** the bill is displayed **Then** a QR encoding only the `billCode` is shown, the bill can be downloaded, and scanning the code resolves that order through a tenant-scoped lookup. |
+| AC-37 | **Given** an Owner publishes a menu **When** a customer scans its QR without logging in **Then** the menu's name, description, price and image are displayed and no cart or checkout exists. |
+| AC-38 | **Given** a published menu **When** its public page is requested **Then** the response contains no `sku`, no stock count, no cost, no tenant id and no order or revenue data, and an unpublished or revoked token returns not found. |
 
 ## 22. Requirement Traceability
 
@@ -769,7 +902,9 @@ Only justified integrations are included. No payment gateway integration exists 
 |---|---|---|---|---|---|---|
 | BO-4 | BR-001, BR-002 | M2, M1 | F-05, F-04 | FR-011, 012, 015 | J-1, J-3 | AC-06–08 |
 | BO-5, BO-7 | BR-011, BR-014 | M1 | F-01, F-02, F-03 | FR-001–010, 059, 060 | J-1, J-7 | AC-01–05 |
-| BO-1 | BR-003 | M5 | F-08, F-09, F-10 | FR-022–027 | J-2 | AC-12–14 |
+| BO-1 | BR-003 | M5, M13 | F-08, F-09, F-10, F-22 | FR-022–027, 061–067 | J-2, J-9 | AC-12–14, 32–35 |
+| BO-1, BO-2 | BR-001, BR-004 | M7, M14 | F-12, F-23 | FR-031–040, 068–069 | J-3, J-10 | AC-17–20, 36 |
+| BO-1, BO-2 | BR-001, BR-005 | M14 | F-23 | FR-070–074 | J-10 | AC-37, AC-38 |
 | BO-1 | BR-004, BR-005 | M6, M7 | F-11, F-12, F-13 | FR-028–040 | J-3 | AC-15–20 |
 | BO-1 | BR-012 | M7 | F-14 | FR-041, 042 | J-3 | AC-21 |
 | BO-3 | BR-006, BR-007 | M4 | F-07 | FR-018–021 | J-8 | AC-10, 11 |
@@ -824,6 +959,8 @@ Numbered inferences (all tagged `[A]` above). Key ones:
 | A-10 | **Multi-currency, offline PWA and AI forecasting are Phase 2 candidates, not in the confirmed release scope**, because Section 37 was not supplied and "offline PWA" contradicts "fully online". |
 | A-11 | Audit retention 24 months. |
 | A-12 | Language is English at launch; localization is deferred. |
+| A-13 | Bulk import (F-22) is synchronous with a per-row report; a very large import becoming a background job is deferred `[A]`. |
+| A-14 | Stock from import is one pool per tenant, not per location, until OQ-07 resolves. |
 
 ## 26. Open Questions
 
@@ -844,6 +981,8 @@ Numbered inferences (all tagged `[A]` above). Key ones:
 | OQ-13 | Are SMS/push notifications or customer-facing receipts (SMS/WhatsApp) desired? | Integrations |
 | OQ-14 | Should discounts above a staff limit be routable for owner approval instead of blocked? | Workflow |
 | OQ-15 | Is data export (CSV) needed for owners before account deletion? | Data lifecycle |
+| OQ-16 | Does the client accept a public **read-only** menu QR (F-23), given line 86 excludes customer-facing QR *ordering*? The page has no cart, no checkout and no customer account. | Scope — confirm before F-23 ships |
+| OQ-17 | Is legacy `.xls` import required, or is `.xlsx` + CSV sufficient? | F-22 |
 
 ## 27. Complete E2E Product Flow
 
@@ -854,7 +993,11 @@ flowchart TD
     C --> D[Owner builds catalog: categories, products, special menus]
     C --> E[Owner sets discount, tax and charge rules]
     C --> F[Owner creates staff with discount limit and revenue visibility]
+    C --> F2[Owner publishes a menu: QR to public read-only page]
+    F2 --> AB[Customer scans QR: menu displayed, read-only]
     D & E & F --> G[Staff or Owner logs in]
+    D -. optional .-> D2[F-22: import catalog and stock from CSV/XLSX]
+    D2 --> G
     G --> H[New Order: choose Dine-in or Take-away]
     H --> I[Add items and menu selection]
     I --> J{Stock and availability OK?}
@@ -865,6 +1008,7 @@ flowchart TD
     L -- Yes --> M[Confirm order: number, snapshot, stock decrement]
     M --> N[Record offline payment]
     N --> O[Order Completed]
+    O --> O2[F-23: bill QR encodes billCode only]
     M --> P{Cancel before completion?}
     P -- Yes --> Q[Cancellation: stock restored, refund due manual]
     O --> R{Return requested?}
@@ -881,3 +1025,5 @@ flowchart TD
 ```
 
 **Data and control boundaries:** Super Admin operates only on the tenant metadata layer; vendor business data is accessible solely through tenant-scoped Owner/Staff sessions; the platform integrates only with email, monitoring and backup services; no payment provider exists in the architecture.
+
+**Unauthenticated boundary (F-23):** the public menu route is the single exception to tenant-scoped sessions. It is read-only, exposes only menu display fields, is scoped by an unguessable token alone, and carries no cart, checkout or customer account. See RULE-18, NFR-SEC-4 and OQ-16.
