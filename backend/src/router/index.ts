@@ -1,9 +1,27 @@
 import type { FastifyInstance } from "fastify";
+
+import { requireAuth } from "@/helper/auth.guard.ts";
+
+/**
+ * A controller handler as Fastify receives it. Controllers narrow `request` to
+ * their own generics (`Params`, `Body`), which Fastify's route overloads accept;
+ * naming it once here keeps `mountRest`/`mountReadOnly` readable.
+ */
+type Handler = (request: any, reply: any) => unknown;
 import authController from "@/controllers/auth.controller.ts";
-import customerController from "@/controllers/customer.controller.ts";
 import { healthCheckHandler } from "@/controllers/health.controller.ts";
 import jwtUserController from "@/controllers/jwt_user.controller.ts";
 import roleController from "@/controllers/role.controller.ts";
+
+import auditEventController from "@/controllers/audit-event.controller.ts";
+import businessController from "@/controllers/business.controller.ts";
+import categoryController from "@/controllers/category.controller.ts";
+import menuController from "@/controllers/menu.controller.ts";
+import notificationController from "@/controllers/notification.controller.ts";
+import orderController from "@/controllers/order.controller.ts";
+import pricingRuleController from "@/controllers/pricing-rule.controller.ts";
+import productController from "@/controllers/product.controller.ts";
+import stockLedgerController from "@/controllers/stock-ledger.controller.ts";
 import userController from "@/controllers/user.controller.ts";
 
 /**
@@ -18,6 +36,53 @@ const pingHandler = async () => {
   return "pong\n";
 };
 
+/**
+ * The five standard REST verbs for one collection.
+ *
+ * ponytail: DELETE is registered as-is and the controller decides what it means.
+ * `RestController.remove` soft-deletes when the collection has `is_deleted` and
+ * hard-deletes otherwise, so one registration covers both without a per-route
+ * decision that could drift from the schema.
+ */
+const mountRest = (
+  server: FastifyInstance,
+  base: string,
+  // Typed loosely on purpose. The handlers take narrowed generics like
+  // `FastifyRequest<{ Params: Record<string,string> }>`, and a hand-written
+  // signature here is *wider* than what Fastify actually passes at runtime —
+  // under `exactOptionalPropertyTypes` that is a type error, not a safe
+  // contract. Fastify's own overloads accept these, so inference is enough.
+  controller: {
+    getAll: Handler;
+    getById: Handler;
+    create: Handler;
+    update: Handler;
+    remove: Handler;
+  }
+) => {
+  server.get(route(base), controller.getAll);
+  server.get(route(`${base}/:id`), controller.getById);
+  server.post(route(base), controller.create);
+  server.put(route(`${base}/:id`), controller.update);
+  server.patch(route(`${base}/:id`), controller.update);
+  server.delete(route(`${base}/:id`), controller.remove);
+};
+
+/**
+ * GET only. For the append-only collections (`stock_ledger`, `audit_events`).
+ *
+ * The route simply isn't registered — the controller's `readOnly` flag returning
+ * 405 is the backstop for anyone who mounts it later by mistake.
+ */
+const mountReadOnly = (
+  server: FastifyInstance,
+  base: string,
+  controller: { getAll: Handler; getById: Handler }
+) => {
+  server.get(route(base), controller.getAll);
+  server.get(route(`${base}/:id`), controller.getById);
+};
+
 const registerRoutes = async (server: FastifyInstance) => {
   server.get(route("/ping"), pingHandler);
   server.get(route("/health"), healthCheckHandler);
@@ -26,28 +91,72 @@ const registerRoutes = async (server: FastifyInstance) => {
   server.post(route("/auth/sign-in"), authController.signIn);
   server.post(route("/auth/refresh"), authController.refresh);
   server.post(route("/auth/revoke"), authController.revoke);
-  server.get(route("/auth/me"), authController.me);
+  
 
   // Legacy aliases from the pre-/api/v1 layout.
   server.post(route("/jwt_user/token"), jwtUserController.createToken);
   server.post(route("/jwt_user/refresh"), jwtUserController.refreshToken);
   server.post(route("/jwt_user/revoke"), jwtUserController.revokeToken);
 
-  server.post(route("/users"), userController.create);
-  server.get(route("/users"), userController.getAll);
-  server.get(route("/users/:id"), userController.getById);
-  server.put(route("/users/:id"), userController.update);
-  server.patch(route("/users/:id"), userController.update);
-  server.delete(route("/users/:id"), userController.remove);
-
-  // Customer (parent DB). `validate` takes customer_code in the POST body, so it
-  // no longer collides with the `/customers/:customer_code` param route and needs
-  // no ordering guarantee.
-  server.post(route("/customers/validate"), customerController.validate);
-  server.get(route("/customers/:customer_code"), customerController.getByCode);
-
+  // Roles are code constants (role.definitions.ts), never a collection. Public:
+  // they are the label set a sign-in form needs before it has a token.
   server.get(route("/roles"), roleController.getAll);
   server.get(route("/roles/:role_code"), roleController.getByCode);
+
+  // ---- Everything below requires a valid access token ----
+  //
+  // A plugin scope, not a per-route flag: one hook covers every route added
+  // inside, so a new collection mounted here cannot be accidentally public.
+  // Anything added after this `register` lands back on the parent instance and
+  // is unprotected — that ordering is the whole mechanism, so keep it explicit.
+  await server.register(async (api) => {
+    api.addHook("preHandler", requireAuth);
+
+    // Already parses the token itself and needs `request.auth` to be unset only to
+    // produce its own 401, so it would work either way — registered here so "who am
+    // I" cannot be asked anonymously.
+    api.get(route("/auth/me"), authController.me);
+
+    // Business is a singleton (SCHEMA.md §2). No list, no create, no delete —
+    // the document is seeded once with a fixed _id and only settings editable.
+    api.get(route("/business"), businessController.get);
+    api.put(route("/business"), businessController.update);
+    api.patch(route("/business"), businessController.update);
+
+    // Users. No DELETE: FR-014 deactivates via `status: "deactivated"` so the
+    // account stays resolvable for its audit history.
+    api.get(route("/users"), userController.getAll);
+    api.get(route("/users/:id"), userController.getById);
+    api.post(route("/users"), userController.create);
+    api.put(route("/users/:id"), userController.update);
+    api.patch(route("/users/:id"), userController.update);
+
+    mountRest(api, "/categories", categoryController);
+    mountRest(api, "/products", productController);
+    mountRest(api, "/menus", menuController);
+    mountRest(api, "/pricing_rules", pricingRuleController);
+    mountRest(api, "/orders", orderController);
+
+    // Order lifecycle. NOT `mountRest` — a generic findOneAndUpdate cannot do
+    // any of this: confirming assigns a counter-allocated number, decrements
+    // guarded stock and freezes RULE-03 totals in one atomic unit, so it needs
+    // the `withTransaction` engine. These are declared after `mountRest` on
+    // purpose so `/orders/:id` (the CRUD wildcard) cannot shadow them.
+    api.post(route("/orders/:id/confirm"), orderController.confirm);
+    api.post(route("/orders/:id/cancel"), orderController.cancel);
+    api.post(route("/orders/:id/returns"), orderController.returnItems);
+
+    // Append-only history. GET only — see mountReadOnly.
+    mountReadOnly(api, "/stock_ledger", stockLedgerController);
+    mountReadOnly(api, "/audit_events", auditEventController);
+
+    // Notifications: list + mark read. POST is refused by the controller — the
+    // write comes from whichever action raised the notification, not a client.
+    api.get(route("/notifications"), notificationController.getAll);
+    api.get(route("/notifications/:id"), notificationController.getById);
+    api.patch(route("/notifications/read-all"), notificationController.markAllRead);
+    api.patch(route("/notifications/:id/read"), notificationController.markRead);
+  });
 };
 
 export default registerRoutes;

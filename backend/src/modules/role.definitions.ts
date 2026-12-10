@@ -1,16 +1,17 @@
 /**
- * Canonical role definitions.
+ * Canonical role definitions (SCHEMA.md §3.2, §9.5).
  *
  * Roles are code constants, not database data. The PRD fixes exactly three
- * (PRD §8) and never permits user-defined roles. Keeping them in Mongo would
- * need a seed job, would drift between code and collection, and — because the
- * generic REST controller exposed POST/PUT/DELETE on /roles — would leave an
- * unauthenticated path to mint an arbitrary role or delete VENDOR_OWNER.
+ * (PRD §8) and never permits user-defined roles, so the `role` collection that
+ * used to mirror these is gone (SCHEMA.md §2). Keeping them in Mongo would need a
+ * seed job, would drift between code and collection, and would leave an
+ * unauthenticated path to mint an arbitrary role or edit VENDOR_OWNER's
+ * permissions.
  *
  * `permissions` means different things per role, by design:
  *   - SUPER_ADMIN and VENDOR_OWNER hold every listed permission by default.
- *   - VENDOR_STAFF lists the CEILING an Owner may grant to a staff member.
- *     The live grant lives on the user document (PRD §8, FR-018, FR-019).
+ *   - VENDOR_STAFF lists the CEILING an Owner may grant to a staff member. The
+ *     live grant lives on the user document (FR-018, FR-019).
  *
  * This file is the only place a role may be defined. If a permission is not
  * listed here, no role can exercise it.
@@ -29,73 +30,64 @@ export const ROLE_CODES = [
 export type RoleCode = (typeof ROLE_CODES)[number];
 
 /**
- * Permission codes map 1:1 to the PRD §8 permission matrix rows.
- * Prefixed `platform.` for Super Admin concerns and `tenant.` for vendor ones,
- * so a missing tenant scope is visible by name.
+ * Staff-grantable permissions (SCHEMA.md §3.2).
+ *
+ * Exactly the five codes the UI renders as checkboxes on the Staff form. Kept as
+ * its own list so the staff editor is driven off the permissions a staff member
+ * can actually hold — adding a tenant permission here without adding it to the
+ * Owner list would be a mistake, so the two lists below are checked against it.
+ */
+export const STAFF_PERMISSIONS = [
+  "catalog.edit",
+  "inventory.adjust",
+  "order.edit",
+  "order.cancel",
+  "order.return",
+] as const;
+
+/**
+ * Permission codes map 1:1 to the PRD §8 matrix. `platform.` for Super Admin
+ * concerns, `tenant.` for vendor ones, so a missing tenant scope is visible by
+ * name.
  */
 export type Permission =
-  | "platform.vendor.manage"
-  | "platform.plan.manage"
+  | "platform.owner.manage"
+  | "platform.business.manage"
   | "platform.health.view"
-  | "tenant.catalog.manage"
-  | "tenant.pricing.manage"
-  | "tenant.staff.manage"
-  | "tenant.order.create"
-  | "tenant.order.discount.apply"
-  | "tenant.order.cancel"
-  | "tenant.order.return"
-  | "tenant.inventory.adjust"
-  | "tenant.analytics.view"
-  | "tenant.audit.view";
+  | `tenant.${(typeof STAFF_PERMISSIONS)[number]}`;
 
 export interface RoleDefinition {
   readonly role_code: RoleCode;
   readonly role_name: string;
   readonly description: string;
-  /** Platform roles are not tenant-scoped and may never read vendor business data (RULE-14). */
+  /** Platform roles are not tenant-scoped and may never read business data (RULE-14). */
   readonly scope: "platform" | "tenant";
   readonly permissions: readonly Permission[];
 }
 
 const SUPER_ADMIN_PERMISSIONS = [
-  "platform.vendor.manage",
-  "platform.plan.manage",
+  "platform.owner.manage",
+  "platform.business.manage",
   "platform.health.view",
 ] as const satisfies readonly Permission[];
 
-const VENDOR_OWNER_PERMISSIONS = [
-  "tenant.catalog.manage",
-  "tenant.pricing.manage",
-  "tenant.staff.manage",
-  "tenant.order.create",
-  "tenant.order.discount.apply",
-  "tenant.order.cancel",
-  "tenant.order.return",
-  "tenant.inventory.adjust",
-  "tenant.analytics.view",
-  "tenant.audit.view",
-] as const satisfies readonly Permission[];
+/** Every staff-grantable permission, tenant-prefixed. Owner holds them all. */
+const VENDOR_OWNER_PERMISSIONS: readonly Permission[] = STAFF_PERMISSIONS.map(
+  (permission) => `tenant.${permission}` as Permission
+);
 
 /**
  * Staff ceiling = the ◐ cells of the PRD §8 matrix. Everything here is off by
  * default (FR-019) and granted individually by the Owner.
  */
-const VENDOR_STAFF_PERMISSIONS = [
-  "tenant.catalog.manage",
-  "tenant.order.create",
-  "tenant.order.discount.apply",
-  "tenant.order.cancel",
-  "tenant.order.return",
-  "tenant.inventory.adjust",
-  "tenant.analytics.view",
-] as const satisfies readonly Permission[];
+const VENDOR_STAFF_PERMISSIONS = VENDOR_OWNER_PERMISSIONS;
 
 export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
   {
     role_code: ROLE_SUPER_ADMIN,
     role_name: "Super Admin",
     description:
-      "Platform operator. Manages vendor accounts, plans and platform health. Never reads vendor orders, catalog or revenue (BR-002, RULE-14).",
+      "Platform operator. Creates the Owner account and watches platform health. Never reads orders, catalog or revenue (BR-002, RULE-14).",
     scope: "platform",
     permissions: SUPER_ADMIN_PERMISSIONS,
   },
@@ -103,7 +95,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
     role_code: ROLE_VENDOR_OWNER,
     role_name: "Vendor Owner",
     description:
-      "Full control of one tenant: settings, staff, catalog, pricing, orders, inventory and analytics. Unlimited discount authority within the subtotal (RULE-04).",
+      "Full control of the business: settings, staff, catalog, pricing, orders, inventory and analytics. Unlimited discount authority within the subtotal (RULE-04).",
     scope: "tenant",
     permissions: VENDOR_OWNER_PERMISSIONS,
   },
@@ -118,7 +110,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
 ];
 
 const ROLE_BY_CODE = new Map<RoleCode, RoleDefinition>(
-  ROLE_DEFINITIONS.map((role) => [role.role_code, role]),
+  ROLE_DEFINITIONS.map((role) => [role.role_code, role])
 );
 
 export const isRoleCode = (value: unknown): value is RoleCode =>

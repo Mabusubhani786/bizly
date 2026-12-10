@@ -13,3 +13,7 @@ coverage/
 .vscode/
 .DS_Store
 
+# Dropped-collection exports from src/db/drop-legacy.ts. Real documents from the
+# pre-migration database — never commit these.
+legacy-backup-*.json
+

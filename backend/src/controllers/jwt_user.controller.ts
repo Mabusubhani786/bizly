@@ -1,8 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import mongoose from "mongoose";
-import UserAuthToken from "@/schemas/parent/user-auth-token.schema.ts";
-import User, { type IUser } from "@/schemas/parent/user.schema.ts";
-import Role from "@/schemas/parent/role.schema.ts";
+import UserAuthToken from "@/schemas/user-auth-token.schema.ts";
+import User, { type IUser } from "@/schemas/user.schema.ts";
+import { getRoleDefinition, isRoleCode } from "@/modules/role.definitions.ts";
 import {
   accessTokenExpiresIn,
   generateAccessToken,
@@ -20,11 +20,13 @@ import {
 } from "@/helper/response-formatter.ts";
 
 export interface JwtUserTokenRequestBody {
-  /** Either user_name or email - whichever the caller prefers to sign in with. */
+  /**
+   * The login handle — the email (SCHEMA.md §3.2). `email` is kept as an alias so
+   * an existing client sending `{ email, password }` keeps working; `identifier`
+   * wins when both are sent.
+   */
   identifier?: string;
-  /** Back-compat aliases; `identifier` wins when both are sent. */
   email?: string;
-  user_name?: string;
   password: string;
 }
 
@@ -47,33 +49,25 @@ type DuplicateKeyError = {
 };
 
 /**
- * Strips `password` and joins the role label, so one object can be used as the
+ * Strips `password` and resolves the role label, so one object can be used as the
  * JWT `user_data` claim, the refresh claim, and the `/me` body without the three
  * call sites drifting apart.
  *
- * `role_name` (and the role's own `role_code`) come from the `role` collection via
- * `role_id`, so the client renders labels without hardcoding them. The user's own
- * `role_code` is deliberately left as the authority — see user.schema.ts.
+ * `role_name` comes from `ROLE_DEFINITIONS` — roles are code constants, not rows
+ * (SCHEMA.md §9.5), and the `role` collection is deleted. So this is a lookup in a
+ * Map that is already in memory: the label costs nothing and no longer needs the
+ * `role_id` pointer that used to sit on the user document.
  *
- * A user with no `role_id` (predates the field) or a dangling one comes back
- * without a name rather than failing sign-in.
+ * `role_code` on the user stays authoritative; this only supplies the label.
  */
-const sanitizeUserRecord = async (user: Record<string, unknown>) => {
-  const { password, ...safeUser } = user;
-  const roleId = user.role_id;
+const sanitizeUserRecord = (user: Record<string, unknown>) => {
+  const { password, one_time_token, ...safeUser } = user;
 
-  if (!roleId) {
+  if (!isRoleCode(safeUser.role_code)) {
     return safeUser;
   }
 
-  const role = await Role.findById(roleId)
-    .select({ role_name: 1, role_code: 1 })
-    .lean()
-    .exec();
-
-  return role
-    ? { ...safeUser, role_name: role.role_name, role_code: role.role_code }
-    : safeUser;
+  return { ...safeUser, role_name: getRoleDefinition(safeUser.role_code).role_name };
 };
 
 const getErrorMessage = (error: unknown): string => {
@@ -121,25 +115,21 @@ class JwtUserController {
   ) => {
     try {
       const body = request.body;
-      // One field accepts both handles: user_name OR email.
-      const identifier = (
-        body?.identifier ?? body?.user_name ?? body?.email
-      )?.trim().toLowerCase();
+      // One field accepts either handle name; both resolve to the same email
+      // lookup. Lowercased because `user.email` is stored lowercased.
+      const identifier = (body?.identifier ?? body?.email)?.trim().toLowerCase();
       const password = body?.password;
 
       if (!identifier || !password) {
         return reply.code(400).send(
           formatFailResponse({
-            message: "user_name or email, and password, are required",
+            message: "email and password are required",
           })
         );
       }
 
       // select("+password") because the field is select:false by default.
-      const user = await User.findOne({
-        status: "active",
-        $or: [{ user_name: identifier }, { email: identifier }],
-      })
+      const user = await User.findOne({ status: "active", email: identifier })
         .select("+password")
         .lean<UserRecord>()
         .exec();
@@ -161,7 +151,7 @@ class JwtUserController {
         );
       }
 
-      const userSnapshot = await sanitizeUserRecord(
+      const userSnapshot = sanitizeUserRecord(
         user as unknown as Record<string, unknown>
       );
       const userId = String(user._id);
@@ -180,11 +170,9 @@ class JwtUserController {
       const ipAddress = request.ip;
 
       await UserAuthToken.create({
-        customer_id: user.customer_id,
         user_id: user._id,
         // Hashed, never the token itself (stack §7.3).
         refresh_token_hash: hashToken(refreshToken.token),
-        access_expires_at: accessToken.expiresAt,
         refresh_expires_at: refreshToken.expiresAt,
         is_revoked: false,
         device_info: deviceInfo,
@@ -276,7 +264,7 @@ class JwtUserController {
         );
       }
 
-      const userSnapshot = await sanitizeUserRecord(user as unknown as Record<string, unknown>);
+      const userSnapshot = sanitizeUserRecord(user as unknown as Record<string, unknown>);
 
       const accessToken = generateAccessToken({
         sub: String(user._id),
@@ -295,7 +283,6 @@ class JwtUserController {
         { _id: tokenRecord._id, is_revoked: false },
         {
           refresh_token_hash: hashToken(refreshToken.token),
-          access_expires_at: accessToken.expiresAt,
           refresh_expires_at: refreshToken.expiresAt,
           rotated_at: new Date(),
         }
@@ -366,7 +353,7 @@ class JwtUserController {
       formatSuccessResponse({
         message: "Token is valid",
         data: {
-          user: await sanitizeUserRecord(user as unknown as Record<string, unknown>),
+          user: sanitizeUserRecord(user as unknown as Record<string, unknown>),
           access_expires_in: Math.max(
             0,
             Math.floor(claims.exp - Date.now() / 1000)

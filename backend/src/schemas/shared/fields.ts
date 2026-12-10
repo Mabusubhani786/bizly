@@ -1,15 +1,15 @@
 /**
- * Schema building blocks shared by every Bizly model.
+ * Schema building blocks shared by every Bizly model (SCHEMA.md §1).
  *
  * Three rules are encoded here rather than repeated per-model, because getting
  * any of them wrong is a correctness or security bug:
  *
- *  1. `customerField`  — every vendor-owned document carries `customer_id` (PRD §8).
- *     NFR-SEC-1 requires customer scope enforced at the data layer.
- *  2. `moneyField`   — money is stored as integer minor units (stack §14).
- *     Never a float, never a decimal string.
- *  3. `softDeleteFields` — business records are soft-deleted, never removed
- *     (FR-058). Only the customer purge hard-deletes (FR-010).
+ *  1. `namedRef`     — a foreign key stored as `{ _id, name }` (§1.5), so lists
+ *     and bills render without a join.
+ *  2. `moneyField`   — money is an integer count of the currency's minor unit
+ *     (paise, cents). Never a float, never a decimal string.
+ *  3. `deletedField` — soft delete is ONE boolean (§1.7). Who and when live in
+ *     `audit_event`, not duplicated on every row.
  */
 
 import { Schema } from "mongoose";
@@ -23,16 +23,47 @@ import { Schema } from "mongoose";
  */
 
 /**
- * The customer that owns this document. `null` is allowed only for genuinely
- * platform-scoped collections (plans, platform audit events); every
- * vendor-owned model must mark this `required`.
+ * The `{ _id, name }` foreign key (SCHEMA.md §1.5, §4).
+ *
+ * `name` is the whole point: a list or a bill renders without a join. Live
+ * documents get it rewritten on rename; historical ones never are, which is what
+ * keeps past bills true.
+ *
+ * ponytail: the same sub-shape is built about ten times across the schemas. It is
+ * the one piece worth sharing — a single definition means a rename rule change
+ * lands once instead of ten times. Anything else repeated fewer times stays
+ * inline.
  */
-export const customerField = (required = true) => ({
-  type: Schema.Types.ObjectId,
-  ref: "Customer",
-  required,
-  index: true,
+export const namedRef = (ref: string) => ({
+  _id: { type: Schema.Types.ObjectId, ref, required: true as const },
+  name: { type: String, required: true as const, trim: true, maxlength: 200 },
 });
+
+/** `namedRef` as a standalone embedded schema, for use inside an array. */
+export const namedRefSchema = (ref: string) =>
+  new Schema(namedRef(ref), { _id: false });
+
+/**
+ * The same `{ _id, name }` shape but WITHOUT a mongoose `ref`.
+ *
+ * For `business.locations`, which is an embedded subdocument of the one business
+ * document rather than its own collection. A `ref` there is worse than useless: it
+ * points at the `business` collection, so `populate("locations")` would resolve
+ * every location to the same singleton document instead of the location, silently
+ * rendering the wrong name on a staff-permission picker and an order form.
+ *
+ * Callers join these by hand against `business.locations[]` — there is only one
+ * document to look in, so it is a `.findOne` on a constant `_id`, not a query
+ * with a real cost.
+ */
+export const embeddedRef = () => ({
+  _id: { type: Schema.Types.ObjectId, required: true as const },
+  name: { type: String, required: true as const, trim: true, maxlength: 200 },
+});
+
+/** `embeddedRef` as a standalone embedded schema, for use inside an array. */
+export const embeddedRefSchema = () =>
+  new Schema(embeddedRef(), { _id: false });
 
 /**
  * Money as an integer count of the currency's minor unit (paise, cents).
@@ -72,35 +103,33 @@ export const percentBpsField = () => ({
   },
 });
 
-/** Actor attribution, present on every mutable record. */
-export const actorFields = () => ({
-  created_by: { type: Schema.Types.ObjectId, ref: "User" },
-  updated_by: { type: Schema.Types.ObjectId, ref: "User" },
-});
-
-/** FR-058: soft delete everywhere except customer purge. */
-export const softDeleteFields = () => ({
-  is_deleted: { type: Boolean, default: false, index: true },
-  deleted_at: { type: Date },
-  deleted_by: { type: Schema.Types.ObjectId, ref: "User" },
+/**
+ * Soft delete is one boolean and nothing else (SCHEMA.md §1.7). Who deleted it
+ * and when is an `audit_event` row, so `deleted_at`/`deleted_by` are not
+ * duplicated across every collection to answer a question only the audit trail
+ * is asked.
+ */
+export const deletedField = () => ({
+  is_deleted: { type: Boolean, default: false },
 });
 
 /**
- * Standard schema options, matching the existing codebase convention.
+ * Standard schema options (SCHEMA.md §1.8).
  *
- * `versionKey: false` drops Mongoose's `__v` field. Nothing in this codebase
- * used it for optimistic concurrency (it was only ever filtered out of generated
- * schema docs), so it was dead weight that leaked into every API response and
- * into the `user_data` claim of every access token.
+ * `versionKey: false` drops Mongoose's `__v` field. Nothing here used it for
+ * optimistic concurrency — it only ever leaked into API responses and into the
+ * `user_data` claim of every access token.
  *
- * Note: this only stops `__v` being written from now on. Documents written
- * before this change still have the field stored, so it will keep appearing in
- * reads until a one-time `$unset` migration runs against each collection.
- *
- * The name says "timestamps" but it now carries the version-key setting too;
- * rename to `schemaOptions` if these options grow again.
+ * `createdOnlyOptions` is for the append-only collections, which have no
+ * `updated_date` at all.
  */
 export const timestampOptions = {
   timestamps: { createdAt: "created_date", updatedAt: "updated_date" },
+  versionKey: false,
+} as const;
+
+/** Timestamp options for an immutable collection: `created_date` only. */
+export const createdOnlyOptions = {
+  timestamps: { createdAt: "created_date", updatedAt: false },
   versionKey: false,
 } as const;

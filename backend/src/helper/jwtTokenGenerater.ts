@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-interface TokenPayload {
+// Exported so auth.guard.ts can type the identity it attaches to the request
+// without re-declaring the shape and drifting from it.
+export interface TokenPayload {
   sub: string;
   email: string;
   user_data?: Record<string, unknown>;
