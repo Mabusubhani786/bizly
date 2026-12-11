@@ -1,6 +1,6 @@
 # Bizly: Present Codebase and Database Structure
 
-> **Database update:** This is the pre-cutover audit snapshot. The backend now uses Supabase Postgres and Drizzle. See the [current schema](../SCHEMA.md) and [backend setup](../backend/drizzle/README.md) for entry points, migrations and seed commands.
+> **Database update:** This is the pre-cutover audit snapshot. See the [current technology stack](./TECH_STACK.md), [schema](../SCHEMA.md) and [backend setup](../backend/drizzle/README.md).
 
 > Snapshot: 2026-12-11 · `c4f4c3f`
 > Sources of truth: `backend/src`, `frontend/src`, `backend/src/schemas`, generated [`SCHEMA.md`](../SCHEMA.md).

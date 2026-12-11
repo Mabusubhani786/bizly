@@ -13,7 +13,7 @@ export const deviceStatus = pgEnum("device_status", ["pending", "active", "suspe
 export const receiptStatus = pgEnum("sync_receipt_status", ["received", "applied", "needs_attention"]);
 export const receiptKind = pgEnum("sync_receipt_kind", [
   "sale", "payment", "complete", "cancel", "return", "stock_movement", "stock_count",
-  "cash_open", "cash_movement", "cash_close",
+  "cash_open", "cash_movement", "cash_close", "settlement",
 ]);
 
 export const locations = pgTable("location", {
@@ -170,7 +170,8 @@ export const paymentRecords = pgTable("payment_record", {
   id: recordId(),
   receipt_id: uuid().notNull().unique().references(() => syncReceipts.uuid),
   order_id: uuid().notNull().references(() => orders.uuid),
-  method: varchar({ length: 100 }).notNull(),
+  // Keep historical labels and earlier method-free settlements readable.
+  method: varchar({ length: 100 }),
   amount_minor: amount().notNull(),
   change_minor: amount().default(0).notNull(),
   ...auditFields(),
@@ -234,11 +235,26 @@ export const notificationOutbox = pgTable("notification_outbox", {
   attempts: integer().default(0).notNull(),
   deliver_after: time().defaultNow().notNull(),
   delivered_at: time(),
+  failed_at: time(),
+  last_error_code: varchar({ length: 100 }),
   ...auditFields(),
 }, (t) => [
   uniqueIndex("notification_outbox_delivery_key").on(t.event_key, t.recipient_id, t.channel),
-  index("notification_outbox_pending_idx").on(t.deliver_after).where(sql`${t.delivered_at} is null`),
+  index("notification_outbox_pending_idx").on(t.deliver_after).where(sql`${t.delivered_at} is null and ${t.failed_at} is null`),
   check("notification_outbox_channel_check", sql`${t.channel} in ('in_app', 'email') and ${t.attempts} >= 0`),
+  check("notification_outbox_terminal_check", sql`${t.delivered_at} is null or ${t.failed_at} is null`),
+]).enableRLS();
+
+export const realtimeOutbox = pgTable("realtime_outbox", {
+  id: recordId(),
+  receipt_id: uuid().notNull().references(() => syncReceipts.uuid),
+  location_id: uuid().notNull().references(() => locations.uuid),
+  status: receiptStatus().notNull(),
+  published_at: time(),
+  ...auditFields(),
+}, (t) => [
+  uniqueIndex("realtime_outbox_receipt_status_key").on(t.receipt_id, t.status),
+  index("realtime_outbox_pending_idx").on(t.id).where(sql`${t.published_at} is null`),
 ]).enableRLS();
 
 export const importBatches = pgTable("import_batch", {

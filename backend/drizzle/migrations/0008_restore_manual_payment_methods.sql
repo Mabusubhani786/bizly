@@ -1,0 +1,1 @@
+ALTER TABLE "business" ADD COLUMN "payment_methods" jsonb DEFAULT '["Cash","UPI","Card"]'::jsonb NOT NULL;

@@ -2,7 +2,7 @@
 
 The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores Super Admins, plans, vendors, the unique Owner email directory, hashed activation links, lifecycle events, subscription payments, templates and content-free purge receipts. Each vendor registry row has a unique `organization_code` alongside its numeric ID and UUID. The registry maps the code to the vendor's database name and runtime role. Trading records live in the vendor databases.
 
-The parent registry groups country, time zone, currency code, and currency exponent in `organization_details`. Provisioning uses these values to seed the vendor's `business` profile. The vendor profile stores its operating settings, contact information, tax details, receipt settings, payment labels, and locations.
+The parent registry groups country, time zone, currency code, and currency exponent in `organization_details`. Provisioning uses these values to seed the vendor's `business` profile. The vendor profile stores its operating settings, contact information, tax details, receipt settings, and locations.
 
 The parent `vendor_site` directory links each site to the vendor's Owner record and identifies it by the UUID of the matching tenant location. Provisioning and upgrades refresh the site's code, name, and active/default status. Vendor users and detailed site records live in the vendor databases.
 
@@ -22,12 +22,12 @@ Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [
 |---|---|
 | `user` | Application accounts, role and location grants. JWT sessions continue using the account UUID. |
 | `user_auth_token` | Hashed refresh tokens, expiry, revocation, and rotation history, linked to the account UUID. |
-| `business` | Singleton trading profile with an optional business description, locations, and manual payment labels. Managed vendor databases store the same `organization_code` as the parent registry. |
+| `business` | Singleton trading profile with locations and `payment_methods` containing Cash, UPI and Card. Managed vendor databases store the same `organization_code` as the parent registry. |
 | `category` | Display order, activation and soft deletion. Live names are unique. |
 | `product` | Prices in minor units, stock balance and category references. Live SKUs are unique. |
 | `menu` | Menu items, price overrides and publishing metadata. |
 | `pricing_rule` | Versioned discounts, taxes and charges. Live names are unique within each rule kind. |
-| `order` | Drafts and sale history with line, applied-rule and payment snapshots. Order number, bill code and confirmation reference are unique when present. |
+| `order` | Drafts and sale history with line, applied-rule and settlement snapshots. `receipt_code` is the unique QR lookup key. Order number, bill code and confirmation reference are unique when present. |
 | `counter` | Number allocation for orders. |
 | `stock_ledger` | Signed order movements with before/after stock balances. |
 | `notification` | Recipient-scoped messages and read timestamps. |
@@ -39,9 +39,11 @@ Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [
 | `device`, `device_user` | Device approval, readiness, user and location access. |
 | `sync_receipt`, `reconciliation_exception` | Durable intake, device order, replay and conflict handling, status and review evidence. |
 | `stock_movement`, `stock_balance` | Per-location journal and projected balances, including physical counts. |
-| `receipt_order`, `payment_record`, `order_reversal` | Receipt-to-order identity, linked payment entries and reversals. |
+| `receipt_order`, `payment_record`, `order_reversal` | Receipt-to-order identity, linked device settlements and reversals. New settlements record Cash, UPI or Card. Historical labels and amounts are preserved. |
 | `cash_session`, `cash_movement`, `daily_sale` | Drawer movements and close, and daily/location sale and reversal summaries. |
-| `notification_outbox`, `import_batch`, `import_row`, `menu_publication` | Business event delivery, import history and public menu versions. |
+| `notification_outbox` | Recipient delivery schedule, attempts, delivery or terminal failure state, and last error code. |
+| `realtime_outbox` | Tenant-local receipt status changes written in the receipt transaction, with location scope and a pending-publication index. |
+| `import_batch`, `import_row`, `menu_publication` | Import history and revocable public menu versions. |
 
 Table names are singular. Parent and vendor setup apply the Drizzle layout physically, with the sequence-backed `id` first, then domain fields, then `created_time`, `updated_time`, `created_by`, `updated_by`, and the unique `uuid`. The column reorder runs in one transaction per database after its schema migrations. It copies existing rows and restores sequences, constraints, indexes, triggers, row security, and grants. Tables already in order are skipped. `created_by` and `updated_by` default to `system`. The core trading tables use an update-time trigger and the workflow schema uses Drizzle update hooks.
 

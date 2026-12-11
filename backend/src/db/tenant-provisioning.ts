@@ -273,7 +273,6 @@ async function migrateVendor(
         name: vendor.business_name, country, timezone, currency_code, currency_exponent,
         business_description,
         locations: [location],
-        payment_methods: [{ label: "Cash", is_active: true }],
       }).onConflictDoNothing({ target: business.business_key });
       await tx.update(business).set({ organization_code: vendor.organization_code })
         .where(and(eq(business.business_key, "business"), isNull(business.organization_code)));

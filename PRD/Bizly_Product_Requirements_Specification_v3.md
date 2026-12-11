@@ -10,6 +10,8 @@
 **Requirement classification tags used throughout:** `[E]` Explicit (stated or clearly required by the Project Idea) · `[R]` Recommended (not requested) · `[A]` Assumption (inferred) · `[Q]` Open question.
 
 **Client directives applied:** (1) the product name is not "Zenith"; (2) **no online payment method is maintained**. There is no payment gateway, no online checkout, no card/UPI/wallet processing by the platform, and no online subscription billing.
+
+**Scope update, 11 December 2026.** Staff record payments already received using Cash, UPI or Card. Recording the outstanding balance marks the order Paid and saves the method. These are fixed choices for manual recording. Gateways, payment QR, split-by-method checkout and online billing are out of scope. Cash drawer records and manual subscription bookkeeping are retained. QR codes support public menu viewing and authorized receipt retrieval, including on printed and PDF receipts.
 **v3.0** combines the Bizly specification and the offline-first POS and stock ledger requirements into one document with a single set of IDs. It follows the 23-section structure below. The main change from the original Bizly scope is online and offline working, which **needs written client approval (OQ-18)**.
 
 **Honest limit.** Devices that are offline cannot see each other's sales. The product keeps every sale and detects a shortage; it cannot guarantee that two devices never sell the same last unit.
@@ -498,12 +500,12 @@ Common to all vendor features: users act only within their role and their own ve
 |---|---|
 | Purpose / value | Record settlement without any online processing |
 | Actors | Owner, Staff |
-| Inputs | Payment method (from vendor-configurable **offline** list: Cash default; e.g., "Card at external terminal", "Other" `[A]`), amount received, optional reference note |
-| Main flow | On completion, staff selects method and amount → cash change computed → order marked Paid |
-| Business rules | **The platform never initiates, verifies, or processes any online payment**; recorded methods are labels only; split payment across methods `[A]` allowed; unpaid/pay-later status allowed for take-away/dine-in bill-later `[A]` |
-| Validations | Amount ≥ grand total for cash; split amounts sum to total |
-| Errors | Underpayment without pay-later flag |
-| Edge cases | Overpayment recorded as change; payment method later disabled (kept on history) |
+| Inputs | Cash, UPI or Card for a payment already received |
+| Main flow | Staff selects the method → system records the outstanding amount and marks the order Paid |
+| Business rules | Recording can happen online or offline. The staff member confirms receipt of funds. Bizly never initiates, verifies or processes payments. |
+| Validations | Only the three supported choices are accepted. Cash can be associated with a drawer during device sync. |
+| Errors | Unsupported method or no outstanding amount |
+| Edge cases | Retries must not duplicate a payment. Unpaid orders stay Unpaid until staff records settlement. |
 | AC | AC-21 |
 
 ### F-15 Inventory Tracking (M8)
@@ -913,7 +915,7 @@ flowchart TD
 | FR-038 | Order state transitions follow F-13 and each is logged with actor and timestamp. | F-13 |
 | FR-039 | Editing a non-completed order recomputes totals, adjusts stock by the delta and writes an audit entry. | F-13 |
 | FR-040 | Completed orders cannot be edited, only returned. | F-13 |
-| FR-041 | Users can record payment using vendor-configured offline methods, including split payment; the system computes change for cash. | F-14 |
+| FR-041 | Users can record payment already received using Cash, UPI or Card. Recording the outstanding amount saves the method and marks the order Paid. | F-14 |
 | FR-042 | No feature initiates, verifies or processes online payments, refunds, or subscription charges. | F-14 |
 | FR-043 | Owner can enable inventory tracking per product with opening stock and low-stock threshold. | F-15 |
 | FR-044 | Every stock change creates an immutable ledger entry with actor, reason, quantity and device; running balances are calculated from the history. | F-15 |
@@ -1281,7 +1283,7 @@ Client answers to §22; tax advice for each launch region; email delivery; suppo
 | AC-18 | **Given** items, a 10 % discount, an 5 % tax and a fixed charge **When** totals compute **Then** the result matches RULE-03 exactly to the minor currency unit. |
 | AC-19 | **Given** a staff limit of 10 % **When** they apply 15 % **Then** it is rejected and no order is confirmed; **When** 10 % **Then** accepted. Double-tapping Confirm creates exactly one order. |
 | AC-20 | **Given** a Completed order **When** a user attempts to edit it **Then** the edit is refused and Return is offered. |
-| AC-21 | **Given** a total of 480 **When** cash 500 is entered **Then** change 20 is shown and the order is marked Paid; no online payment option appears anywhere. |
+| AC-21 | **Given** an unpaid order **When** authorized staff records the outstanding balance as Cash, UPI or Card **Then** the order is Paid and the selected method appears on the receipt. A retry records the payment once. |
 | AC-22 | **Given** a tracked product with stock 10 **When** an order for 3 is confirmed **Then** stock is 7 and a ledger entry exists. |
 | AC-23 | **Given** stock 1 with the block policy **When** one online device sells it and a second has received that update **Then** the second is blocked. Near-simultaneous or offline sales follow AC-41. |
 | AC-24 | **Given** a Confirmed paid order **When** cancelled with a reason **Then** stock is restored, revenue excludes it, and "Refund due (manual)" appears. |
@@ -1321,7 +1323,7 @@ Numbered inferences (all tagged `[A]` above). Key ones:
 |---|---|
 | A-01 | Analytics period definitions as in F-18 (calendar-based, vendor timezone; week starts Monday by default). |
 | A-02 | Staff discount limit is a percentage cap (optionally plus a max amount). Over-limit is blocked, not routed for approval. |
-| A-03 | Payment methods are vendor-defined offline labels (Cash default); split and pay-later allowed. |
+| A-03 | Cash, UPI and Card are fixed manual payment methods. |
 | A-04 | Subscription payments are recorded manually by Super Admin; 7-day grace then read-only on expiry. |
 | A-05 | One Owner account per tenant; multiple locations belong to that tenant. |
 | A-06 | Default return window is 7 days. |

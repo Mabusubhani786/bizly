@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { vendors } from "../../drizzle/parent/schema.ts";
 import { auditEvents, users } from "../../drizzle/schema.ts";
-import { cashSessions, devices, deviceUsers, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, devices, deviceUsers, realtimeOutbox, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "./database-address.ts";
 import { lockCashSession, postCashMovement } from "./sync-cash.ts";
 import { int, text, uuid } from "./sync-input.ts";
@@ -20,6 +20,12 @@ type Binding = { deviceUuid: string; userUuid: string };
 type Envelope = {
   reference: string; sequence: number; version: number; kind: Kind; occurredAt: string; payload: Record<string, unknown>;
 };
+
+async function queueRealtimeUpdate(tx: TradingTransaction, receipt: Receipt, status: Receipt["status"]) {
+  await tx.insert(realtimeOutbox).values({
+    receipt_id: receipt.uuid, location_id: receipt.location_id, status, created_by: receipt.user_id,
+  }).onConflictDoNothing();
+}
 
 function canonical(value: unknown, depth = 0): string {
   if (depth > 24) throw new DatabaseSetupError("Sync record nesting exceeds the supported limit.");
@@ -81,6 +87,7 @@ async function receive(tx: TradingTransaction, vendor: Vendor, binding: Binding,
   if (inserted) {
     await tx.update(devices).set({ last_received_at: now }).where(eq(devices.id, device.id));
     if (reason) await flagReceipt(tx, inserted, reason, { reference: event.reference });
+    await queueRealtimeUpdate(tx, inserted, inserted.status);
     return { reference: inserted.reference, status: inserted.status, duplicate: false };
   }
   const [atSequence] = await tx.select().from(syncReceipts).where(and(
@@ -93,12 +100,13 @@ async function receive(tx: TradingTransaction, vendor: Vendor, binding: Binding,
   }
   if (!atSequence) {
     // Reserve the conflicting sequence as held so a legitimate later upload can still advance.
-    await tx.insert(syncReceipts).values({
+    const [held] = await tx.insert(syncReceipts).values({
       reference: "conflict:" + createHash("sha256").update(device.uuid + ":" + hash).digest("hex"),
       device_id: device.uuid, location_id: device.location_id, user_id: user.uuid,
       sequence: event.sequence, version: event.version, kind: event.kind, payload: event.payload,
       occurred_at: occurredAt, content_hash: hash, status: "needs_attention", failure_reason: "device_reference_conflict",
-    }).onConflictDoNothing();
+    }).onConflictDoNothing().returning();
+    if (held) await queueRealtimeUpdate(tx, held, held.status);
   }
   await tx.insert(reconciliationExceptions).values({
     kind: "device_reference_conflict", receipt_id: existing?.uuid ?? null,
@@ -117,7 +125,7 @@ export function receiveVendorReceipt(parent: ParentDb, vendorUuid: string, crede
 async function apply(tx: TradingTransaction, receipt: Receipt, user: User) {
   const data = receipt.payload;
   switch (receipt.kind) {
-    case "sale": case "payment": case "complete": case "cancel": case "return":
+    case "sale": case "payment": case "settlement": case "complete": case "cancel": case "return":
       return applyOrderReceipt(tx, receipt, user);
     case "stock_movement": case "stock_count": {
       if (user.role_code !== "VENDOR_OWNER" && !user.permissions.includes("tenant.inventory.adjust")) {
@@ -203,6 +211,7 @@ async function processNext(db: TradingDb, vendor: Vendor, deviceUuid: string) {
         await flagReceipt(tx, receipt, error.kind, { reason: error.message });
         await tx.update(syncReceipts).set({ status, failure_reason: error.kind }).where(eq(syncReceipts.id, receipt.id));
       }
+      await queueRealtimeUpdate(tx, receipt, status);
     }
     await tx.update(devices).set({ last_resolved_sequence: receipt.sequence }).where(eq(devices.id, device.id));
     return { reference: receipt.reference, status };

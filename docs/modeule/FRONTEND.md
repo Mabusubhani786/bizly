@@ -30,10 +30,10 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 
 **Flow** — Owner enters profile, location, currency/timezone, tax, charge and payment settings → adds catalog → gets ready to sell.
 
-**Current implementation** — Pending. Settings is a placeholder. The wizard, location editor, payment labels and template selection are absent. [Settings route](../../frontend/src/routes/__mainLayout/settings.tsx).
+**Current implementation** — Pending. Settings is a placeholder. The wizard, location editor and template selection are absent. [Settings route](../../frontend/src/routes/__mainLayout/settings.tsx).
 
 - [ ] Build a setup wizard with editable template defaults, progress, validation, recovery and clear blocked-order reasons.
-- [ ] Build location and manual payment label settings, default location selection and errors for forbidden or failed changes.
+- [ ] Build location settings, default location selection and errors for forbidden or failed changes.
 
 **Traceability** — `J-1`, `J-2`, `W-00`, `W-01`, `E2E-1`, `E2E-2`. **Backlog** — `FOUND-05`, `OFF-06`. **PRD checks** — F-06, F-28 · AC-09.
 
@@ -77,7 +77,7 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 **Current implementation** — Pending. No mobile order entry, hold/resume UI, payment input, completion or receipt view. [Route tree](../../frontend/src/routeTree.gen.ts).
 
 - [ ] Build mobile order entry and draft recovery, list/detail history, confirming and duplicate-tap states. Allow type switch and abandoned cart without a sale.
-- [ ] Add receipt view, print/PDF/share, split payment, change, pay later and Completed read-only states. Surface payment and sync states distinctly.
+- [ ] Add Cash, UPI and Card selection for payments already received. Show paid or unpaid status and the recorded method on the receipt, separately from sync status. Add print/PDF/share and a read-only Completed view.
 
 **Traceability** — `J-3`, `J-10`, `J-11`, `W-00`, `W-01`, `W-02`, `E2E-1`, `E2E-3`. **Backlog** — `SELL-01`, `SELL-02`, `SELL-03`. **PRD checks** — F-12–F-14 · AC-17–AC-23.
 
@@ -153,12 +153,14 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 
 **Current implementation** — Pending. No bill scanner, receipt download or read-only public menu. [Route tree](../../frontend/src/routeTree.gen.ts).
 
-- [ ] Build bill QR, lookup with sign-in return path, and not-found or offline-wait messaging. Render receipt download and print.
+- [ ] Render the receipt QR in print and PDF. Support printing from the saved device sale and show a waiting state until the QR lookup is available after sync. Return signed-out staff to the receipt after sign-in.
 - [ ] Build menu publish/revoke controls and read-only public menu with name, description, price and image.
 
 **Traceability** — `J-10`, `W-00`, `W-02`, `E2E-3`. **Backlog** — `MOVE-02`. **PRD checks** — F-23 · AC-36–AC-38.
 
 ## M15 Offline working and reconciliation
+
+- [ ] Connect the native WebSocket client to tenant-scoped updates. Refresh authorized order, stock and sync status through REST after events and on reconnect.
 
 **Flow** — New device signs in → Owner approves → snapshot completes → Ready → work offline → upload and review.
 

@@ -77,7 +77,7 @@ DATABASE_MIGRATION_URL="$DATABASE_URL" npm run db:setup
 test "$(query "$DATABASE_URL" "select count(*) from location where is_default and is_active")" = 1
 test "$(query "$DATABASE_URL" "select organization_code is null from business")" = t
 test "$(query "$DATABASE_URL" "select count(*) from \"user\" where role_code='SUPER_ADMIN'")" = 0
-JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
+BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
 
 maintenance() { npm run "$@"; }
 unmanaged=bizly_vendor_ffffffffffffffffffffffffffffffff

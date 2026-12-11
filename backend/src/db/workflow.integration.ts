@@ -4,11 +4,12 @@ import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
 import { products, orders, users } from "../../drizzle/schema.ts";
-import { cashSessions, dailySales, locations, paymentRecords, reconciliationExceptions, reversals, stockBalances, stockMovements } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, dailySales, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { cashReview } from "./sync-cash.ts";
+import { findVendorReceipt } from "./receipt-lookup.ts";
 import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
 import { activateVendorOwner, changeVendorStatus, issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { connectParent, tradingSchema, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
@@ -76,6 +77,7 @@ try {
     await approveDevice(tenant, owner.uuid, a.uuid, [owner.uuid], until);
     await approveDevice(tenant, owner.uuid, b.uuid, [staff.uuid], until);
     const snapshot = await createWorkspaceSnapshot(tenant, owner.uuid, location.uuid);
+    assert.deepEqual((snapshot.payload.settings as { payment_methods: string[] }).payment_methods, ["Cash", "UPI", "Card"]);
     await assert.rejects(confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, randomUUID()), /current snapshot/);
     await confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, snapshot.uuid);
     await confirmDeviceSnapshot(tenant, b.uuid, staff.uuid, snapshot.uuid);
@@ -109,7 +111,11 @@ try {
   const ownerSale = sale("TILL-A-1", 7);
   const staffSale = sale("TILL-B-1", 7);
   const offlineSale = event("sale-b", 1, 3, "sale", staffSale);
+  assert.equal(await findVendorReceipt(db, vendor.uuid, credentials, staff.uuid, staffSale.orderUuid), undefined);
   await upload(staffTill, offlineSale);
+  assert.equal((await findVendorReceipt(db, vendor.uuid, credentials, staff.uuid, staffSale.orderUuid))?.number, staffSale.number);
+  assert.equal(await findVendorReceipt(db, bravo.uuid, credentials, staff.uuid, staffSale.orderUuid), undefined);
+  assert.equal(await findVendorReceipt(db, vendor.uuid, credentials, admin.uuid, staffSale.orderUuid), undefined);
   await upload(ownerTill, event("sale-a", 2, 2, "sale", ownerSale));
   assert.equal(await stock(), -4);
   assert.deepEqual(await receive(staffTill, offlineSale), { reference: "sale-b", status: "applied", duplicate: true });
@@ -139,7 +145,10 @@ try {
 
   const ownerPaid = sale("TILL-A-2", 2);
   await upload(ownerTill, event("sale-paid", 7, 16, "sale", ownerPaid));
-  await upload(ownerTill, event("pay-a", 8, 17, "payment", { orderUuid: ownerPaid.orderUuid, method: "Cash", amountMinor: 200 }));
+  await upload(ownerTill, event("pay-a", 8, 17, "settlement", { orderUuid: ownerPaid.orderUuid, method: "upi" }));
+  const paidBill = await findVendorReceipt(db, vendor.uuid, credentials, owner.uuid, ownerPaid.orderUuid);
+  assert.equal(paidBill?.settlementStatus, "paid");
+  assert.deepEqual(paidBill?.paymentMethods, ["UPI"]);
   await upload(ownerTill, event("complete-a", 9, 18, "complete", { orderUuid: ownerPaid.orderUuid }));
   await upload(ownerTill, event("return-a", 10, 19, "return", {
     orderUuid: ownerPaid.orderUuid, reason: "One returned", items: [{ lineUuid: ownerPaid.items[0]!.uuid, quantity: 1, restock: true }],
@@ -167,7 +176,22 @@ try {
     assert.equal("differenceMinor" in full ? full.differenceMinor : null, -10);
     const refundRows = await tenant.select().from(reversals);
     assert.deepEqual(refundRows.map((row) => row.refund_due_minor).sort((a, b) => a - b), [0, 100]);
-    assert.equal((await tenant.select().from(paymentRecords)).length, 2);
+    const paymentRows = await tenant.select().from(paymentRecords);
+    assert.equal(paymentRows.length, 2);
+    assert.equal(paymentRows.find((row) => row.order_id === ownerPaid.orderUuid)?.method, "UPI");
+    assert.equal(paymentRows.find((row) => row.order_id === staffSale.orderUuid)?.method, "Cash");
+    const liveUpdates = await tenant.select({ status: realtimeOutbox.status, location: realtimeOutbox.location_id })
+      .from(realtimeOutbox).innerJoin(syncReceipts, eq(syncReceipts.uuid, realtimeOutbox.receipt_id))
+      .where(eq(syncReceipts.reference, offlineSale.reference)).orderBy(realtimeOutbox.id);
+    assert.deepEqual(liveUpdates, [{ status: "received", location: location.uuid }, { status: "applied", location: location.uuid }]);
+    const [failedEmail] = await tenant.insert(notificationOutbox).values({
+      recipient_id: owner.uuid, event_key: "test.failed-mail", channel: "email", payload: {},
+      attempts: 3, failed_at: new Date(), last_error_code: "ETIMEDOUT",
+    }).returning();
+    await assert.rejects(tenant.update(notificationOutbox).set({ delivered_at: new Date() })
+      .where(eq(notificationOutbox.id, failedEmail!.id)), (error: unknown) =>
+      error instanceof Error && error.cause instanceof Error && "constraint_name" in error.cause &&
+      error.cause.constraint_name === "notification_outbox_terminal_check");
     assert.equal((await tenant.select().from(reconciliationExceptions).where(eq(reconciliationExceptions.kind, "negative_stock"))).length, 1);
     const [cancelled] = await tenant.select().from(orders).where(eq(orders.uuid, ownerSale.orderUuid));
     assert.equal(cancelled?.status, "cancelled");

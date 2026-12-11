@@ -2,7 +2,7 @@
 export interface DeviceEvent {
   reference: string
   kind: "sale" | "payment" | "complete" | "cancel" | "return" | "stock_movement" |
-    "stock_count" | "cash_open" | "cash_movement" | "cash_close"
+    "stock_count" | "cash_open" | "cash_movement" | "cash_close" | "settlement"
   occurredAt: string
   payload: Record<string, unknown>
 }

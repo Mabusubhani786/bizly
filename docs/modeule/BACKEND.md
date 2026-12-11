@@ -74,10 +74,11 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 
 **Flow** — Choose type and items → validate and price → confirm once with stock → record manual payment → complete and expose bill.
 
-**Current implementation** — Partial. Draft CRUD is restricted to Draft writes. Online confirm assigns a number and commits stock movements with the order. A same-order retry can reuse the supplied reference. Payment recording, completion, confirmed-order edit, receipt output and device-first persistence are pending. [Order controller](../../backend/src/controllers/order.controller.ts) · [Order engine](../../backend/src/helper/order-engine.ts).
+**Current implementation** — Partial. Online confirm assigns a number and commits stock movements with the order. Authorized staff can record Cash, UPI or Card and the payment route marks the order Paid. Device settlement records the method during sync. Checkout wiring, completion through REST, confirmed-order edits and receipt rendering are pending. [Order controller](../../backend/src/controllers/order.controller.ts) · [Order engine](../../backend/src/helper/order-engine.ts).
 
 - [ ] Keep the existing draft-only mutation filter and hold/resume API. Add explicit completion and permitted confirmed-order edits with recalculated totals, stock delta and transition audit.
-- [ ] Bind retry reference to sale content. Implement receipt payload, manual split payment, change, pay later and completion. Protect completed sale contents and avoid creating a sale on cart abandonment.
+- [x] Record Cash, UPI or Card and mark the order Paid through the REST payment action or device settlement receipt.
+- [ ] Bind retry reference to sale content. Complete the checkout and receipt integration. Protect completed sale contents and avoid creating a sale on cart abandonment.
 
 **Traceability** — `J-3`, `J-10`, `J-11`, `W-00`, `W-01`, `W-02`, `E2E-1`, `E2E-3`. **Backlog** — `SELL-01`, `SELL-02`, `SELL-03`. **PRD checks** — F-12–F-14 · AC-17–AC-23.
 
@@ -121,7 +122,7 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 **Current implementation** — Partial. Recipient-scoped read and mark-read operations exist. Business-event producers, email and delivery retries are absent. [Notification controller](../../backend/src/controllers/notification.controller.ts).
 
 - [ ] Implement the PRD §16 event list and recipient rules, including activation, stock crossings, staff cancellation, refunds, plans, purge and sync or platform alerts.
-- [ ] Deduplicate delivery, retry email three times, show delivery failure with manual resend, and keep email failures independent of the business transaction.
+- [ ] Deliver email from the PostgreSQL outbox via Nodemailer and SMTP. Deduplicate queue entries, retry transient failures, and make failed delivery visible for manual resend.
 
 **Traceability** — `J-1`, `J-3`, `J-4`, `J-7`, `W-04`, `E2E-5`, `E2E-1`, `E2E-7`. **Backlog** — `FOUND-03`. **PRD checks** — F-19 · AC-30, PRD §16.
 
@@ -153,12 +154,14 @@ Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PEND
 
 **Current implementation** — Partial support. Confirm stores a bill code and menu CRUD has publish/token fields. Bill retrieval, public projection, and link revocation routes are absent. [Order engine](../../backend/src/helper/order-engine.ts) · [Menu controller](../../backend/src/controllers/menu.controller.ts).
 
-- [ ] Resolve bill codes with permission checks and signed-out re-entry. Serve printable/downloadable bill data for synced sales.
+- [ ] Resolve opaque receipt codes after sync with tenant and permission checks. Serve printable and downloadable receipt data with its QR link.
 - [ ] Publish, revoke and replace opaque menu links. Allowlist public name, description, price and image and keep public interactions read-only.
 
 **Traceability** — `J-10`, `W-00`, `W-02`, `E2E-3`. **Backlog** — `MOVE-02`. **PRD checks** — F-23 · AC-36–AC-38.
 
 ## M15 Offline working and reconciliation
+
+- [ ] Publish order, stock and sync events through Redis Pub/Sub after commit. Stream them over authenticated WebSockets scoped to vendor and location. Verify reconnect recovery, revocation and two-vendor isolation.
 
 **Flow** — Approve online device → deliver resumable snapshot → receive queued records → apply once → return outcomes and exceptions.
 

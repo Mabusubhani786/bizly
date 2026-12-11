@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { business, orders, pricingRules, products, type OrderItem, users } from "../../drizzle/schema.ts";
 import { dailySales, locations, paymentRecords, receiptOrders, reversals, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { parsePaymentMethod } from "../helper/payment-method.ts";
 import { postCashMovement } from "./sync-cash.ts";
 import { boolean, int, list, object, text, uuid } from "./sync-input.ts";
 import { applyStock, flagReceipt, ReceiptIssue, type Receipt } from "./sync-stock.ts";
@@ -36,7 +37,8 @@ async function projectSale(tx: TradingTransaction, receipt: Receipt, order: Orde
 async function orderFromReceipt(tx: TradingTransaction, receipt: Receipt) {
   const orderUuid = uuid(receipt.payload.orderUuid, "orderUuid");
   const [order] = await tx.select().from(orders).where(eq(orders.uuid, orderUuid)).for("update");
-  if (!order || order.location.id !== receipt.location_id || order.status === "draft") {
+  const [recorded] = await tx.select({ id: receiptOrders.id }).from(receiptOrders).where(eq(receiptOrders.order_id, orderUuid));
+  if (!order || !recorded || order.location.id !== receipt.location_id || order.status === "draft") {
     throw new ReceiptIssue("order_unavailable", "Recorded sale is unavailable at this location.");
   }
   return order;
@@ -124,16 +126,17 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     await flagReceipt(tx, receipt, "discount_limit", { discountMinor: totals.discount_minor });
   }
   const [order] = await tx.insert(orders).values({
-    uuid: orderUuid, order_number: number, bill_code: number, idempotency_key: receipt.reference,
+    uuid: orderUuid, order_number: number, bill_code: number, receipt_code: orderUuid, idempotency_key: receipt.reference,
     order_type: type, status: "confirmed", confirmed_at: receipt.occurred_at,
     currency_code: currency, currency_exponent: currencyExponent, location: { id: location.uuid, name: location.name },
     creator: { id: user.uuid, name: user.name ?? "Staff" }, items, totals, rules, created_by: user.uuid,
-  }).returning();
+  }).onConflictDoNothing().returning();
+  if (!order) throw new ReceiptIssue("duplicate_bill", "Bill number or order identity belongs to an earlier receipt.");
   await tx.insert(receiptOrders).values({ receipt_id: receipt.uuid, order_id: orderUuid, created_by: user.uuid });
   for (const [productUuid, quantity] of quantities) {
     await applyStock(tx, receipt, productUuid, { delta: -quantity }, "sale");
   }
-  await projectSale(tx, receipt, order!, settings.timezone);
+  await projectSale(tx, receipt, order, settings.timezone);
 }
 
 async function totalPaid(tx: TradingTransaction, orderUuid: string) {
@@ -145,14 +148,11 @@ async function totalPaid(tx: TradingTransaction, orderUuid: string) {
 
 async function applyPayment(tx: TradingTransaction, receipt: Receipt, order: Order) {
   if (order.status !== "confirmed") throw new ReceiptIssue("payment_unavailable", "Only a confirmed order accepts payments.");
-  const method = text(receipt.payload.method, "payment method", 100);
-  const [settings] = await tx.select({ methods: business.payment_methods }).from(business);
-  if (!settings?.methods.some((entry) => entry.is_active && entry.label === method)) {
-    throw new ReceiptIssue("unknown_payment_method", "Payment method is unavailable.");
-  }
+  const method = parsePaymentMethod(receipt.payload.method);
+  if (!method) throw new ReceiptIssue("invalid_payment_method", "Choose Cash, UPI or Card.");
   const amount = money(receipt.payload.amountMinor, "amount");
   const change = money(receipt.payload.changeMinor ?? 0, "change");
-  if (amount <= change || (change > 0 && method.toLowerCase() !== "cash")) {
+  if (amount <= change || (change > 0 && method !== "Cash")) {
     throw new ReceiptIssue("invalid_payment", "Change is allowed only for cash and must be less than the amount.");
   }
   const paid = await totalPaid(tx, order.uuid) + amount - change;
@@ -160,12 +160,35 @@ async function applyPayment(tx: TradingTransaction, receipt: Receipt, order: Ord
   await tx.insert(paymentRecords).values({
     receipt_id: receipt.uuid, order_id: order.uuid, method, amount_minor: amount, change_minor: change, created_by: receipt.user_id,
   });
-  if (method.toLowerCase() === "cash" && receipt.payload.cashSession !== undefined) {
+  if (method === "Cash" && receipt.payload.cashSession !== undefined) {
     await postCashMovement(tx, receipt, text(receipt.payload.cashSession, "cash session"), "sale", amount - change);
   }
   await tx.update(orders).set({
     payment_status: paid === order.totals?.grand_minor ? "paid" : "partial", updated_by: receipt.user_id,
   }).where(eq(orders.uuid, order.uuid));
+}
+
+async function recordSettlement(tx: TradingTransaction, receipt: Receipt, order: Order) {
+  if ((order.status !== "confirmed" && order.status !== "completed") || order.payment_status === "paid" || !order.totals) {
+    throw new ReceiptIssue("settlement_unavailable", "Only an open balance on a confirmed or completed order can be settled.");
+  }
+  const method = parsePaymentMethod(receipt.payload.method);
+  if (!method) throw new ReceiptIssue("invalid_payment_method", "Choose Cash, UPI or Card.");
+  if (receipt.payload.cashSession !== undefined && method !== "Cash") {
+    throw new ReceiptIssue("invalid_cash_session", "Only Cash can be recorded in a cash drawer.");
+  }
+  const remaining = order.totals.grand_minor - await totalPaid(tx, order.uuid);
+  if (remaining < 0) throw new ReceiptIssue("invalid_settlement", "Recorded settlement exceeds the order total.");
+  if (remaining > 0) {
+    await tx.insert(paymentRecords).values({
+      receipt_id: receipt.uuid, order_id: order.uuid, method, amount_minor: remaining, created_by: receipt.user_id,
+    });
+    if (receipt.payload.cashSession !== undefined) {
+      await postCashMovement(tx, receipt, text(receipt.payload.cashSession, "cash session"), "sale", remaining);
+    }
+  }
+  await tx.update(orders).set({ payment_status: "paid", updated_by: receipt.user_id })
+    .where(eq(orders.uuid, order.uuid));
 }
 
 async function applyReversal(tx: TradingTransaction, receipt: Receipt, order: Order, user: User) {
@@ -253,6 +276,7 @@ export async function applyOrderReceipt(tx: TradingTransaction, receipt: Receipt
   if (receipt.kind === "sale") return applySale(tx, receipt, user);
   const order = await orderFromReceipt(tx, receipt);
   if (receipt.kind === "payment") return applyPayment(tx, receipt, order);
+  if (receipt.kind === "settlement") return recordSettlement(tx, receipt, order);
   if (receipt.kind === "complete") {
     if (order.status !== "confirmed" || (order.payment_status !== "paid" && receipt.payload.payLater !== true &&
         order.totals?.grand_minor !== 0)) throw new ReceiptIssue("cannot_complete", "Record payment or choose pay later before completion.");

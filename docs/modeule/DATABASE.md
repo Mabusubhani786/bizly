@@ -100,9 +100,9 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Flow** — Save draft or confirmed sale → persist sale, stock movement and waiting record atomically on device → apply centrally once.
 
-**Implemented to date** — Central receipt application records orders, stock, manual payment entries and audit events transactionally. The device store commits local event, projections, sequence and outbox atomically. The subscription payment table supports the PRD's manual-recording model, and its workflow still needs service wiring.
+**Implemented to date** — Vendor migration `0008` sets `business.payment_methods` to Cash, UPI and Card for new and existing vendors. A `settlement` receipt records the selected method, takes the outstanding value from the order, and marks it Paid in the same transaction. Historical payment rows are kept. The receipt lookup returns the saved status and payment methods.
 
-- [ ] Connect checkout, drafts, payment and completion endpoints to the new flow. Verify two-device numbering, resumed drafts, bill retrieval and reconnect from the UI.
+- [ ] Connect checkout, drafts, payment recording and completion to the new flow. Verify two-device numbering, resumed drafts, receipt lookup and reconnect from the UI.
 
 **Traceability** — `J-3`, `J-10`, `J-11`, `W-00`, `W-01`, `W-02`, `E2E-1`, `E2E-3`. **Backlog** — `SELL-01`, `SELL-02`, `SELL-03`. **PRD checks** — F-12–F-14 · AC-17–AC-23.
 
@@ -140,7 +140,7 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Flow** — Persist events → record recipient delivery, retry and read states.
 
-**Implemented to date** — Tenant notifications retain per-recipient read state. The low-stock processor writes a deduplicated event to the outbox in the stock transaction.
+**Implemented to date** — Tenant notifications retain per-recipient read state. The low-stock processor writes a deduplicated event to the outbox in the stock transaction. The outbox stores attempts, the next delivery time, a terminal failure timestamp and a short error code for the SMTP worker.
 
 - [ ] Wire event delivery, recipients, retry and physical retention. Add the remaining PRD notification sources.
 
@@ -170,9 +170,9 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Flow** — Store scoped bill code and separate public menu token → revoke public link or return bill after sync.
 
-**Implemented to date** — Orders have unique bill codes. Menu publication has token, projection and revocation fields scoped to the vendor database.
+**Implemented to date** — Migration `0007` adds a unique `receipt_code` and backfills existing orders. Offline sales use the device-generated order UUID as the QR code so the printed code resolves after sync. The lookup checks active tenant membership and staff location access. Public menus use a separate token hash, projection and revocation fields. [Receipt lookup](../../backend/src/db/receipt-lookup.ts)
 
-- [ ] Connect public-menu publishing, revocation and safe projection lookup. Connect authorized bill lookup and verify pending-to-applied visibility.
+- [ ] Connect public-menu publishing, revocation and safe projection lookup. Wire receipt lookup to authenticated REST and verify the printed QR after sync from the browser.
 
 **Traceability** — `J-10`, `W-00`, `W-02`, `E2E-3`. **Backlog** — `MOVE-02`. **PRD checks** — F-23 · AC-36–AC-38.
 
@@ -181,6 +181,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 **Flow** — Save device record, stock movement and waiting entry together → store receipt durably → apply or flag by tenant and source.
 
 **Implemented to date** — Device tables track approval, grants and workspace snapshot readiness. Central receipts store request identity and ordering, persist before application, and retain reconciliation outcomes. IndexedDB stores the local queue and only removes an outbox entry after Applied.
+
+Receipt intake and processing write deduplicated, location-scoped `realtime_outbox` records in the same PostgreSQL transactions. The Redis publisher, WebSocket gateway and browser reconnect flow are pending.
 
 - [ ] Connect authenticated device upload and receipt processing. Handle sequence gaps, retries, and permanent database errors without blocking subsequent records. Expose held-record review, freshness and automatic reconnect. Verify device approval, offline unlock and interrupted downloads, and prove durability across restart in a browser.
 

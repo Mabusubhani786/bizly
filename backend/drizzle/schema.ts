@@ -61,6 +61,8 @@ type ReturnEntry = {
 };
 
 export const paymentStatus = pgEnum("order_payment_status", ["unpaid", "partial", "paid"]);
+export const PAYMENT_METHODS = ["Cash", "UPI", "Card"] as const;
+export type PaymentMethod = typeof PAYMENT_METHODS[number];
 
 const money = () => bigint({ mode: "number" });
 export const orderType = pgEnum("order_type", ["dine_in", "take_away"]);
@@ -134,7 +136,7 @@ export const business = pgTable("business", {
   negative_stock_policy: text({ enum: ["block", "allow"] }).default("block").notNull(),
   return_window_days: integer().default(7).notNull(),
   setup_completed: boolean().default(false).notNull(),
-  payment_methods: jsonb().$type<{ label: string; is_active: boolean }[]>().default([]).notNull(),
+  payment_methods: jsonb().$type<PaymentMethod[]>().default([...PAYMENT_METHODS]).notNull(),
   locations: jsonb().$type<BusinessLocation[]>().default([]).notNull(),
   ...auditFields(),
 }, (t) => [
@@ -225,6 +227,7 @@ export const orders = pgTable("order", {
   id: recordId(),
   order_number: text().unique(),
   bill_code: text().unique(),
+  receipt_code: uuid().defaultRandom().notNull().unique(),
   idempotency_key: varchar({ length: 128 }).unique(),
   order_type: orderType().notNull(),
   status: orderStatus().default("draft").notNull(),

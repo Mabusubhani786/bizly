@@ -46,7 +46,7 @@ async function editDefaultDatabase(connections: ClusterConnections, action: "ins
       const [signature] = await tx.execute<{ matches: number }>(sql`
         select count(*)::int as matches from information_schema.columns
         where table_schema = 'public' and (table_name, column_name) in (
-          ('business', 'locations'), ('business', 'payment_methods'),
+          ('business', 'locations'), ('business', ${legacy ? 'payment_methods' : 'business_key'}),
           (${orderTable}, 'bill_code'), (${userTable}, 'role_code')
         )
       `);

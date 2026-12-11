@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../drizzle/index.ts";
-import { counters, orders, products, stockLedger, type NamedRef } from "../../drizzle/schema.ts";
+import { auditEvents, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
+import { receiptOrders } from "../../drizzle/workflow-schema.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
 
@@ -138,6 +139,40 @@ export async function cancelOrder({
       },
       refund_pending: amount > 0,
     });
+  });
+}
+
+export function recordOrderPayment({ orderId, actor, method }: OrderContext & { method: PaymentMethod }) {
+  return db.transaction(async (tx) => {
+    const [user] = await tx.select().from(users).where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active")));
+    if (!user || (user.role_code !== "VENDOR_OWNER" && user.role_code !== "VENDOR_STAFF")) {
+      throw new OrderError("An active vendor account is required", "PAYMENT_FORBIDDEN", 403);
+    }
+
+    const order = await lockOrder(tx, orderId);
+    if (user.role_code === "VENDOR_STAFF" && !user.locations.some((location) => location.id === order.location.id)) {
+      throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
+    }
+    const [deviceSale] = await tx.select({ id: receiptOrders.id }).from(receiptOrders).where(eq(receiptOrders.order_id, order.uuid));
+    if (deviceSale) throw new OrderError("Record this sale through device sync", "DEVICE_SALE", 409);
+
+    const lastPayment = order.payments.at(-1);
+    if (order.payment_status === "paid" && lastPayment?.method === method) return order;
+    if ((order.status !== "confirmed" && order.status !== "completed") || order.payment_status === "paid" || !order.totals) {
+      throw new OrderError("This order cannot accept a payment", "INVALID_STATUS", 409);
+    }
+    const paid = order.payments.reduce((sum, payment) => payment.is_pay_later ? sum : sum + payment.amount_minor - payment.change_minor, 0);
+    const amount = order.totals.grand_minor - paid;
+    if (amount <= 0) throw new OrderError("This order has no outstanding amount", "NO_AMOUNT_DUE", 409);
+
+    const now = new Date().toISOString();
+    const payment = { method, amount_minor: amount, change_minor: 0, is_pay_later: false, by: actor, at: now };
+    const updated = await saveOrder(tx, order.id, actor, { payments: [...order.payments, payment], payment_status: "paid" });
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: user.role_code }, action: "order.payment_recorded", entity: { type: "order", id: order.uuid },
+      before: { payment_status: order.payment_status }, after: { payment_status: "paid", method, amount_minor: amount }, created_by: String(actor.id),
+    });
+    return updated;
   });
 }
 

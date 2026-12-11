@@ -68,7 +68,7 @@ Same counts as `TASK_COMPLETED.md`:
 | F-11 | Discount, Tax & Charge Configuration | 🟡 | FR-028, 030 🟡; FR-029 ⬜ | SELL-04 |
 | F-12 | Order Creation | 🟡 | FR-031, 036 ✅; FR-034, 035 🟡; FR-032, 033, 037 ⬜ | SELL-01 |
 | F-13 | Order Lifecycle & Editing | 🟡 | FR-038..040 ⬜ | SELL-03 |
-| F-14 | Payment Recording | ⬜ | FR-041 ⬜; FR-042 ✅ | SELL-02 |
+| F-14 | Payment Recording | 🟡 | Cash, UPI and Card recorded by backend. Checkout integration pending. | SELL-02 |
 | F-15 | Inventory Tracking | 🟡 | FR-043, 044, 046 🟡; FR-045 ⬜ | SELL-05 |
 | F-16 | Order Cancellation | 🟡 | FR-047, 048 🟡 | SELL-06 |
 | F-17 | Returns | 🟡 | FR-050, 051 🟡; FR-049 ⬜ | SELL-06 |
@@ -93,7 +93,7 @@ Same counts as `TASK_COMPLETED.md`:
 | FR | Feature | What exists | What is missing | Task |
 |---|---|---|---|---|
 | FR-012 | F-05 | Credentials, JWT session, refresh, revoke, active-user check at sign-in | Tenant scope in the session (no tenant exists); deactivated/suspended user refused on every request, not only sign-in; idle timeout | FOUND-04 |
-| FR-016 | F-06 | Profile, timezone, currency, receipt text, negative-stock policy, week start, return window | Location CRUD; payment-method CRUD; Owner-only guard; plan limits; setup wizard gate | FOUND-05 |
+| FR-016 | F-06 | Profile, timezone, currency, receipt text, negative-stock policy, week start, return window | Location CRUD, Owner-only guard, plan limits and setup wizard gate | FOUND-05 |
 | FR-017 | F-06 | Order requires a location ref, and the seed creates one default location | Resolve active location and enforce the setup gate | FOUND-05 |
 | FR-018 | F-07 | Staff records can store role, grants, discount limit and assigned locations | Owner-only provisioning and validated location assignments | FOUND-06 |
 | FR-021 | F-07 | Status can change and order actor snapshots are stored | Owner-only management and immediate enforcement for active sessions | FOUND-06 |
@@ -130,7 +130,7 @@ Every FR below is ⬜. Groups are owned by the task in the last column.
 | F-11 | FR-029 | Charges auto-apply by order type | SELL-04 |
 | F-12 | FR-032, FR-033, FR-037 | Live totals, discount-limit rejection, printable/PDF bill | SELL-01, SELL-04 |
 | F-13 | FR-038, FR-039, FR-040 | Logged transitions, edit with delta stock and audit, completed is immutable | SELL-03 |
-| F-14 | FR-041 | Record offline payment methods, split, change; no online processing | SELL-02 |
+| F-14 | FR-041 | Connect checkout to manual Cash, UPI and Card recording | SELL-02 |
 | F-15 | FR-045 | Low-stock notification once per crossing | SELL-05 |
 | F-17 | FR-049 | Returns only from completed orders inside the window | SELL-06 |
 | F-18 | FR-052, FR-053, FR-054, FR-055 | Five periods, location filter, all metrics, revenue visibility, Owner-only staff view | INS-01 |
@@ -240,17 +240,16 @@ Status marks: ⬜ not started, 🟡 in progress.
 - **Done when:** the owner confirms retirement of the old credential, services use the managed replacement and bootstrap cannot enter the app with an unchanged temporary password.
 
 
-#### BLOCK-01 ⬜ Architecture decision: multi-tenant PRD vs single-business code
+#### BLOCK-01 ⬜ Tenant architecture and open PRD requirements
 
 - **Refs:** PRD §1, §14; Architecture §5, §8; NFR-SEC-1, NFR-SEC-3, RULE-01, RULE-14
 - **Depends on:** none
-- **Why:** The PRD describes 250,000 vendors in cells. The code is one business. More feature code will not fix this.
+- **Current state:** The [technology stack](./TECH_STACK.md) records the database-per-vendor decision. Provisioning and verified vendor connections exist. Live route integration and isolation verification are tracked in `FOUND-01`.
 - **Scope:**
-  - [ ] Decide: build tenants (vendor document, tenant-scoped collections, cell directory) or formally re-scope the PRD to one business.
-  - [ ] If tenants: choose isolation model (shared DB with `vendor_id` or database-per-tenant), document it in an ADR.
+  - [x] Document the `bizly` platform database, database-per-vendor isolation and the initial single-cluster deployment.
   - [ ] Update the PRD's NFR-SCAL-1 to match the Architecture companion (it says the v3 spec must be updated).
   - [ ] Resolve OQ-18 (offline-first approval), OQ-07 (stock per location), OQ-20 (oversell policy), OQ-21 (offline days).
-- **Done when:** an ADR states the chosen architecture, and every later task can name the tenant boundary it works inside.
+- **Done when:** the tenancy decision is recorded and the open PRD requirements above are resolved.
 
 #### FOUND-01 ⬜ Authorization and tenant scoping on every route
 
@@ -308,14 +307,13 @@ Status marks: ⬜ not started, 🟡 in progress.
   - [ ] No password hash ever leaves the server.
 - **Done when:** AC-07 and AC-08 pass, and a deactivated user's existing token stops working on the next request.
 
-#### FOUND-05 ⬜ Business, location and payment-method management + setup gate
+#### FOUND-05 ⬜ Business and location settings + setup gate
 
 - **Refs:** F-06, FR-016, FR-017; AC-09
 - **Depends on:** BLOCK-01, FOUND-01
 - **Why:** The seed has a default location, while order creation does not validate active location or setup status. Generic profile updates expose embedded settings without explicit operations.
 - **Scope:**
   - [ ] Location CRUD (embedded in business), default location, active/deactivate with open-order guard.
-  - [ ] Payment-method label CRUD (offline labels only).
   - [ ] Setup wizard state; block order creation until one location and one product exist.
   - [ ] Currency/tax changes never rewrite existing orders (snapshot already exists).
   - [ ] Owner-only guard and plan limit check on locations.
@@ -350,16 +348,14 @@ Status marks: ⬜ not started, 🟡 in progress.
   - [ ] Hold/resume draft; duplicate confirm produces one order.
 - **Done when:** AC-17, AC-18 and AC-19 pass.
 
-#### SELL-02 ⬜ Payment recording
+#### SELL-02 ⬜ Manual settlement status
 
 - **Refs:** F-14, FR-041, FR-042; AC-21
 - **Depends on:** SELL-01
 - **Scope:**
-  - [ ] Record one or more payments with vendor-configured labels, amount, reference, pay-later.
-  - [ ] Cash change; split sums equal total; underpayment blocked unless pay-later.
-  - [ ] No online payment path anywhere in the UI or API.
-  - [ ] Payments immutable after write.
-- **Done when:** AC-21 passes.
+  - [x] Record Cash, UPI or Card and mark the order Paid through the REST route or device settlement workflow.
+  - [ ] Wire the three fixed choices into checkout and display the recorded payment on the receipt.
+- **Done when:** the receipt shows the recorded status and checkout follows the [revised payment scope](./TECH_STACK.md#payment-scope).
 
 #### SELL-03 ⬜ Order lifecycle, completion, immutability, edit delta, audit
 

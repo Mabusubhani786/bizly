@@ -7,7 +7,6 @@ import { locations } from "../../drizzle/workflow-schema.ts";
 async function seed() {
   await db.transaction(async (tx) => {
     await tx.insert(business).values({
-      payment_methods: [{ label: "Cash", is_active: true }],
       locations: [{
         id: randomUUID(), code: "LOC01", name: "Main",
         is_default: true, is_active: true, is_deleted: false,

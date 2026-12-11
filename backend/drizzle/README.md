@@ -11,6 +11,10 @@ The Owner and Staff of one vendor share its database. The parent directory store
 
 ## Parent and vendor provisioning
 
+Vendor migration `0007_receipt_settlement_delivery` assigns QR receipt codes, creates the real-time outbox and adds notification failure tracking. Vendor migration `0008_restore_manual_payment_methods` gives existing and new profiles the three fixed options Cash, UPI and Card. Historical payment records retain their values. The parent schema needs no migration for these changes.
+
+To record an already received payment on an order created through REST, send `POST /api/v1/orders/:id/payments` with `{"method":"UPI"}` and an authorized vendor session. It records the outstanding balance and returns the order with `payment_status` set to `paid`. For a device-created sale, submit a `settlement` receipt with `orderUuid` and `method` instead.
+
 The setup commands use `DATABASE_URL` and switch Supabase shared transaction pooler URLs to session port `5432` internally. The setup role needs `CREATEDB`.
 
 To set up the parent and three sample vendors together, set `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, and `VENDOR_DB_ENCRYPTION_KEY` in `backend/.env` and run this from `backend/`. Generate the key with `openssl rand -hex 32` and keep it in the deployment's secret store.

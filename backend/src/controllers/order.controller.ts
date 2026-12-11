@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import RestController, { isObject, isRecordReference, isUuid, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { cancelOrder, confirmOrder, returnOrderItems } from "@/helper/order-engine.ts";
+import { cancelOrder, confirmOrder, recordOrderPayment, returnOrderItems } from "@/helper/order-engine.ts";
+import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
 import { orders, type NamedRef } from "../../drizzle/schema.ts";
@@ -103,6 +104,12 @@ class OrderController extends RestController<typeof orders> {
       orderId, actor, reasonCode: body.reason_code.trim(),
       ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note } : {}),
     });
+  });
+
+  readonly recordPayment = orderAction("Payment recorded", (orderId, actor, body) => {
+    const method = parsePaymentMethod(body.method);
+    if (!method) throw new RequestError("Choose Cash, UPI or Card", 422);
+    return recordOrderPayment({ orderId, actor, method });
   });
 
   readonly returnItems = orderAction("Order returned", (orderId, actor, body) => {
