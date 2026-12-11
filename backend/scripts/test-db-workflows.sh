@@ -58,3 +58,33 @@ BIZLY_TEST_CLUSTER_URL="$DATABASE_CLUSTER_URL" node --import tsx src/db/workflow
 DATABASE_URL="$DATABASE_CLUSTER_URL" DATABASE_MIGRATION_URL="$DATABASE_CLUSTER_URL" npm run db:setup
 test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from locations where is_default and is_active")" = 1
 DATABASE_URL="$DATABASE_CLUSTER_URL" JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
+
+maintenance() { npm run "$@"; }
+unmanaged=bizly_vendor_ffffffffffffffffffffffffffffffff
+query "$DATABASE_CLUSTER_URL" "create database $unmanaged"
+maintenance db:drop:all
+test "$(query "$parent" "select count(*) from vendors")" = 2
+if maintenance db:drop -- --database "$unmanaged" --confirm "$unmanaged"; then exit 1; fi
+if maintenance db:drop -- --database "$alpha_db" --confirm "$bravo_db"; then exit 1; fi
+if maintenance db:clear -- --database bizly --confirm bizly; then exit 1; fi
+maintenance db:clear -- --database "$alpha_db"
+test "$(query "$alpha" "select count(*) from orders")" -gt 0
+alpha_operator="${DATABASE_CLUSTER_URL%/*}/$alpha_db"
+migrations=$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")
+query "$alpha_operator" "create table unrelated (id integer); insert into unrelated values (42)"
+maintenance db:clear -- --database "$alpha_db" --confirm "$alpha_db"
+test "$(query "$alpha" "select count(*) from orders")" = 0
+test "$(query "$alpha" "insert into categories (name) values ('After clear') returning id" | head -1)" = 1
+test "$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")" = "$migrations"
+test "$(query "$alpha_operator" "select id from unrelated")" = 42
+test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
+maintenance db:drop -- --database "$alpha_db" --confirm "$alpha_db"
+test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname='$alpha_db'")" = 0
+test "$(query "$bravo" "select count(*) from business")" = 1
+maintenance db:drop:all -- --confirm all
+test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname in ('bizly', '$bravo_db')")" = 0
+test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname in ('postgres', 'template0', 'template1', '$unmanaged')")" = 4
+npm run db:parent:setup
+maintenance db:clear -- --database bizly --confirm bizly
+test "$(query "$parent" "select count(*) from platform_admins")" = 0
+echo 'Verified maintenance preview, confirmation, isolation, data clearing and database removal.'

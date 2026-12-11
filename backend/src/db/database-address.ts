@@ -1,10 +1,14 @@
-import postgres from "postgres";
+import postgres, { type ReservedSql } from "postgres";
 
 export const PARENT_DATABASE = "bizly";
 
 const vendorCodePattern = /^[a-z][a-z0-9_]{2,23}$/;
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const vendorDatabasePattern = /^bizly_vendor_[0-9a-f]{32}$/;
+
+export function isManagedDatabaseName(name: string) {
+  return name === PARENT_DATABASE || vendorDatabasePattern.test(name);
+}
 
 export class DatabaseSetupError extends Error {}
 
@@ -56,11 +60,50 @@ export class ClusterConnections {
   }
 
   connect(database: string) {
-    if (database !== PARENT_DATABASE && database !== "postgres" && !vendorDatabasePattern.test(database)) {
+    if (database !== "postgres" && !isManagedDatabaseName(database)) {
       throw new DatabaseSetupError("Invalid database target for Bizly provisioning.");
     }
     const url = new URL(this.endpoint);
     url.pathname = "/" + database;
     return postgres(url.toString(), { max: 1, prepare: false, connect_timeout: 10 });
+  }
+
+  get address() {
+    return this.endpoint.host;
+  }
+}
+
+export async function withClusterLock<T>(
+  connections: ClusterConnections, key: string | null, run: (sql: ReservedSql) => Promise<T>,
+) {
+  const client = connections.connect("postgres");
+  const gate = "bizly:database-maintenance";
+  try {
+    const sql = await client.reserve();
+    try {
+      if (key) {
+        await sql`select pg_advisory_lock_shared(hashtextextended(${gate}, 0))`;
+        try {
+          await sql`select pg_advisory_lock(hashtextextended(${key}, 0))`;
+          try {
+            return await run(sql);
+          } finally {
+            await sql`select pg_advisory_unlock(hashtextextended(${key}, 0))`;
+          }
+        } finally {
+          await sql`select pg_advisory_unlock_shared(hashtextextended(${gate}, 0))`;
+        }
+      }
+      await sql`select pg_advisory_lock(hashtextextended(${gate}, 0))`;
+      try {
+        return await run(sql);
+      } finally {
+        await sql`select pg_advisory_unlock(hashtextextended(${gate}, 0))`;
+      }
+    } finally {
+      sql.release();
+    }
+  } finally {
+    await client.end({ timeout: 5 });
   }
 }

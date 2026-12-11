@@ -10,7 +10,7 @@ import * as workflowSchema from "../../drizzle/workflow-schema.ts";
 const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
 import {
-  ClusterConnections, DatabaseSetupError, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole,
+  ClusterConnections, DatabaseSetupError, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
 } from "./database-address.ts";
 
 const { platformAdmins, plans, vendors, vendorOwners } = parentSchema;
@@ -32,25 +32,6 @@ const tenantMigrations = new URL("../../drizzle/migrations/", import.meta.url);
 function openParent(connections: ClusterConnections) {
   const client = connections.connect(PARENT_DATABASE);
   return { client, db: drizzle(client, { schema: parentSchema }) };
-}
-
-async function withClusterLock<T>(connections: ClusterConnections, key: string, run: (sql: ReservedSql) => Promise<T>) {
-  const client = connections.connect("postgres");
-  try {
-    const connection = await client.reserve();
-    try {
-      await connection`select pg_advisory_lock(hashtextextended(${key}, 0))`;
-      return await run(connection);
-    } finally {
-      try {
-        await connection`select pg_advisory_unlock(hashtextextended(${key}, 0))`;
-      } finally {
-        connection.release();
-      }
-    }
-  } finally {
-    await client.end({ timeout: 5 });
-  }
 }
 
 async function ensureDatabase(sql: ReservedSql, name: string) {

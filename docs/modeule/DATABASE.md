@@ -179,6 +179,8 @@ The [flow index](./README.md) and [pending tracker](../TASK_PENDING.md) link the
 
 ## Database execution plan
 
+The backend includes operator commands to preview and confirm a database clear, a single database drop, or a drop of all managed Bizly databases. [Database maintenance commands](../../backend/drizzle/README.md#drop-or-clear-bizly-databases).
+
 1. Keep the parent registry and per-vendor connection boundary. Rehearse a representative legacy upgrade and reconcile per-location opening stock, order snapshots, and existing accounts.
 2. Wire backend identity, lifecycle and sync handlers to the verified parent and vendor connections. Move legacy mutators over before enabling the new journal for live trading.
 3. Connect browser device readiness and checkout to IndexedDB and the receipt API. Run all seven PRD flows across two vendors and multiple devices.

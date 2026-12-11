@@ -63,4 +63,26 @@ The database entry points resolve the vendor from the parent registry and valida
 
 The [schema reference](../../SCHEMA.md) lists the application tables. The existing API binds to one trading database per process. Parent migrations are generated with `npm run db:parent:generate` and are separate from the trading migrations. Legacy data requires a separate import and reconciliation before switching a live deployment.
 
+## Drop or clear Bizly databases
+
+Run these commands from `backend/` with the owner connection in `DATABASE_CLUSTER_URL`. Stop the application and disconnect clients before confirming. For a preview, omit `--confirm`. The preview prints the server address and target database names.
+
+```sh
+# Replace this example with the exact target name.
+database=bizly_vendor_0123456789abcdef0123456789abcdef
+
+# Clear all application data in one database and reset its ID sequences.
+npm run db:clear -- --database "$database" --confirm "$database"
+
+# Drop one database.
+npm run db:drop -- --database "$database" --confirm "$database"
+
+# Drop all provisioned Bizly databases, starting with the vendors.
+npm run db:drop:all -- --confirm all
+```
+
+Find the exact vendor database name in the vendor provisioning output or in `bizly.public.vendors.database_name`. All commands require the Bizly provisioner's ownership marker. The parent `bizly` database can be dropped or cleared individually after all managed vendor databases are removed. The PostgreSQL `postgres` and template databases are outside the scope of these commands.
+
+Clearing keeps tables, grants and Drizzle migration history. It removes application rows, including accounts and trading history in a vendor, or Super Admins and plans in the parent. A vendor reset marks the parent registry entry as failed so the backend stops routing new requests there. Keep the registry and database paired when restoring service. Database drops leave cluster login roles and backups in place. Each drop commits separately, so if a drop-all stops partway, preview the remaining targets before retrying.
+
 [Supabase Drizzle setup](https://supabase.com/docs/guides/database/drizzle) · [Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres)
