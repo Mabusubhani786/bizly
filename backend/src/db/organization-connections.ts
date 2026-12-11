@@ -110,11 +110,15 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     if (identity?.name !== registry.parentDatabase) throw new DatabaseSetupError("Unexpected parent database connection identity.");
   }
 
-  async function activeDatabase(code: string) {
-    const [active] = await registry.parent.select({ id: vendors.id }).from(vendors).where(and(
-      eq(vendors.organization_code, validateVendorCode(code)), eq(vendors.status, "active"), eq(vendors.database_status, "ready"),
+  async function organizationSignInStatus(code: string) {
+    const [vendor] = await registry.parent.select({ status: vendors.status }).from(vendors).where(and(
+      eq(vendors.organization_code, validateVendorCode(code)), eq(vendors.database_status, "ready"),
     ));
-    if (!active) throw new DatabaseSetupError("Organization is unavailable.");
+    return vendor?.status;
+  }
+
+  async function activeDatabase(code: string) {
+    if (await organizationSignInStatus(code) !== "active") throw new DatabaseSetupError("Organization is unavailable.");
     return (await open(code)).db;
   }
 
@@ -130,5 +134,5 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     return closing;
   }
 
-  return { warm, close, activeDatabase, ping };
+  return { warm, close, activeDatabase, organizationSignInStatus, ping, parent: registry.parent };
 }

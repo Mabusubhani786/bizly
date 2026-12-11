@@ -6,7 +6,7 @@
  * `[scalar]`. `unwrap` is the single place that knows that, so no caller has to.
  */
 
-import type { Customer, Me, Tokens, User } from "./types"
+import type { Tokens, User } from "./types"
 import {
   buildSession,
   clearSession,
@@ -14,6 +14,7 @@ import {
   needsRefresh,
   readSession,
   saveSession,
+  type Session,
 } from "./session"
 
 /**
@@ -52,31 +53,31 @@ export class ApiError extends Error {
 const request = async <T>(
   path: string,
   init: RequestInit = {},
-  isRetry = false,
+  authenticated = true,
 ): Promise<T> => {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const send = (token?: string) => fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
-      // Only attach when we have one: sending `Bearer null` trips the guard.
-      ...(accessToken() ? { Authorization: `Bearer ${accessToken()}` } : {}),
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init.headers,
     },
   })
 
-  // A proxy or gateway can fail without an envelope at all.
-  const body = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    // One retry, one time. A dead refresh token 401s, and without this bound the
-    // refresh call would recurse into itself forever.
-    if (response.status === 401 && !isRetry) {
-      if (await ensureSession()) return request<T>(path, init, true)
+  const session = authenticated ? readSession() : null
+  let response = await send(session?.access_token)
+  if (response.status === 401 && session && sameAccount(session, readSession()) && await ensureSession(session.access_token)) {
+    const current = readSession()
+    if (sameAccount(session, current) && current.access_token !== session.access_token) {
+      response = await send(current.access_token)
     }
+  }
+
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
     const fail = body as FailEnvelope | null
     throw new ApiError(response.status, fail?.message ?? `Request failed (${response.status})`)
   }
-
   return unwrap<T>(body as SuccessEnvelope<T>)
 }
 
@@ -89,71 +90,8 @@ const unwrap = <T>(envelope: SuccessEnvelope<T>): T => {
   return first
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) })
-
-// ---------------------------------------------------------------------------
-// customer_code — must stay identical to CUSTOMER_CODE_PATTERN in
-// backend/src/schemas/parent/customer.schema.ts
-// ---------------------------------------------------------------------------
-export const CUSTOMER_CODE_PATTERN =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&_])[A-Za-z\d@$!%*?&_]{8,20}$/
-
-export const isValidCustomerCode = (value: string): boolean =>
-  CUSTOMER_CODE_PATTERN.test(value.trim())
-
-// ---------------------------------------------------------------------------
-// Session
-//
-// Storage itself lives in ./session.ts — one key per field, times derived from
-// the token claims. This section is only the thin bridge between it and the
-// request layer.
-// ---------------------------------------------------------------------------
-export const accessToken = (): string | null => readSession()?.access_token ?? null
-
-/**
- * Persist a successful sign-in or refresh.
- *
- * `timeZone` is the tenant's zone when the caller knows it (the
- * `/{customer_code}` route has the customer); omit it and the browser's zone is
- * used. It affects display only — never the expiry arithmetic.
- *
- * Returns false when the tokens cannot be decoded, so the caller can treat it as
- * a failed sign-in instead of navigating into an app with no session.
- */
-export const saveTokens = (
-  tokens: Tokens,
-  options: { timeZone?: string | null; customerCode?: string | null } = {},
-): boolean => {
-  const session = buildSession(tokens, options)
-  if (!session) return false
-  saveSession(session)
-  return true
-}
-
-export const clearTokens = (): void => clearSession()
-
-// ---------------------------------------------------------------------------
-// Customer
-// ---------------------------------------------------------------------------
-
-/**
- * 200 when the code resolves to a live customer. 404 otherwise.
- *
- * POST with customer_code in the body — no path segment to encode, so a code
- * containing URL-significant characters cannot be mangled in transit.
- */
-export const validateCustomerCode = (code: string) =>
-  post<Pick<Customer, "customer_code" | "status" | "client_db" | "is_deleted">>(
-    "/customers/validate",
-    { customer_code: code },
-  )
-
-/**
- * The full customer record. 404s for an unknown code, so this alone answers
- * "does this code exist?" — the sign-in screen calls only this.
- */
-export const getCustomer = (code: string) => request<Customer>(`/customers/${encodeURIComponent(code)}`)
+const postAuth = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10000) }, false)
 
 /**
  * In-flight `getUserById` calls, keyed by id.
@@ -194,69 +132,136 @@ export const getUserById = (id: string): Promise<User> => {
 // Auth
 // ---------------------------------------------------------------------------
 
-export const signIn = (identifier: string, password: string, organizationCode: string) =>
-  post<Tokens>("/auth/sign-in", { identifier, password, organization_code: organizationCode })
+const credentials = (identifier: string, password: string) => {
+  const handle = identifier.trim()
+  return { ...(handle.includes("@") ? { email: handle } : { user_name: handle }), password }
+}
 
-export const refreshTokens = () =>
-  post<Tokens>("/auth/refresh", { refresh_token: readSession()?.refresh_token ?? null })
+export const verifyCustomerCode = (customerCode: string) =>
+  postAuth<{ customer_code: string }>("/auth/verify-customer-code", { customer_code: customerCode })
 
-export const revokeTokens = () =>
-  post<{ user_id: string; revoked_sessions: number }>("/auth/revoke", {
-    access_token: accessToken(),
-    refresh_token: readSession()?.refresh_token ?? null,
+export const signIn = async (identifier: string, password: string, customerCode: string) => {
+  const tokens = await postAuth<Tokens>("/auth/sign-in", {
+    ...credentials(identifier, password),
+    customer_code: customerCode,
   })
+  const session = buildSession(tokens, { customerCode })
+  if (session?.decode_token.organization_code !== customerCode) {
+    throw new ApiError(502, "We could not start your session. Please try again.")
+  }
+  saveSession(session)
+}
 
-/**
- * Make the stored session usable, refreshing it if the access token has aged out.
- * Returns whether a live session exists afterwards.
- *
- * An expired *access* token is not signed-out — that is the normal state after an
- * hour of idling, and the refresh token lives a week. Only a dead refresh token
- * ends the session, and that is when the storage is wiped.
- *
- * `customer_code` and `time_zone` are carried across from the old session. They
- * are not in the refresh response, so rebuilding from tokens alone would silently
- * drop the tenant and fall back to the browser's zone mid-session.
- */
-export const ensureSession = async (): Promise<boolean> => {
-  const session = readSession()
-  if (!session) return false
-  if (!isSessionExpired(session) && !needsRefresh(session)) return true
+const platformTokenKey = "bizly.platform_access_token"
+type PlatformAccount = Pick<User, "uuid" | "user_name" | "email" | "role_code">
 
+const platformAccount = async (token: string) => {
+  const { user } = await request<{ user: PlatformAccount }>("/platform/auth/me", {
+    headers: { Authorization: `Bearer ${token}` },
+  }, false)
+  return user
+}
+
+export const readPlatformAccount = async () => {
+  const token = sessionStorage.getItem(platformTokenKey)
+  if (!token) return null
   try {
-    const tokens = await post<Tokens>("/auth/refresh", { refresh_token: session.refresh_token })
-    return saveTokens(tokens, {
-      timeZone: session.time_zone,
-      customerCode: session.customer_code,
-    })
-  } catch {
+    return await platformAccount(token)
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error
+    sessionStorage.removeItem(platformTokenKey)
+    return null
+  }
+}
+
+export const signInPlatform = async (identifier: string, password: string) => {
+  const { access_token } = await postAuth<Pick<Tokens, "access_token">>("/platform/auth/sign-in", credentials(identifier, password))
+  if (!access_token) throw new ApiError(502, "We could not start your session. Please try again.")
+  sessionStorage.setItem(platformTokenKey, access_token)
+}
+
+export const signOutPlatform = () => sessionStorage.removeItem(platformTokenKey)
+
+let pendingRefresh: { token: string; promise: Promise<boolean> } | undefined
+let pendingLogout: Promise<void> | undefined
+
+const hasUsableAccess = (session: Session): boolean =>
+  session.access_expires_at > Date.now() && !isSessionExpired(session)
+
+const sameAccount = (session: Session, current: Session | null): current is Session =>
+  current !== null && current.user_id === session.user_id && current.customer_code === session.customer_code
+
+const withSessionLock = <T,>(work: () => Promise<T>): Promise<T> =>
+  navigator.locks ? navigator.locks.request("bizly-vendor-session", work) : work()
+
+const refreshSession = async (session: Session): Promise<boolean> => {
+  const current = readSession()
+  if (current?.refresh_token !== session.refresh_token) {
+    return sameAccount(session, current) && hasUsableAccess(current)
+  }
+  if (session.refresh_expires_at <= Date.now()) {
     clearSession()
     return false
   }
-}
 
-/**
- * Sign out: revoke server-side, then wipe the browser.
- *
- * The tenant is read *before* clearing, because the caller needs it to build the
- * sign-in URL afterwards. Revoke is best-effort — a network failure must not
- * strand the user in a signed-in-looking app, so the local wipe happens either
- * way and the error is swallowed.
- *
- * ponytail: no "are you sure?" dialog and no redirect to a separate /logout
- * route. Add a confirmation only if sign-out is ever destructive enough to
- * warrant one.
- */
-export const logout = async (): Promise<string> => {
   try {
-    const result = await revokeTokens()
-    clearSession()
-    return `Signed out. Revoked ${result.revoked_sessions} session(s).`
-  } catch {
-    clearSession()
-    return "Signed out on this device."
+    const tokens = await postAuth<Tokens>("/auth/refresh", { refresh_token: session.refresh_token })
+    const next = buildSession(tokens, { timeZone: session.time_zone, customerCode: session.customer_code })
+    if (!sameAccount(session, next)) {
+      throw new ApiError(502, "Invalid refreshed session")
+    }
+    if (readSession()?.refresh_token !== session.refresh_token) return false
+    saveSession(next)
+    return hasUsableAccess(next)
+  } catch (error) {
+    if (readSession()?.refresh_token !== session.refresh_token) return false
+    if (error instanceof ApiError && [400, 401, 403, 404].includes(error.status)) {
+      clearSession()
+      return false
+    }
+    return hasUsableAccess(session)
   }
 }
 
-/** Validates the access token and reports whether it is inside the refresh window. */
-export const me = () => request<Me>("/auth/me")
+export const ensureSession = async (rejectedAccessToken?: string): Promise<boolean> => {
+  if (pendingLogout) return false
+  const session = readSession()
+  if (!session) return false
+  if (hasUsableAccess(session) && !needsRefresh(session) && session.access_token !== rejectedAccessToken) return true
+
+  if (pendingRefresh?.token === session.refresh_token) return pendingRefresh.promise
+  const promise = withSessionLock(() => refreshSession(session))
+  pendingRefresh = { token: session.refresh_token, promise }
+  try {
+    return await promise
+  } finally {
+    if (pendingRefresh?.promise === promise) pendingRefresh = undefined
+  }
+}
+
+export const logout = (): Promise<void> => {
+  if (pendingLogout) return pendingLogout
+  const target = readSession()
+  const refresh = pendingRefresh?.promise
+  pendingLogout = Promise.resolve(refresh).catch(() => false).then(() => withSessionLock(async () => {
+    let session = readSession()
+    if (!target || !sameAccount(target, session)) return
+    if (session.access_expires_at <= Date.now()) {
+      await refreshSession(session)
+      session = readSession()
+    }
+    if (!sameAccount(target, session)) return
+
+    clearSession()
+    if (session.access_expires_at <= Date.now()) return
+    try {
+      await postAuth("/auth/revoke", {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      })
+    } catch {
+      // Local sign-out is complete even when the API cannot be reached.
+    }
+  })).finally(() => { pendingLogout = undefined })
+  return pendingLogout
+}

@@ -15,7 +15,7 @@ export default new RestController(users, {
   writable: ["name", "user_name", "email", "password", "phone", "role_code", "status", "must_change_password",
     "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
   present: publicUser,
-  async prepare(values, operation) {
+  async preSave(values, operation) {
     if (operation === "create" && (!values.name || !values.email || !values.password || !values.role_code)) {
       throw new RequestError("Name, email, password and role are required");
     }

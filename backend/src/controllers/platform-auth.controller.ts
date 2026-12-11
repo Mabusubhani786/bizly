@@ -1,0 +1,72 @@
+import { eq, sql } from "drizzle-orm";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { organizationDatabases } from "../../drizzle/index.ts";
+import { platformAdmins } from "../../drizzle/parent/schema.ts";
+import { databaseErrorCode } from "../db/database-address.ts";
+import { bearerToken } from "../helper/auth.guard.ts";
+import { accessTokenExpiresIn, generateAccessToken, verifyJwt } from "../helper/jwtTokenGenerater.ts";
+import { loginIdentifier } from "../helper/login-identifier.ts";
+import { verifyPassword } from "../helper/password.helper.ts";
+import { formatFailResponse, formatSuccessResponse } from "../helper/response-formatter.ts";
+import { isObject, isUuid } from "../helper/rest.controller.ts";
+
+const audience = "bizly-platform";
+const identity = {
+  uuid: platformAdmins.uuid,
+  user_name: platformAdmins.user_name,
+  email: platformAdmins.email,
+  role_code: platformAdmins.role_code,
+};
+
+const unavailable = (reply: FastifyReply) => reply.code(503).send(formatFailResponse({ message: "Platform sign-in is unavailable" }));
+
+export async function platformSignIn(request: FastifyRequest, reply: FastifyReply) {
+  const body = isObject(request.body) ? request.body : {};
+  if ("customer_code" in body || "organization_code" in body || request.headers["x-organization-code"] !== undefined) {
+    return reply.code(400).send(formatFailResponse({ message: "Platform sign-in accepts no customer code." }));
+  }
+  const identifier = loginIdentifier(body);
+  const password = body.password;
+  if (!identifier.value || typeof password !== "string" || !password) {
+    return reply.code(400).send(formatFailResponse({ message: "Username or email and password are required" }));
+  }
+  const parent = organizationDatabases?.parent;
+  if (!parent) return unavailable(reply);
+
+  try {
+    const matchingAdmin = identifier.field === "user_name"
+      ? eq(sql`lower(${platformAdmins.user_name})`, identifier.value)
+      : eq(platformAdmins.email, identifier.value);
+    const [admin] = await parent.select({ ...identity, password: platformAdmins.password })
+      .from(platformAdmins).where(matchingAdmin).limit(1);
+    if (!admin || !await verifyPassword(password, admin.password)) {
+      return reply.code(401).send(formatFailResponse({ message: "Invalid credentials" }));
+    }
+    const { uuid, user_name, email, role_code } = admin;
+    const access = generateAccessToken({ sub: uuid, user_name, email, aud: audience, user_data: { uuid, user_name, email, role_code } });
+    return reply.send(formatSuccessResponse({ message: "Token generated successfully", data: {
+      access_token: access.token, access_expires_at: access.expiresAt, access_expires_in: accessTokenExpiresIn(),
+    } }));
+  } catch (error) {
+    request.log.error({ databaseCode: databaseErrorCode(error) }, "Platform sign-in failed");
+    return unavailable(reply);
+  }
+}
+
+export async function platformMe(request: FastifyRequest, reply: FastifyReply) {
+  const parent = organizationDatabases?.parent;
+  if (!parent) return unavailable(reply);
+  const token = bearerToken(request);
+  const claims = token && verifyJwt(token, "access", audience);
+  const unauthorized = () => reply.code(401).send(formatFailResponse({ message: "Invalid or expired access token" }));
+  if (!claims || !isUuid(claims.sub)) return unauthorized();
+
+  try {
+    const [admin] = await parent.select(identity).from(platformAdmins).where(eq(platformAdmins.uuid, claims.sub)).limit(1);
+    if (!admin) return unauthorized();
+    return reply.send(formatSuccessResponse({ message: "Token is valid", data: { user: admin } }));
+  } catch (error) {
+    request.log.error({ databaseCode: databaseErrorCode(error) }, "Platform account lookup failed");
+    return unavailable(reply);
+  }
+}

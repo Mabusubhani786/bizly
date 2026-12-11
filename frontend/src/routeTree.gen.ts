@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as _authLayoutRouteImport } from './routes/__authLayout'
 import { Route as _mainLayoutRouteImport } from './routes/__mainLayout'
+import { Route as _authLayoutPlatformRouteImport } from './routes/__authLayout/platform'
 import { Route as _authLayoutSignInRouteImport } from './routes/__authLayout/sign-in'
 import { Route as _authLayoutSignUpRouteImport } from './routes/__authLayout/sign-up'
 import { Route as _authLayoutValidateRouteImport } from './routes/__authLayout/validate'
@@ -27,6 +28,11 @@ const _authLayoutRoute = _authLayoutRouteImport.update({
 const _mainLayoutRoute = _mainLayoutRouteImport.update({
   id: '/__mainLayout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const _authLayoutPlatformRoute = _authLayoutPlatformRouteImport.update({
+  id: '/platform',
+  path: '/platform',
+  getParentRoute: () => _authLayoutRoute,
 } as any)
 const _authLayoutSignInRoute = _authLayoutSignInRouteImport.update({
   id: '/sign-in',
@@ -72,6 +78,7 @@ const _authLayoutCustomer_codeSignInRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
+  '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
   '/sign-up': typeof _authLayoutSignUpRoute
   '/validate': typeof _authLayoutValidateRoute
@@ -82,6 +89,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
+  '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
   '/sign-up': typeof _authLayoutSignUpRoute
   '/validate': typeof _authLayoutValidateRoute
@@ -94,6 +102,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/__authLayout': typeof _authLayoutRouteWithChildren
   '/__mainLayout': typeof _mainLayoutRouteWithChildren
+  '/__authLayout/platform': typeof _authLayoutPlatformRoute
   '/__authLayout/sign-in': typeof _authLayoutSignInRoute
   '/__authLayout/sign-up': typeof _authLayoutSignUpRoute
   '/__authLayout/validate': typeof _authLayoutValidateRoute
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/platform'
     | '/sign-in'
     | '/sign-up'
     | '/validate'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/platform'
     | '/sign-in'
     | '/sign-up'
     | '/validate'
@@ -128,6 +139,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/__authLayout'
     | '/__mainLayout'
+    | '/__authLayout/platform'
     | '/__authLayout/sign-in'
     | '/__authLayout/sign-up'
     | '/__authLayout/validate'
@@ -158,6 +170,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof _mainLayoutRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/__authLayout/platform': {
+      id: '/__authLayout/platform'
+      path: '/platform'
+      fullPath: '/platform'
+      preLoaderRoute: typeof _authLayoutPlatformRouteImport
+      parentRoute: typeof _authLayoutRoute
     }
     '/__authLayout/sign-in': {
       id: '/__authLayout/sign-in'
@@ -219,6 +238,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface _authLayoutRouteChildren {
+  _authLayoutPlatformRoute: typeof _authLayoutPlatformRoute
   _authLayoutSignInRoute: typeof _authLayoutSignInRoute
   _authLayoutSignUpRoute: typeof _authLayoutSignUpRoute
   _authLayoutValidateRoute: typeof _authLayoutValidateRoute
@@ -226,6 +246,7 @@ interface _authLayoutRouteChildren {
 }
 
 const _authLayoutRouteChildren: _authLayoutRouteChildren = {
+  _authLayoutPlatformRoute: _authLayoutPlatformRoute,
   _authLayoutSignInRoute: _authLayoutSignInRoute,
   _authLayoutSignUpRoute: _authLayoutSignUpRoute,
   _authLayoutValidateRoute: _authLayoutValidateRoute,

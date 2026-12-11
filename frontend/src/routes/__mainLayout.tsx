@@ -45,7 +45,8 @@ export const Route = createFileRoute("/__mainLayout")({
   // design (1h against a 7d refresh), so treating an expired access token as
   // signed-out would throw people out every hour.
   beforeLoad: async () => {
-    if (!(await ensureSession())) throw redirect({ to: signInPath() })
+    const path = signInPath()
+    if (!(await ensureSession())) throw redirect({ to: path })
   },
 })
 
@@ -109,6 +110,8 @@ function AppSidebar() {
   // shows the right person immediately rather than "User" for a few hundred ms.
   const claims = (session?.decode_token.user_data ?? {}) as Partial<User>
   const name =
+    user?.name ||
+    claims.name ||
     [user?.first_name, user?.last_name].filter(Boolean).join(" ") ||
     [claims.first_name, claims.last_name].filter(Boolean).join(" ") ||
     user?.user_name ||
@@ -120,7 +123,8 @@ function AppSidebar() {
   const role = user?.role_name ?? claims.role_name ?? user?.role_code ?? claims.role_code ?? ""
   const initial = name.trim().charAt(0).toUpperCase() || "U"
 
-  const onLogout = async () => {    setBusy(true)
+  const onLogout = async () => {
+    setBusy(true)
     // Read the tenant BEFORE logout clears storage — this is the only moment it
     // is available, and the sign-in URL is built from it.
     const path = signInPath()
@@ -129,7 +133,7 @@ function AppSidebar() {
     } finally {
       // Navigate even if revoke threw: `logout` wipes storage either way, so
       // staying put would leave a signed-in-looking app with no session.
-      await navigate({ to: path })
+      await navigate({ to: path, replace: true })
     }
   }
 

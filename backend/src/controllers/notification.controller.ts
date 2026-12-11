@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
-import RestController, { auditActor, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
+import RestController, { auditActor, isUuid, RequestError } from "@/helper/rest.controller.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { notifications } from "../../drizzle/schema.ts";
@@ -21,35 +21,25 @@ class NotificationController extends RestController<typeof notifications> {
       resource: "notifications",
       searchable: ["text"],
       order: ["-created_time"],
-      scope: ownNotifications,
+      filter: ownNotifications,
     });
   }
 
-  readonly markRead = async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
-    try {
-      const { id } = request.params;
-      const identity = recordIdentity(notifications, id);
-      const [row] = await getTradingDatabase().update(notifications).set({ read_at: sql`coalesce(${notifications.read_at}, now())`, updated_by: auditActor(request) })
-        .where(and(ownNotifications(request), identity)).returning();
-      if (!row) throw new RequestError("Notification not found", 404);
-      return reply.send(formatSuccessResponse({ message: "Notification marked as read successfully", data: row }));
-    } catch (error) {
-      return respondToError(reply, "notifications", error);
-    }
-  };
+  readonly markRead = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const [row] = await getTradingDatabase().update(notifications).set({ read_at: sql`coalesce(${notifications.read_at}, now())`, updated_by: auditActor(request) })
+      .where(this.byId(request)).returning();
+    if (!row) throw new RequestError("Notification not found", 404);
+    return reply.send(formatSuccessResponse({ message: "Notification marked as read successfully", data: row }));
+  });
 
-  readonly markAllRead = async (request: FastifyRequest, reply: FastifyReply) => {
-    try {
-      const rows = await getTradingDatabase().update(notifications).set({ read_at: new Date(), updated_by: auditActor(request) })
-        .where(and(ownNotifications(request), isNull(notifications.read_at))).returning({ id: notifications.id });
-      return reply.send(formatSuccessResponse({
-        message: "All notifications marked as read successfully",
-        data: { success: true, modified_count: rows.length },
-      }));
-    } catch (error) {
-      return respondToError(reply, "notifications", error);
-    }
-  };
+  readonly markAllRead = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const rows = await getTradingDatabase().update(notifications).set({ read_at: new Date(), updated_by: auditActor(request) })
+      .where(and(this.filter(request), isNull(notifications.read_at))).returning({ id: notifications.id });
+    return reply.send(formatSuccessResponse({
+      message: "All notifications marked as read successfully",
+      data: { success: true, modified_count: rows.length },
+    }));
+  });
 }
 
 export default new NotificationController();

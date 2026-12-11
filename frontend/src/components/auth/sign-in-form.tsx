@@ -1,5 +1,4 @@
 import { useState } from "react"
-import { useNavigate } from "@tanstack/react-router"
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,91 +9,33 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { Label } from "@/components/ui/label"
-import { ApiError, refreshTokens, saveTokens, signIn } from "@/lib/api"
-import { needsRefresh, readSession } from "@/lib/session"
+import { ApiError } from "@/lib/api"
 
-/**
- * The credentials form, shared by every sign-in screen.
- *
- * Extracted from the route so there is one implementation: the old `/sign-in`
- * page hand-rolled a second, non-functional copy of these fields while
- * `/{customer_code}/sign-in` had a working one. Two copies meant two places to
- * fix every auth change — and the copy nobody wired up was the one users hit.
- *
- * Callers own their own heading and context line; this owns only the fields,
- * the submit, and the failure states.
- *
- * `timeZone` is the tenant's zone, supplied by the `/{customer_code}` caller from
- * `Customer.timezone`. Omit it on plain `/sign-in`, where there is no tenant yet
- * and the browser's zone is used instead. Display only — see `session.ts`.
- */
-export function SignInForm({
-  readOnly = false,
-  timeZone,
-  customerCode,
-}: {
-  readOnly?: boolean
-  timeZone?: string
-  /** The organization code supplied by an organization-specific route. */
-  customerCode?: string
-}) {
-  const [enteredCode, setEnteredCode] = useState("")
+export function SignInForm({ authenticate }: { authenticate: (identifier: string, password: string) => Promise<void> }) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  const navigate = useNavigate()
-
-  /** A read-only tenant can authenticate but must not be able to change data. */
-  const blocked = readOnly
 
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     setError(null)
-    const organizationCode = (customerCode ?? enteredCode).trim()
-    if (!organizationCode) {
-      setError("Enter your organization code.")
+    if (!identifier.trim() || !password) {
+      setError("Enter your email or username and password.")
       return
     }
     setPending(true)
 
     try {
-      const tokens = await signIn(identifier.trim(), password, organizationCode)
-
-      // A token we cannot decode is not a session. Report it rather than
-      // navigating into an app that has nothing to authenticate with.
-      if (!saveTokens(tokens, { timeZone, customerCode: organizationCode })) {
-        setError("We could not start your session. Please try again.")
-        return
-      }
-
-      // The access token is already inside the refresh window when it has less
-      // life left than the window the backend asks us to refresh in. Right after
-      // sign-in that is 3600 vs 300, so this is normally false — it matters on a
-      // resumed session or a short-lived token.
-      const session = readSession()
-      if (session && needsRefresh(session)) {
-        try {
-          // Carry the tenant and zone across. A refresh response carries only
-          // tokens, so rebuilding from them alone would blank `customer_code` and
-          // drop the session back to the browser's timezone.
-          saveTokens(await refreshTokens(), {
-            timeZone: session.time_zone,
-            customerCode: session.customer_code,
-          })
-        } catch {
-          // The access token is still valid; a failed pre-emptive refresh is not
-          // a reason to block the user in.
-        }
-      }
-
-      await navigate({ to: "/home" })
+      await authenticate(identifier, password)
     } catch (caught: unknown) {
       setError(
         caught instanceof ApiError && (caught.status === 401 || caught.status === 400)
           ? "Those credentials were not recognised."
-          : "We could not sign you in. Please try again.",
+          : caught instanceof ApiError && caught.status === 403
+            ? "Sign-in access is unavailable."
+            : "We could not sign you in. Please try again.",
       )
     } finally {
       setPending(false)
@@ -103,23 +44,6 @@ export function SignInForm({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit} noValidate>
-      {!customerCode && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="organization-code" className="text-sm">
-            Organization code
-          </Label>
-          <Input
-            id="organization-code"
-            name="organization_code"
-            autoCapitalize="none"
-            spellCheck={false}
-            required
-            value={enteredCode}
-            onChange={(event) => setEnteredCode(event.target.value)}
-            disabled={pending || blocked}
-          />
-        </div>
-      )}
       <div className="flex flex-col gap-2">
         <Label htmlFor="identifier" className="text-sm">
           Email or username
@@ -134,7 +58,7 @@ export function SignInForm({
           value={identifier}
           onChange={(event) => setIdentifier(event.target.value)}
           placeholder="bizly"
-          disabled={pending || blocked}
+          disabled={pending}
         />
       </div>
 
@@ -153,7 +77,7 @@ export function SignInForm({
             required
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            disabled={pending || blocked}
+            disabled={pending}
           />
           <InputGroupAddon align="inline-end">
             <InputGroupButton
@@ -163,7 +87,7 @@ export function SignInForm({
               aria-pressed={revealed}
               aria-label={revealed ? "Hide password" : "Show password"}
               onClick={() => setRevealed((on) => !on)}
-              disabled={pending || blocked}
+              disabled={pending}
             >
               {revealed ? (
                 <EyeOff className="size-4" aria-hidden />
@@ -187,19 +111,13 @@ export function SignInForm({
         </div>
       )}
 
-      <Button type="submit" className="w-full" disabled={pending || blocked}>
+      <Button type="submit" className="w-full" disabled={pending}>
         {/* motion-safe: a loader is the one animation here, and it is
             decoration on a state that is already announced by the disabled
             button — no reason to spin it for someone who asked for less motion. */}
         {pending && <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />}
         Sign in
       </Button>
-
-      {blocked && (
-        <p className="text-center text-sm text-muted-foreground">
-          This account is read-only. Contact your administrator to make changes.
-        </p>
-      )}
     </form>
   )
 }

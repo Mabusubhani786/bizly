@@ -9,7 +9,7 @@ export default new RestController(pricingRules, {
   order: ["name"],
   writable: ["name", ...definition, "is_active", "is_auto_apply"],
   softDelete: pricingRules.is_deleted,
-  prepare(values, operation, { existing }) {
+  preSave(values, operation, { existing }) {
     if (values.targets !== undefined && (!Array.isArray(values.targets) ||
         !values.targets.every((target) => isObject(target) && isRecordReference(target.id) &&
           typeof target.name === "string" && ["category", "product"].includes(target.kind)))) {
@@ -17,7 +17,7 @@ export default new RestController(pricingRules, {
     }
     if (operation === "update" && existing && definition.some((key) =>
       key in values && JSON.stringify(values[key]) !== JSON.stringify(existing[key]),
-    )) return { ...values, version: Number(existing.version) + 1 };
+    )) return { ...values, version: existing.version + 1 };
     return values;
   },
 });

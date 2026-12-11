@@ -5,6 +5,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 export interface TokenPayload {
   sub: string;
   email: string;
+  user_name?: string;
+  aud?: "bizly-platform";
   organization_code?: string;
   user_data?: Record<string, unknown>;
   type: "access" | "refresh";
@@ -58,11 +60,12 @@ const signHs256 = (headerPayload: string, secret: string): string =>
  */
 export const verifyJwt = (
   token: string,
-  expectedType: "access" | "refresh"
+  expectedType: "access" | "refresh",
+  expectedAudience?: TokenPayload["aud"],
 ): TokenPayload | null => {
   try {
-    const [encodedHeader, encodedPayload, signature] = token.split(".");
-    if (!encodedHeader || !encodedPayload || !signature) {
+    const [encodedHeader, encodedPayload, signature, extra] = token.split(".");
+    if (!encodedHeader || !encodedPayload || !signature || extra !== undefined) {
       return null;
     }
 
@@ -91,7 +94,7 @@ export const verifyJwt = (
       Buffer.from(encodedPayload, "base64").toString("utf8")
     ) as TokenPayload;
 
-    if (payload.type !== expectedType || !payload.sub || !payload.exp) {
+    if (payload.type !== expectedType || payload.aud !== expectedAudience || !payload.sub || !Number.isFinite(payload.exp)) {
       return null;
     }
 
@@ -148,19 +151,16 @@ const generateToken = (
   };
 };
 
-export const generateAccessToken = (payload: {
-  sub: string;
-  email: string;
-  organization_code?: string;
-  user_data?: Record<string, unknown>;
-}): GeneratedToken => {
-  // Strip here rather than trusting every caller to remember. A token is
-  // base64, not encrypted - anything left in user_data is readable by anyone
-  // holding the token, and the JWT never leaves the server.
+type TokenIdentity = Pick<TokenPayload, "sub" | "email" | "user_name" | "organization_code">;
+
+export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, "aud" | "user_data">): GeneratedToken => {
+  // JWT holders can read user_data, so remove passwords before signing.
   const { password: _password, ...safeUserData } = payload.user_data ?? {};
 
   // exactOptionalPropertyTypes is on, so omit the key rather than set undefined.
   const base = { sub: payload.sub, email: payload.email,
+    ...(payload.user_name ? { user_name: payload.user_name } : {}),
+    ...(payload.aud ? { aud: payload.aud } : {}),
     ...(payload.organization_code ? { organization_code: payload.organization_code } : {}) };
   const hasUserData = Object.keys(safeUserData).length > 0;
 
@@ -170,8 +170,4 @@ export const generateAccessToken = (payload: {
   );
 };
 
-export const generateRefreshToken = (payload: {
-  sub: string;
-  email: string;
-  organization_code?: string;
-}): GeneratedToken => generateToken(payload, "refresh");
+export const generateRefreshToken = (payload: TokenIdentity): GeneratedToken => generateToken(payload, "refresh");

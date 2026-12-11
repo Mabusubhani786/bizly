@@ -55,9 +55,13 @@ export function recordIdentity(table: DbTable, value: string | undefined) {
 
 export const auditActor = (request: FastifyRequest) =>
   (request as AuthedRequest).auth?.sub ?? "system";
-type Mutation = "create" | "update";
-type Context = { request: FastifyRequest; existing?: Record<string, unknown> };
+type Mutation = "create" | "update" | "delete";
 type Transaction = Parameters<Parameters<ReturnType<typeof getTradingDatabase>["transaction"]>[0]>[0];
+type SaveContext<T extends DbTable> = {
+  request: FastifyRequest;
+  existing?: T["$inferSelect"];
+  tx: Transaction;
+};
 
 interface ResourceOptions<T extends DbTable> {
   resource: string;
@@ -66,8 +70,12 @@ interface ResourceOptions<T extends DbTable> {
   writable?: (keyof T["$inferInsert"] & string)[];
   softDelete?: PgColumn;
   writeFilter?: SQL;
-  scope?: (request: FastifyRequest) => SQL | undefined;
-  prepare?: (values: T["$inferInsert"], operation: Mutation, context: Context) => Promise<T["$inferInsert"]> | T["$inferInsert"];
+  filter?: (request: FastifyRequest) => SQL | undefined;
+  singleton?: { upsertOn: PgColumn };
+  preSave?: (values: T["$inferInsert"], operation: Mutation, context: SaveContext<T>) =>
+    T["$inferInsert"] | void | Promise<T["$inferInsert"] | void>;
+  // Runs before commit so writes made through context.tx roll back together.
+  postSave?: (row: T["$inferSelect"], operation: Mutation, context: SaveContext<T>) => void | Promise<void>;
   present?: (row: T["$inferSelect"]) => unknown;
 }
 
@@ -89,19 +97,20 @@ export default class RestController<T extends DbTable> {
     return this.options.present ? this.options.present(row) : row;
   }
 
-  private filter(request: FastifyRequest) {
+  protected filter(request: FastifyRequest) {
     return and(
       this.options.softDelete ? eq(this.options.softDelete, false) : undefined,
-      this.options.scope?.(request),
+      this.options.filter?.(request),
     );
   }
 
-  private byId(request: FastifyRequest) {
-    const id = (request.params as { id?: string }).id;
+  protected byId(request: FastifyRequest) {
+    if (this.options.singleton) return this.filter(request);
+    const id = (request.params as { id?: string } | undefined)?.id;
     return and(this.filter(request), recordIdentity(this.table, id));
   }
 
-  private async run(reply: FastifyReply, action: () => Promise<FastifyReply>) {
+  protected async run(reply: FastifyReply, action: () => Promise<FastifyReply>) {
     try {
       return await action();
     } catch (error) {
@@ -109,7 +118,7 @@ export default class RestController<T extends DbTable> {
     }
   }
 
-  private prepare(body: unknown) {
+  private parseValues(body: unknown) {
     if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
     if (!isObject(body)) throw new RequestError("Expected an object body");
     const entries = this.options.writable.flatMap((key) => {
@@ -133,11 +142,11 @@ export default class RestController<T extends DbTable> {
   }
 
   private readResult(reply: FastifyReply, row: T["$inferSelect"] | undefined, action: "created" | "updated" | "fetched") {
-    if (!row) throw new RequestError("Record not found", 404);
+    if (!row) throw new RequestError(this.options.singleton ? errorMessage(this.options.resource, "NOT_FOUND") : "Record not found", 404);
     return reply.code(action === "created" ? 201 : 200).send(formatSuccessResponse({
       data: this.present(row),
       message: successMessage(this.options.resource, action),
-      pagination: pageOfOne,
+      ...(this.options.singleton ? {} : { pagination: pageOfOne }),
     }));
   }
 
@@ -186,36 +195,51 @@ export default class RestController<T extends DbTable> {
     return this.readResult(reply, row as T["$inferSelect"] | undefined, "fetched");
   });
 
-  readonly create = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    const input = this.prepare(request.body);
-    const values = await this.options.prepare?.(input, "create", { request }) ?? input;
+  private async save(request: FastifyRequest, operation: Mutation) {
+    if (!this.options.writable || (this.options.singleton && operation !== "update")) {
+      throw new RequestError("This resource is read-only", 405);
+    }
+    const where = operation === "create" ? undefined : and(this.byId(request), this.options.writeFilter);
+    const input = operation === "delete" ? {} as T["$inferInsert"] : this.parseValues(request.body);
     const actor = auditActor(request);
-    const [row] = await getTradingDatabase().insert(this.table).values({ ...values, created_by: actor, updated_by: actor }).returning();
-    return this.readResult(reply, row, "created");
-  });
+    return getTradingDatabase().transaction(async (tx) => {
+      const context: SaveContext<T> = { request, tx };
+      if (operation !== "create") {
+        const [existing] = await tx.select().from(this.table as PgTable).where(where).limit(1).for("update");
+        if (existing) context.existing = existing as T["$inferSelect"];
+        else if (!this.options.singleton) {
+          throw new RequestError(operation === "update" ? "Editable record not found" : "Record not found", 404);
+        }
+      }
 
-  private async updateRecord(tx: Transaction, request: FastifyRequest) {
-    const where = and(this.byId(request), this.options.writeFilter);
-    const input = this.prepare(request.body);
-    const [existing] = await tx.select().from(this.table as PgTable).where(where).limit(1).for("update");
-    if (!existing) throw new RequestError("Editable record not found", 404);
-    const values = await this.options.prepare?.(input, "update", { request, existing }) ?? input;
-    const [row] = await tx.update(this.table).set({ ...values, updated_by: auditActor(request) }).where(where).returning();
-    return row;
+      const values = await this.options.preSave?.(input, operation, context) ?? input;
+      const updates = { ...values, updated_by: actor };
+      let row: T["$inferSelect"] | undefined;
+      if (operation === "create") {
+        [row] = await tx.insert(this.table).values({ ...updates, created_by: actor }).returning();
+      } else if (this.options.singleton) {
+        [row] = await tx.insert(this.table).values({ ...updates, created_by: actor })
+          .onConflictDoUpdate({ target: this.options.singleton.upsertOn, set: updates, ...(where ? { setWhere: where } : {}) }).returning();
+      } else if (operation === "update" || this.options.softDelete) {
+        const changes = operation === "delete" ? { ...updates, is_deleted: true } : updates;
+        [row] = await tx.update(this.table).set(changes).where(where).returning();
+      } else {
+        [row] = await tx.delete(this.table).where(where).returning();
+      }
+      if (!row) throw new RequestError("Record not found", 404);
+      await this.options.postSave?.(row, operation, context);
+      return row;
+    });
   }
 
-  readonly update = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    const row = await getTradingDatabase().transaction((tx) => this.updateRecord(tx, request));
-    return this.readResult(reply, row, "updated");
-  });
+  readonly create = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () =>
+    this.readResult(reply, await this.save(request, "create"), "created"));
+
+  readonly update = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () =>
+    this.readResult(reply, await this.save(request, "update"), "updated"));
 
   readonly remove = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
-    const where = and(this.byId(request), this.options.writeFilter);
-    const [row] = this.options.softDelete
-      ? await getTradingDatabase().update(this.table).set({ is_deleted: true, updated_by: auditActor(request) } as T["$inferInsert"]).where(where).returning({ id: this.table.id })
-      : await getTradingDatabase().delete(this.table).where(where).returning({ id: this.table.id });
-    if (!row) throw new RequestError("Record not found", 404);
+    const row = await this.save(request, "delete");
     return reply.send(formatSuccessResponse({
       data: { success: true, id: row.id, ...(this.options.softDelete ? { is_deleted: true } : {}) },
       message: successMessage(this.options.resource, "deleted"),

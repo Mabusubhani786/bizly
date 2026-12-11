@@ -8,7 +8,7 @@ export default new RestController(products, {
   writable: ["name", "description", "image_url", "sku", "price_minor", "categories",
     "is_available", "is_taxable", "track_inventory", "stock", "low_stock_threshold"],
   softDelete: products.is_deleted,
-  prepare(values) {
+  preSave(values) {
     if (values.categories !== undefined &&
         (!Array.isArray(values.categories) || !values.categories.every((ref) =>
           isObject(ref) && isRecordReference(ref.id) && typeof ref.name === "string",

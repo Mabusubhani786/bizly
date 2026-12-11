@@ -86,6 +86,7 @@ export interface TokenClaims {
   exp?: number
   jti?: string
   type?: string
+  organization_code?: string
   user_data?: Record<string, unknown>
 }
 
@@ -106,10 +107,8 @@ export interface Session {
    */
   user_id: string | null
   /**
-   * The tenant, taken from the URL and nothing else — never from what the sign-in
-   * form was posted. The form's identifier is free text the user typed, so
-   * trusting it here would let a mistyped code tag the session with the wrong
-   * tenant. The API validates the pair; this only records what was navigated to.
+   * The organization from the access token. Standalone sessions use the
+   * submitted code for sign-in navigation.
    */
   customer_code: string | null
   /** From the access token's `iat`. */
@@ -219,7 +218,10 @@ export const buildSession = (
   const access = decodeClaims(tokens.access_token)
   const refresh = decodeClaims(tokens.refresh_token)
 
-  if (!access?.exp || !access.iat || !refresh?.exp) {
+  if (!access?.exp || !access.iat || !refresh?.exp || !access.sub ||
+      access.type !== "access" || refresh.type !== "refresh" || refresh.sub !== access.sub ||
+      access.organization_code !== refresh.organization_code ||
+      (access.organization_code && options.customerCode && access.organization_code !== options.customerCode)) {
     return null
   }
 
@@ -233,7 +235,7 @@ export const buildSession = (
     refresh_token: tokens.refresh_token,
     // `sub`, not `user_data.id`: `sub` is what the server authorises against.
     user_id: access.sub?.trim() || null,
-    customer_code: options.customerCode?.trim() || null,
+    customer_code: access.organization_code || options.customerCode?.trim() || null,
     logged_in_at: loggedInAt,
     // Lifetimes, both measured from the same origin, so they stay consistent
     // with the absolute instants beside them.
@@ -298,7 +300,7 @@ export const readSession = (): Session | null => {
     // Same fallback idea: `sub` survives a lost or stale `user_id` key, so the
     // sidebar can always recover the id from the token it already has.
     user_id: localStorage.getItem(KEYS.user_id) || claims.sub || null,
-    customer_code: localStorage.getItem(KEYS.customer_code),
+    customer_code: claims.organization_code ?? localStorage.getItem(KEYS.customer_code),
     logged_in_at: readNumber(KEYS.logged_in_at),
     access_expires_in: readNumber(KEYS.access_expires_in),
     access_expires_at: accessExpiresAt,
@@ -408,25 +410,11 @@ export const describeInstant = (
  */
 export const signInPath = (): string => {
   const code = readSession()?.customer_code
-  return code ? `/${code}/sign-in` : "/sign-in"
+  return code ? `/${encodeURIComponent(code)}/sign-in` : "/sign-in"
 }
 
-/**
- * The single decision every route guard asks: is this session good enough to
- * render an authenticated screen?
- *
- * Expired access token is NOT a failure here. The access token is short-lived by
- * design — one hour — and a refresh token lives for a week, so treating an expired
- * access token as signed-out would throw people out every hour on a working
- * session. `beforeLoad` refreshes first, and only a dead refresh token counts as
- * signed out. See `ensureSession` in `api.ts` for that refresh.
- *
- * ponytail: this only inspects the *stored* claims, so it never notices a token
- * the server has already revoked. Every request still gets a 401 and the guard
- * re-runs on the next navigation. A server-pushed check would need the round trip
- * on every render — add it if revoked-token redirects turn out to be a real path.
- */
+/** Checks whether the auth screens should redirect without a network request. */
 export const isSessionLive = (): boolean => {
   const session = readSession()
-  return session !== null && !isSessionExpired(session)
+  return session !== null && session.access_expires_at > Date.now() && !isSessionExpired(session)
 }

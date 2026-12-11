@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { organizationDatabases } from "../../drizzle/index.ts";
-import { routeToOrganization } from "./organization-routing.ts";
+import { routeToOrganization, verifyCustomerCode } from "./organization-routing.ts";
 import { databaseErrorCode } from "../db/database-address.ts";
 
 import { requireAuth } from "@/helper/auth.guard.ts";
@@ -12,6 +12,7 @@ import { requireAuth } from "@/helper/auth.guard.ts";
  */
 type Handler = (request: any, reply: any) => unknown;
 import authController from "@/controllers/auth.controller.ts";
+import { platformMe, platformSignIn } from "@/controllers/platform-auth.controller.ts";
 import { healthCheckHandler } from "@/controllers/health.controller.ts";
 import jwtUserController from "@/controllers/jwt_user.controller.ts";
 import roleController from "@/controllers/role.controller.ts";
@@ -100,6 +101,7 @@ const registerRoutes = async (server: FastifyInstance) => {
   });
 
   // Auth: sign-in / refresh / revoke / validate.
+  server.post(route("/auth/verify-customer-code"), verifyCustomerCode);
   const mountAuth = (path: string, selection: "sign-in" | "refresh" | "revoke", handler: Handler) =>
     server.post(route(path), (request, reply) => routeToOrganization(request, reply, selection, () => handler(request, reply)));
   mountAuth("/auth/sign-in", "sign-in", authController.signIn);
@@ -108,6 +110,8 @@ const registerRoutes = async (server: FastifyInstance) => {
   mountAuth("/jwt_user/token", "sign-in", jwtUserController.createToken);
   mountAuth("/jwt_user/refresh", "refresh", jwtUserController.refreshToken);
   mountAuth("/jwt_user/revoke", "revoke", jwtUserController.revokeToken);
+  server.post(route("/platform/auth/sign-in"), platformSignIn);
+  server.get(route("/platform/auth/me"), platformMe);
 
   // Roles are code constants (role.definitions.ts), never a collection. Public:
   // they are the label set a sign-in form needs before it has a token.
@@ -136,7 +140,7 @@ const registerRoutes = async (server: FastifyInstance) => {
 
     // Business is a singleton (SCHEMA.md §2). No list, no create, no delete —
     // the document is seeded once with a fixed business key and only settings editable.
-    api.get(route("/business"), businessController.get);
+    api.get(route("/business"), businessController.getById);
     api.put(route("/business"), businessController.update);
     api.patch(route("/business"), businessController.update);
 

@@ -49,7 +49,7 @@ class OrderController extends RestController<typeof orders> {
       writable: ["order_type", "location", "menu", "table_ref", "note", "customer_name", "customer_phone",
         "currency_code", "currency_exponent", "items", "rules"],
       writeFilter: eq(orders.status, "draft"),
-      prepare(values, operation, { request }) {
+      preSave(values, operation, { request }) {
         if (operation === "create") values.creator = actorFrom(request);
         if (values.location !== undefined) values.location = namedRef(values.location);
         if (values.menu != null) values.menu = namedRef(values.menu);

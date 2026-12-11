@@ -4,7 +4,7 @@ import fastify from "fastify";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { business, products, orders, users } from "../../drizzle/schema.ts";
+import { business, categories, products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -77,13 +77,10 @@ try {
 
   const [bravoOwner] = await db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, bravo.id));
   assert.ok(bravoOwner);
-  const bravoToken = randomUUID();
-  await issueOwnerActivation(db, admin.uuid, bravoOwner.uuid, hashToken(bravoToken));
-  await activateVendorOwner(db, bravoToken, password, credentials);
 
   process.env.JWT_SECRET = "disposable-db-organization-fixture";
   process.env.BIZLY_DATABASE_MODE = "registry";
-  const { initializeTradingDatabase } = await import("../../drizzle/index.ts");
+  const { initializeTradingDatabase, withTradingDatabase } = await import("../../drizzle/index.ts");
   const { default: registerRoutes } = await import("../router/index.ts");
   const api = fastify();
   const apiDatabases = await initializeTradingDatabase();
@@ -94,6 +91,20 @@ try {
       method: "POST", url: "/api/v1/auth/sign-in", payload: { email: owner.email, password: "local-fixture-only" },
     });
     assert.equal(missingOrganization.statusCode, 400);
+    const verifyCode = (customer_code: string) => api.inject({
+      method: "POST", url: "/api/v1/auth/verify-customer-code", payload: { customer_code },
+    });
+    const verifiedCode = await verifyCode(vendor.organization_code.toUpperCase());
+    assert.equal(verifiedCode.statusCode, 200, verifiedCode.body);
+    assert.deepEqual(verifiedCode.json().data, [{ customer_code: vendor.organization_code }]);
+    assert.equal((await verifyCode("unknown_customer")).statusCode, 404);
+    const pendingCode = await verifyCode(bravo.organization_code);
+    assert.equal(pendingCode.statusCode, 409, pendingCode.body);
+    assert.match(pendingCode.json().message, /must activate/);
+    const bravoToken = randomUUID();
+    await issueOwnerActivation(db, admin.uuid, bravoOwner.uuid, hashToken(bravoToken));
+    await activateVendorOwner(db, bravoToken, password, credentials);
+    assert.equal((await verifyCode(bravo.organization_code)).statusCode, 200);
     const signIn = (organizationCode: string, email: string) => api.inject({
       method: "POST", url: "/api/v1/auth/sign-in",
       payload: { organization_code: organizationCode, email, password: "local-fixture-only" },
@@ -103,20 +114,59 @@ try {
     ]);
     assert.equal(alphaLogin.statusCode, 200, alphaLogin.body);
     assert.equal(bravoLogin.statusCode, 200, bravoLogin.body);
+    await db.update(platformAdmins).set({ user_name: "Bizly" }).where(eq(platformAdmins.uuid, admin.uuid));
+    const platformSignIn = (identifier: { user_name: string } | { email: string }) => api.inject({
+      method: "POST", url: "/api/v1/platform/auth/sign-in",
+      payload: { ...identifier, password: process.env.SUPER_ADMIN_PASSWORD },
+    });
+    const [adminByUsername, adminByEmail] = await Promise.all([
+      platformSignIn({ user_name: "BIZLY" }), platformSignIn({ email: admin.email }),
+    ]);
+    assert.equal(adminByUsername.statusCode, 200, adminByUsername.body);
+    assert.equal(adminByEmail.statusCode, 200, adminByEmail.body);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/platform/auth/sign-in", payload: {
+      user_name: "Bizly", password: process.env.SUPER_ADMIN_PASSWORD, customer_code: vendor.organization_code,
+    } })).statusCode, 400);
+    const adminAccess = adminByUsername.json().data[0].access_token;
+    const { verifyJwt } = await import("../helper/jwtTokenGenerater.ts");
+    const platformClaims = verifyJwt(adminAccess, "access", "bizly-platform");
+    assert.equal(platformClaims?.sub, admin.uuid);
+    assert.equal(platformClaims?.organization_code, undefined);
+    const platformProfile = (token: string) => api.inject({
+      url: "/api/v1/platform/auth/me", headers: { authorization: `Bearer ${token}` },
+    });
+    const adminProfile = await platformProfile(adminAccess);
+    assert.equal(adminProfile.statusCode, 200, adminProfile.body);
+    assert.equal(adminProfile.json().data[0].user.uuid, admin.uuid);
+    assert.equal((await platformProfile(alphaLogin.json().data[0].access_token)).statusCode, 401);
     assert.equal((await signIn(bravo.organization_code, owner.email)).statusCode, 401);
     const signInWithUsername = (organizationCode: string) => api.inject({
       method: "POST", url: "/api/v1/auth/sign-in",
-      payload: { organization_code: organizationCode, user_name: owner.user_name.toUpperCase(), password: "local-fixture-only" },
+      payload: { customer_code: organizationCode, user_name: owner.user_name.toUpperCase(), password: "local-fixture-only" },
     });
     const usernameLogin = await signInWithUsername(vendor.organization_code);
     assert.equal(usernameLogin.statusCode, 200, usernameLogin.body);
+    const [usernameTokens] = usernameLogin.json().data;
+    assert.equal(verifyJwt(usernameTokens.access_token, "access")?.organization_code, vendor.organization_code);
+    assert.equal(verifyJwt(usernameTokens.refresh_token, "refresh")?.organization_code, vendor.organization_code);
     assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/sign-in", payload: {
+      customer_code: vendor.organization_code, organization_code: bravo.organization_code,
+      email: owner.email, password: "local-fixture-only",
+    } })).statusCode, 403);
     const [alphaSession] = alphaLogin.json().data;
     const [bravoSession] = bravoLogin.json().data;
     const profile = (token: string, hint?: string) => api.inject({
       url: "/api/v1/business",
       headers: { authorization: `Bearer ${token}`, ...(hint ? { "x-organization-code": hint } : {}) },
     });
+    assert.equal((await profile(adminAccess)).statusCode, 401);
+    const settings = await api.inject({ method: "PATCH", url: "/api/v1/business",
+      headers: { authorization: `Bearer ${alphaSession.access_token}` }, payload: { currency_code: "inr" } });
+    assert.equal(settings.statusCode, 200, settings.body);
+    assert.equal(settings.json().message, "Business updated successfully");
+    assert.equal(settings.json().data[0].currency_code, "INR");
+    assert.equal(settings.json().pagination, undefined);
     const [alphaProfile, bravoProfile] = await Promise.all([
       profile(alphaSession.access_token), profile(bravoSession.access_token),
     ]);
@@ -130,6 +180,50 @@ try {
     await api.close();
     await apiDatabases.close();
   }
+
+  const { default: RestController, RequestError } = await import("../helper/rest.controller.ts");
+  await withVendorDatabase(db, vendor.uuid, credentials, async (trading) => {
+    const calls: string[] = [];
+    const controller = new RestController(categories, {
+      resource: "categories", writable: ["name"], softDelete: categories.is_deleted,
+      filter: () => eq(categories.is_active, true),
+      preSave(values, operation, { existing }) {
+        calls.push(`pre:${operation}`);
+        if (operation !== "create") assert.equal(existing?.name, "Hooks: initial");
+        if (values.name) values.name = "Hooks: " + values.name;
+      },
+      postSave(row, operation, { tx }) {
+        calls.push(`post:${operation}`);
+        if (operation === "delete") assert.equal(row.is_deleted, true);
+        if (row.name === "Hooks: rollback") throw new RequestError("Rollback test", 409);
+        return tx.select().from(categories).where(eq(categories.uuid, row.uuid)).then(([stored]) => {
+          assert.equal(stored?.name, row.name);
+        });
+      },
+    });
+    const app = fastify();
+    app.post("/", controller.create);
+    app.patch("/:id", controller.update);
+    app.delete("/:id", controller.remove);
+    try {
+      await withTradingDatabase(trading, vendor.organization_code, async () => {
+        const created = await app.inject({ method: "POST", url: "/", payload: { name: "initial" } });
+        assert.equal(created.statusCode, 201, created.body);
+        const { uuid } = created.json().data[0];
+        const failed = await app.inject({ method: "PATCH", url: `/${uuid}`, payload: { name: "rollback" } });
+        assert.equal(failed.statusCode, 409, failed.body);
+        await trading.update(categories).set({ is_active: false }).where(eq(categories.uuid, uuid));
+        assert.equal((await app.inject({ method: "DELETE", url: `/${uuid}` })).statusCode, 404);
+        await trading.update(categories).set({ is_active: true }).where(eq(categories.uuid, uuid));
+        const removed = await app.inject({ method: "DELETE", url: `/${uuid}` });
+        assert.equal(removed.statusCode, 200, removed.body);
+        assert.equal((await app.inject({ method: "DELETE", url: `/${uuid}` })).statusCode, 404);
+        assert.deepEqual(calls, ["pre:create", "post:create", "pre:update", "post:update", "pre:delete", "post:delete"]);
+      });
+    } finally {
+      await app.close();
+    }
+  });
 
   const { location, product, staff } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
     await assertPhysicalLayout(tenant, tradingSchema);

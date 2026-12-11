@@ -30,6 +30,7 @@ import { formatFailResponse } from "@/helper/response-formatter.ts";
 export type AuthedRequest = FastifyRequest & { auth?: TokenPayload };
 
 const BEARER = /^Bearer\s+(.+)$/i;
+export const bearerToken = (request: FastifyRequest) => BEARER.exec(request.headers.authorization ?? "")?.[1];
 
 /**
  * 401 on anything missing, malformed, expired, or wrongly signed.
@@ -41,8 +42,7 @@ export const requireAuth = async (
   request: FastifyRequest,
   reply: FastifyReply
 ): Promise<void> => {
-  const match = BEARER.exec(request.headers.authorization ?? "");
-  const token = match?.[1];
+  const token = bearerToken(request);
 
   if (!token) {
     await reply

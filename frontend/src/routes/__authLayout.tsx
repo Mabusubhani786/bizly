@@ -10,8 +10,8 @@ export const Route = createFileRoute("/__authLayout")({
   // `isSessionLive`, not `ensureSession`: an auth screen must not fire a network
   // call just to render. A visitor whose access token aged out gets through to
   // the form, and the redirect still happens if they sign in.
-  beforeLoad: () => {
-    if (isSessionLive()) throw redirect({ to: "/home" })
+  beforeLoad: ({ location }) => {
+    if (location.pathname !== "/platform" && isSessionLive()) throw redirect({ to: "/home" })
   },
 })
 

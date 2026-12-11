@@ -1,22 +1,54 @@
-import { Link, createFileRoute } from "@tanstack/react-router"
-import { SignInForm } from "@/components/auth/sign-in-form"
+import { useState } from "react"
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 
 export const Route = createFileRoute("/__authLayout/sign-in")({
   component: RouteComponent,
 })
 
 function RouteComponent() {
+  const [code, setCode] = useState("")
+  const [pending, setPending] = useState(false)
+  const navigate = useNavigate()
+
+  const onSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const customerCode = code.trim().toLowerCase()
+    if (!customerCode) return
+    setPending(true)
+    try {
+      await navigate({ to: "/$customer_code/sign-in", params: { customer_code: customerCode } })
+    } finally {
+      setPending(false)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2 text-center">
-        <h1 className="text-lg font-semibold tracking-tight">Sign in</h1>
-        <p className="text-sm text-muted-foreground">
-          Enter your organization code and sign-in details.
-        </p>
+        <h1 className="text-lg font-semibold tracking-tight">Vendor sign-in</h1>
+        <p className="text-sm text-muted-foreground">Verify your customer code to continue.</p>
       </div>
-
-      <SignInForm />
-
+      <form className="flex flex-col gap-4" onSubmit={onSubmit}>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="customer-code">Customer code</Label>
+          <Input
+            id="customer-code"
+            name="customer_code"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            disabled={pending}
+          />
+        </div>
+        <Button type="submit" disabled={pending || !code.trim()}>
+          {pending ? "Verifying…" : "Verify customer code"}
+        </Button>
+      </form>
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have an account?{" "}
         <Link to="/sign-up" className="underline underline-offset-4 hover:text-foreground">

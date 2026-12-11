@@ -7,7 +7,7 @@ export default new RestController(menus, {
   order: ["name"],
   writable: ["name", "description", "is_active", "is_published", "public_token", "items"],
   softDelete: menus.is_deleted,
-  prepare(values) {
+  preSave(values) {
     if (values.items === undefined) return values;
     if (!Array.isArray(values.items)) throw new RequestError("Invalid menu items");
     return { ...values, items: values.items.map((item) => {

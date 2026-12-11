@@ -137,10 +137,7 @@ export const ERROR_TYPES = [
 
 export type ErrorType = (typeof ERROR_TYPES)[number];
 
-// ponytail: naive `s` stripper — "address" singularises to "addres". Fine for the
-// current collection names (users, roles, orders, locations). Swap for a real
-// singulariser if a collection name ever ends in s but isn't plural.
-const singular = (resource: string): string => resource.replace(/s$/, "");
+const singular = (resource: string): string => resource.endsWith("ss") ? resource : resource.replace(/s$/, "");
 
 const title = (resource: string): string => {
   const s = singular(resource);

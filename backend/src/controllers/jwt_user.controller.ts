@@ -4,6 +4,7 @@ import { currentOrganizationCode, getTradingDatabase } from "../../drizzle/index
 import { userAuthTokens, users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, isUuid } from "@/helper/rest.controller.ts";
 import { publicUser } from "./user.controller.ts";
+import { loginIdentifier } from "../helper/login-identifier.ts";
 import {
   accessTokenExpiresIn,
   generateAccessToken,
@@ -92,10 +93,10 @@ class JwtUserController {
   ) => {
     try {
       const body = request.body;
-      const identifier = trimmed(body?.user_name ?? body?.identifier ?? body?.email).toLowerCase();
+      const identifier = loginIdentifier(body);
       const password = body?.password;
 
-      if (!identifier || typeof password !== "string" || !password) {
+      if (!identifier.value || typeof password !== "string" || !password) {
         return reply.code(400).send(
           formatFailResponse({
             message: "Username or email and password are required",
@@ -103,9 +104,8 @@ class JwtUserController {
         );
       }
 
-      const loginColumn = body?.user_name === undefined && identifier.includes("@") ? users.email : users.user_name;
       const [user] = await getTradingDatabase().select().from(users)
-        .where(and(eq(users.status, "active"), eq(loginColumn, identifier))).limit(1);
+        .where(and(eq(users.status, "active"), eq(users[identifier.field], identifier.value))).limit(1);
 
       if (!user || !user.email || typeof user.password !== "string") {
         return reply.code(401).send(
@@ -131,12 +131,14 @@ class JwtUserController {
         ...organizationClaim(),
         sub: userId,
         email: user.email,
+        user_name: user.user_name,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
         ...organizationClaim(),
         sub: userId,
         email: user.email,
+        user_name: user.user_name,
       });
 
       const deviceInfo = String(request.headers["user-agent"] ?? "");
@@ -242,12 +244,14 @@ class JwtUserController {
         ...organizationClaim(),
         sub: String(user.uuid),
         email: user.email,
+        user_name: user.user_name,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
         ...organizationClaim(),
         sub: String(user.uuid),
         email: user.email,
+        user_name: user.user_name,
       });
 
       // Compare against the previous hash so simultaneous refreshes cannot both rotate it.

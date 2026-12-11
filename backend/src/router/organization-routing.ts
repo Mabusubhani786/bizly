@@ -6,25 +6,52 @@ import { databaseErrorCode, DatabaseSetupError } from "../db/database-address.ts
 import { type AuthedRequest } from "../helper/auth.guard.ts";
 import { verifyJwt } from "../helper/jwtTokenGenerater.ts";
 import { isObject, isUuid } from "../helper/rest.controller.ts";
+import { formatFailResponse, formatSuccessResponse } from "../helper/response-formatter.ts";
 
 type Selection = "sign-in" | "refresh" | "revoke" | "protected";
+
+export async function verifyCustomerCode(request: FastifyRequest, reply: FastifyReply) {
+  const code = isObject(request.body) && typeof request.body.customer_code === "string"
+    ? request.body.customer_code.trim().toLowerCase() : "";
+  if (!code) return reply.code(400).send(formatFailResponse({ message: "Customer code is required." }));
+  try {
+    if (!organizationDatabases) return reply.code(503).send(formatFailResponse({ message: "Customer code verification is unavailable." }));
+    const status = await organizationDatabases.organizationSignInStatus(code);
+    if (status === "pending") {
+      return reply.code(409).send(formatFailResponse({ message: "Customer code is registered. The vendor owner must activate the account before anyone can sign in." }));
+    }
+    if (status === "active") {
+      return reply.send(formatSuccessResponse({ message: "Customer code verified.", data: { customer_code: code } }));
+    }
+  } catch (error) {
+    if (!(error instanceof DatabaseSetupError)) {
+      request.log.error({ databaseCode: databaseErrorCode(error) }, "Customer code verification failed");
+      return reply.code(503).send(formatFailResponse({ message: "Customer code verification is unavailable." }));
+    }
+  }
+  return reply.code(404).send(formatFailResponse({ message: "Customer code is unavailable." }));
+}
 
 export async function routeToOrganization<T>(request: FastifyRequest, reply: FastifyReply, selection: Selection, run: () => T) {
   const body = isObject(request.body) ? request.body : {};
   const claims = selection === "protected" ? (request as AuthedRequest).auth :
     selection === "refresh" && typeof body.refresh_token === "string" ? verifyJwt(body.refresh_token.trim(), "refresh") :
     selection === "revoke" && typeof body.access_token === "string" ? verifyJwt(body.access_token.trim(), "access") : undefined;
-  if (!organizationDatabases && !claims?.organization_code) return run();
-
   const fail = (code: number, message: string) => reply.code(code).send({ status: "fail", data: [], message });
+  if (!organizationDatabases && selection === "sign-in" && body.customer_code !== undefined) {
+    return fail(503, "Customer sign-in is unavailable.");
+  }
+  if (!organizationDatabases && !claims?.organization_code) return run();
   if (!organizationDatabases) return fail(401, "Sign in again for this API.");
 
-  const hint = request.headers["x-organization-code"] ?? body.organization_code;
-  const code = selection === "sign-in" ? hint : claims?.organization_code;
+  const hints = [body.customer_code, body.organization_code, request.headers["x-organization-code"]]
+    .filter((value) => value !== undefined)
+    .map((value) => typeof value === "string" ? value.trim().toLowerCase() : value);
+  const code = selection === "sign-in" ? hints[0] : claims?.organization_code;
   if (typeof code !== "string" || !code) {
-    return selection === "sign-in" ? fail(400, "An organization code is required.") : fail(401, "Sign in again for this organization.");
+    return selection === "sign-in" ? fail(400, "Customer code is required.") : fail(401, "Sign in again for this organization.");
   }
-  if (selection !== "sign-in" && hint !== undefined && hint !== code) return fail(403, "Organization access denied.");
+  if (hints.some((hint) => hint !== code)) return fail(403, "Organization access denied.");
 
   try {
     const trading = await organizationDatabases.activeDatabase(code);
