@@ -1,5 +1,5 @@
 /**
- * RULE-03 totals arithmetic, as a pure function. No Mongo, no Mongoose, no
+ * RULE-03 totals arithmetic, as a pure function. No database or
  * request objects — so AC-18 can be asserted without a database.
  *
  * Resolved reading of the [A] rule (PRD OQ-11, decided 2026-10-09):
@@ -15,11 +15,8 @@
  * in IEEE-754, and a bill that is off by a fraction of a paisa is a wrong bill.
  */
 
-import type { RuleKind } from "@/schemas/pricing-rule.schema.ts";
-import { VALUE_TYPES } from "@/schemas/pricing-rule.schema.ts";
-
-/** Derived from the tuple rather than imported — there is no `ValueType` export. */
-type ValueType = (typeof VALUE_TYPES)[number];
+type RuleKind = "discount" | "tax" | "charge";
+type ValueType = "percent" | "fixed";
 
 export interface TotalLine {
   unit_price_minor: number;

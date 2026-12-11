@@ -1,19 +1,19 @@
-import mongoose from "mongoose";
+import { sql } from "drizzle-orm";
+import { db } from "../../drizzle/index.ts";
 
 export const healthCheckHandler = async () => {
-  const collections = await mongoose.connection.db.listCollections().toArray();
-
-  const tables = collections.map((collection) => ({
-    name: collection.name,
-    type: collection.type || "collection",
-  }));
-
+  const tables = await db.execute<{ name: string; type: string }>(sql`
+    select table_name as name, 'table' as type
+    from information_schema.tables
+    where table_schema = 'public' and table_type = 'BASE TABLE'
+    order by table_name
+  `);
   return {
     health: "ok",
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.round(process.uptime()),
     tableCount: tables.length,
-    tables,
+    tables: Array.from(tables),
   };
 };
 

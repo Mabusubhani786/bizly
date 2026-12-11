@@ -1,615 +1,228 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import mongoose, { type Model } from "mongoose";
+import { and, asc, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { db } from "../../drizzle/index.ts";
+import type { AuthedRequest } from "./auth.guard.ts";
 import {
-  buildPagination,
-  errorMessage,
-  formatFailResponse,
-  formatSuccessResponse,
-  omitPageParams,
-  parsePage,
-  successMessage,
-  type Action,
-} from "@/helper/response-formatter.ts";
+  buildPagination, errorMessage, formatFailResponse, formatSuccessResponse,
+  omitPageParams, parsePage, successMessage,
+} from "./response-formatter.ts";
 
-type SaveOperation = "create" | "update";
-
-interface HttpError extends Error {
-  statusCode: number;
-  details?: unknown;
+export class RequestError extends Error {
+  constructor(message: string, readonly statusCode = 400) {
+    super(message);
+  }
 }
 
-export interface RestControllerConfig {
-  tableName: string;
-  schema: string;
-  lookupID: string;
-  searchAble?: boolean;
-  orderBy?: string;
+export function databaseErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || !error) return undefined;
+  if ("code" in error && typeof error.code === "string") return error.code;
+  return "cause" in error ? databaseErrorCode(error.cause) : undefined;
 }
 
-const isHttpError = (error: unknown): error is HttpError => {
-  if (!(error instanceof Error)) {
-    return false;
-  }
+export const isUuid = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 
-  return typeof (error as Partial<HttpError>).statusCode === "number";
+export const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export function respondToError(reply: FastifyReply, resource: string, error: unknown) {
+  if (error instanceof RequestError) {
+    return reply.code(error.statusCode).send(formatFailResponse({ message: error.message }));
+  }
+  const code = databaseErrorCode(error);
+  if (code === "23505") {
+    return reply.code(409).send(formatFailResponse({ message: errorMessage(resource, "ALREADY_EXISTS") }));
+  }
+  if (code?.startsWith("22") || code?.startsWith("23")) {
+    return reply.code(400).send(formatFailResponse({ message: errorMessage(resource, "VALIDATION_FAILED") }));
+  }
+  reply.log.error({ databaseCode: code }, "Database request failed");
+  return reply.code(500).send(formatFailResponse({ message: errorMessage(resource, "INTERNAL_ERROR") }));
+}
+
+type DbTable = PgTable & { id: PgColumn; uuid: PgColumn };
+
+export const isSequentialId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 2147483647;
+
+export const isRecordReference = (value: unknown): value is number | string =>
+  isSequentialId(value) || isUuid(value);
+
+export function recordIdentity(table: DbTable, value: string | undefined) {
+  if (isUuid(value)) return eq(table.uuid, value);
+  const id = value && /^\d+$/.test(value) ? Number(value) : undefined;
+  if (isSequentialId(id)) return eq(table.id, id);
+  throw new RequestError("Record not found", 404);
+}
+
+export const auditActor = (request: FastifyRequest) =>
+  (request as AuthedRequest).auth?.sub ?? "system";
+type Mutation = "create" | "update";
+type Context = { request: FastifyRequest; existing?: Record<string, unknown> };
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+interface ResourceOptions<T extends DbTable> {
+  resource: string;
+  searchable?: string[];
+  order?: string[];
+  writable?: (keyof T["$inferInsert"] & string)[];
+  softDelete?: PgColumn;
+  writeFilter?: SQL;
+  scope?: (request: FastifyRequest) => SQL | undefined;
+  prepare?: (values: T["$inferInsert"], operation: Mutation, context: Context) => Promise<T["$inferInsert"]> | T["$inferInsert"];
+  present?: (row: T["$inferSelect"]) => unknown;
+}
+
+const pageOfOne = {
+  count: 1,
+  current_page: 1,
+  total_page_count: 1,
+  total_record_count: 1,
 };
 
-const createHttpError = (
-  statusCode: number,
-  message: string,
-  details?: unknown
-): HttpError => {
-  const error = new Error(message) as HttpError;
-  error.statusCode = statusCode;
-  error.details = details;
-  return error;
-};
+export default class RestController<T extends DbTable> {
+  private readonly columns: Record<string, PgColumn>;
 
-export default abstract class RestController<
-  TCreate extends object,
-  TUpdate extends Partial<TCreate> = Partial<TCreate>,
-> {
-  protected readonly tableName: string;
-  protected readonly schema: string;
-  protected readonly lookupID: string;
-  protected readonly searchAble: boolean;
-  protected readonly orderBy: string | undefined;
-
-  /** Wording derived from tableName, so every subclass stays consistent. */
-  protected msg(action: Action): string {
-    return successMessage(this.tableName, action);
+  constructor(private readonly table: T, private readonly options: ResourceOptions<T>) {
+    this.columns = getTableColumns(table);
   }
 
-  protected abstract readonly model: Model<any>;
-
-  protected constructor(config: RestControllerConfig) {
-    this.tableName = config.tableName;
-    this.schema = config.schema;
-    this.lookupID = config.lookupID;
-    this.searchAble = config.searchAble ?? false;
-    this.orderBy = config.orderBy;
+  private present(row: T["$inferSelect"]) {
+    return this.options.present ? this.options.present(row) : row;
   }
 
-  protected async preSave(
-    payload: TCreate | TUpdate,
-    _request: FastifyRequest,
-    _operation: SaveOperation
-  ): Promise<TCreate | TUpdate> {
-    return payload;
-  }
-
-  protected async postSave(
-    response: unknown,
-    _request: FastifyRequest,
-    _operation: SaveOperation
-  ): Promise<unknown> {
-    return response;
-  }
-
-  /**
-   * Runs on records returned by getAll/getById, after the query has resolved.
-   * For controllers that enrich reads with a second lookup (e.g. User resolving
-   * `role_name` from `role_code`). Default is a pass-through, so controllers that
-   * do not need it stay unchanged.
-   */
-  protected async postFind(
-    records: unknown[],
-    _request: FastifyRequest
-  ): Promise<unknown[]> {
-    return records;
-  }
-
-  /**
-   * A filter merged into every read, so a soft-deleted record is invisible
-   * without every list endpoint remembering to add it.
-   */
-  protected baseFilter(): Record<string, unknown> {
-    return this.hasSoftDelete ? { is_deleted: false } : {};
-  }
-
-  /** True when the collection has `is_deleted`, so DELETE soft-deletes (FR-058). */
-  protected get hasSoftDelete(): boolean {
-    return false;
-  }
-
-  /**
-   * Read-only collections (stock_ledger, audit_event) refuse create/update/delete
-   * outright: their schema already blocks it at the model, and refusing at the
-   * controller turns a 500 into a 405.
-   */
-  protected get readOnly(): boolean {
-    return false;
-  }
-
-  protected getSearchFields(): string[] {
-    return [];
-  }
-
-  public readonly create = async (
-    request: FastifyRequest<{ Body: TCreate }>,
-    reply: FastifyReply
-  ) => {
-    return this.withErrorHandling(reply, async () => {
-      this.assertWritable();
-
-      const payload = (await this.preSave(
-        request.body as TCreate,
-        request,
-        "create"
-      )) as TCreate;
-
-      const created = await this.model.create(payload);
-      const response = await this.postSave(created, request, "create");
-      return reply.code(201).send(
-        formatSuccessResponse({
-          data: response,
-          message: this.msg("created"),
-          pagination: {
-            count: 1,
-            current_page: 1,
-            total_page_count: 1,
-            total_record_count: 1,
-          },
-        })
-      );
-    });
-  };
-
-  public readonly getAll = async (request: FastifyRequest, reply: FastifyReply) => {
-    return this.withErrorHandling(reply, async () => {
-      const query = this.buildSearchQuery(request);
-      const pageReq = parsePage(request.query as Record<string, unknown>);
-      const { page, limit: pageCount, skip, requested: hasPagination } = pageReq;
-      const queryBuilder = this.model
-        .find({ ...this.baseFilter(), ...query })
-        .lean();
-
-      if (hasPagination) {
-        queryBuilder.skip(skip).limit(pageCount);
-      }
-
-      if (this.orderBy) {
-        queryBuilder.sort(this.orderBy);
-      }
-
-      const records = await this.postFind(await queryBuilder.exec(), request);
-
-      if (!hasPagination) {
-        return reply.send(
-          formatSuccessResponse({
-            data: records,
-            message: this.msg("fetched"),
-            totalRecordCount: records.length,
-            keyValue: this.extractKeyValueFilters(request),
-          })
-        );
-      }
-
-      const totalCount = await this.model
-        .countDocuments({ ...this.baseFilter(), ...query })
-        .exec();
-
-
-      return reply.send(
-        formatSuccessResponse({
-          data: records,
-          message: this.msg("fetched"),
-          pagination: buildPagination(pageReq, totalCount),
-        })
-      );
-    });
-  };
-
-  public readonly getById = async (
-    request: FastifyRequest<{ Params: Record<string, string> }>,
-    reply: FastifyReply
-  ) => {
-    return this.withErrorHandling(reply, async () => {
-      const lookupValue = this.getLookupValue(request);
-      const identifierFilter = {
-        ...this.baseFilter(),
-        ...this.buildIdentifierFilter(lookupValue),
-      };
-      const record = await this.model
-        .findOne(identifierFilter)
-        .lean()
-        .exec();
-
-      if (!record) {
-        throw createHttpError(404, "Record not found", {
-          [this.lookupID]: lookupValue,
-        });
-      }
-
-      return reply.send(
-        formatSuccessResponse({
-          data: (await this.postFind([record], request))[0],
-          message: this.msg("fetched"),
-          pagination: {
-            count: 1,
-            current_page: 1,
-            total_page_count: 1,
-            total_record_count: 1,
-          },
-        })
-      );
-    });
-  };
-
-  public readonly update = async (
-    request: FastifyRequest<{ Params: Record<string, string>; Body: TUpdate }>,
-    reply: FastifyReply
-  ) => {
-    return this.withErrorHandling(reply, async () => {
-      this.assertWritable();
-
-      const lookupValue = this.getLookupValue(request);
-      const identifierFilter = {
-        ...this.baseFilter(),
-        ...this.buildIdentifierFilter(lookupValue),
-      };
-      const payload = (await this.preSave(
-        request.body as TUpdate,
-        request,
-        "update"
-      )) as TUpdate;
-
-      const updated = await this.model
-        .findOneAndUpdate(identifierFilter, payload, {
-          new: true,
-          runValidators: true,
-          lean: true,
-        })
-        .exec();
-
-      if (!updated) {
-        throw createHttpError(404, "Record not found", {
-          [this.lookupID]: lookupValue,
-        });
-      }
-
-      const response = await this.postSave(updated, request, "update");
-      return reply.send(
-        formatSuccessResponse({
-          data: response,
-          message: this.msg("updated"),
-          pagination: {
-            count: 1,
-            current_page: 1,
-            total_page_count: 1,
-            total_record_count: 1,
-          },
-        })
-      );
-    });
-  };
-
-  public readonly remove = async (
-    request: FastifyRequest<{ Params: Record<string, string> }>,
-    reply: FastifyReply
-  ) => {
-    return this.withErrorHandling(reply, async () => {
-      this.assertWritable();
-
-      const lookupValue = this.getLookupValue(request);
-      const identifierFilter = {
-        ...this.baseFilter(),
-        ...this.buildIdentifierFilter(lookupValue),
-      };
-
-      // FR-058: a soft-deletable collection flips the flag. A hard delete here
-      // would orphan every `{_id, name}` snapshot pointing at it and rewrite
-      // history — SCHEMA.md §4's delete rule.
-      if (this.hasSoftDelete) {
-        const updated = await this.model
-          .findOneAndUpdate(identifierFilter, { $set: { is_deleted: true } }, {
-            new: true,
-            lean: true,
-          })
-          .exec();
-
-        if (!updated) {
-          throw createHttpError(404, "Record not found", {
-            [this.lookupID]: lookupValue,
-          });
-        }
-
-        return reply.send(
-          formatSuccessResponse({
-            data: { success: true, [this.lookupID]: lookupValue, is_deleted: true },
-            message: this.msg("deleted"),
-            pagination: {
-              count: 1,
-              current_page: 1,
-              total_page_count: 1,
-              total_record_count: 1,
-            },
-          })
-        );
-      }
-
-      const deleted = await this.model
-        .findOneAndDelete(identifierFilter)
-        .lean()
-        .exec();
-
-      if (!deleted) {
-        throw createHttpError(404, "Record not found", {
-          [this.lookupID]: lookupValue,
-        });
-      }
-
-      return reply.send(
-        formatSuccessResponse({
-          data: { success: true, [this.lookupID]: lookupValue },
-          message: this.msg("deleted"),
-          pagination: {
-            count: 1,
-            current_page: 1,
-            total_page_count: 1,
-            total_record_count: 1,
-          },
-        })
-      );
-    });
-  };
-
-  /** 405 for a collection that is append-only or otherwise not writable. */
-  private assertWritable(): void {
-    if (this.readOnly) {
-      throw createHttpError(405, "This collection is read-only");
-    }
-  }
-
-  private getLookupValue(
-    request: FastifyRequest<{ Params: Record<string, string> }>
-  ): string {
-    const lookupValue = request.params[this.lookupID] ?? request.params.id;
-    if (!lookupValue) {
-      throw createHttpError(400, `Missing route param '${this.lookupID}'`);
-    }
-
-    return lookupValue;
-  }
-
-  private buildSearchQuery(request: FastifyRequest): Record<string, unknown> {
-    const query = omitPageParams(
-      this.normalizeQueryFilters(request.query as Record<string, unknown>)
+  private filter(request: FastifyRequest) {
+    return and(
+      this.options.softDelete ? eq(this.options.softDelete, false) : undefined,
+      this.options.scope?.(request),
     );
-    const idParam = query.id;
-    delete query.id;
-    delete query.q;
-
-    const queryParts: Record<string, unknown>[] = [];
-    if (Object.keys(query).length > 0) {
-      queryParts.push(query);
-    }
-
-    if (idParam !== undefined && idParam !== null && idParam !== "") {
-      const idValue = Array.isArray(idParam) ? idParam[0] : idParam;
-      queryParts.push(this.buildIdentifierFilter(String(idValue)));
-    }
-
-    if (!this.searchAble) {
-      return this.combineQueryParts(queryParts);
-    }
-
-    const searchText = (request.query as Record<string, unknown>).q;
-    if (typeof searchText !== "string" || !searchText.trim()) {
-      return this.combineQueryParts(queryParts);
-    }
-
-    const fields = this.getSearchFields();
-    if (!fields.length) {
-      return this.combineQueryParts(queryParts);
-    }
-
-    queryParts.push({
-      $or: fields.map((field) => ({
-        [field]: { $regex: searchText.trim(), $options: "i" },
-      })),
-    });
-
-    return this.combineQueryParts(queryParts);
   }
 
-  private buildIdentifierFilter(lookupValue: string): Record<string, unknown> {
-    const filters: Record<string, unknown>[] = [];
-    const trimmedLookupValue = lookupValue.trim();
-
-    if (trimmedLookupValue) {
-      filters.push({ [this.lookupID]: trimmedLookupValue });
-      filters.push({ id: trimmedLookupValue });
-
-      if (mongoose.Types.ObjectId.isValid(trimmedLookupValue)) {
-        filters.push({ _id: new mongoose.Types.ObjectId(trimmedLookupValue) });
-      }
-
-      const numericValue = Number(trimmedLookupValue);
-      if (Number.isInteger(numericValue)) {
-        filters.push({ id: numericValue });
-      }
-    }
-
-    if (!filters.length) {
-      return { [this.lookupID]: lookupValue };
-    }
-
-    return { $or: filters };
+  private byId(request: FastifyRequest) {
+    const id = (request.params as { id?: string }).id;
+    return and(this.filter(request), recordIdentity(this.table, id));
   }
 
-  private normalizeQueryFilters(
-    queryParams: Record<string, unknown>
-  ): Record<string, unknown> {
-    const normalizedQuery: Record<string, unknown> = {};
-
-    Object.entries(queryParams).forEach(([key, rawValue]) => {
-      if (rawValue === undefined || rawValue === null || rawValue === "") {
-        return;
-      }
-
-      if (Array.isArray(rawValue)) {
-        const normalizedArray = rawValue.map((value) =>
-          this.normalizeQueryValue(key, value)
-        );
-        normalizedQuery[key] = normalizedArray;
-        return;
-      }
-
-      normalizedQuery[key] = this.normalizeQueryValue(key, rawValue);
-    });
-
-    return normalizedQuery;
-  }
-
-  private normalizeQueryValue(key: string, value: unknown): unknown {
-    if (typeof value !== "string") {
-      return value;
-    }
-
-    const trimmedValue = value.trim();
-    if (!trimmedValue) {
-      return trimmedValue;
-    }
-
-    if (key === "_id" && mongoose.Types.ObjectId.isValid(trimmedValue)) {
-      return new mongoose.Types.ObjectId(trimmedValue);
-    }
-
-    if (key === "id") {
-      const numericValue = Number(trimmedValue);
-      if (Number.isInteger(numericValue)) {
-        return numericValue;
-      }
-    }
-
-    return trimmedValue;
-  }
-
-  private combineQueryParts(
-    parts: Record<string, unknown>[]
-  ): Record<string, unknown> {
-    if (parts.length === 0) {
-      return {};
-    }
-
-    if (parts.length === 1) {
-      return parts[0]!;
-    }
-
-    return { $and: parts };
-  }
-
-  private extractKeyValueFilters(
-    request: FastifyRequest
-  ): Record<string, unknown> {
-    const query = omitPageParams(
-      this.normalizeQueryFilters(request.query as Record<string, unknown>)
-    );
-
-    delete query.q;
-
-    return query;
-  }
-
-  private async withErrorHandling(
-    reply: FastifyReply,
-    executor: () => Promise<FastifyReply>
-  ): Promise<FastifyReply> {
+  private async run(reply: FastifyReply, action: () => Promise<FastifyReply>) {
     try {
-      return await executor();
+      return await action();
     } catch (error) {
-      if (isHttpError(error)) {
-        return reply.code(error.statusCode).send(
-          formatFailResponse({
-            message: error.message,
-            data: error.details ? [error.details] : [],
-          })
-        );
-      }
-
-      if (error instanceof mongoose.Error.ValidationError) {
-        return reply.code(400).send(
-          formatFailResponse({
-            message: errorMessage(this.tableName, "VALIDATION_FAILED"),
-            data: [error.errors],
-          })
-        );
-      }
-
-      // A unique-index violation is a conflict, not a server fault. It used to
-      // fall through to the 500 below, which told the caller "something broke"
-      // and invited a retry — and retrying a request that was rejected for
-      // being a duplicate is how duplicates get made. `E11000` also reads as
-      // opaque to a client, so the offending index is surfaced as the detail.
-      if (isDuplicateKeyError(error)) {
-        const field = duplicateKeyField(error);
-        return reply.code(409).send(
-          formatFailResponse({
-            message: errorMessage(this.tableName, "ALREADY_EXISTS", field),
-            data: field ? [{ field }] : [],
-          })
-        );
-      }
-
-      // Log before responding. The generic branch swallows the error entirely,
-      // so without this an unhandled fault is invisible: the response says
-      // "internal error" and nothing anywhere says why. Never leak the raw
-      // message to the caller — it can carry index names and field values.
-      console.error(`[${this.tableName}] unhandled error:`, error);
-
-      return reply.code(500).send(
-        formatFailResponse({
-          message: errorMessage(this.tableName, "INTERNAL_ERROR"),
-        })
-      );
+      return respondToError(reply, this.options.resource, error);
     }
   }
+
+  private prepare(body: unknown) {
+    if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
+    if (!isObject(body)) throw new RequestError("Expected an object body");
+    const entries = this.options.writable.flatMap((key) => {
+      if (!Object.hasOwn(body, key)) return [];
+      const value = body[key];
+      const column = this.columns[key]!;
+      if (value === null && !column.notNull) return [[key, value]];
+      if (column.dataType === "string" && typeof value === "string") {
+        const trimmed = key === "password" ? value : value.trim();
+        if (column.notNull && !trimmed) throw new RequestError(key + " is required");
+        return [[key, trimmed]];
+      }
+      if (column.dataType === "number" && Number.isSafeInteger(value)) return [[key, value]];
+      if (column.dataType === "boolean" && typeof value === "boolean") return [[key, value]];
+      if (column.dataType === "array" && Array.isArray(value) && value.every((item) => typeof item === "string")) return [[key, value]];
+      if (column.dataType === "json" && (Array.isArray(value) || isObject(value))) return [[key, value]];
+      throw new RequestError("Invalid value for " + key);
+    });
+    if (!entries.length) throw new RequestError("Request contains no editable fields");
+    return Object.fromEntries(entries) as T["$inferInsert"];
+  }
+
+  private readResult(reply: FastifyReply, row: T["$inferSelect"] | undefined, action: "created" | "updated" | "fetched") {
+    if (!row) throw new RequestError("Record not found", 404);
+    return reply.code(action === "created" ? 201 : 200).send(formatSuccessResponse({
+      data: this.present(row),
+      message: successMessage(this.options.resource, action),
+      pagination: pageOfOne,
+    }));
+  }
+
+  readonly getAll = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const page = parsePage(query);
+    const filters = omitPageParams(query);
+    const search = typeof filters.q === "string" ? filters.q.trim() : "";
+    delete filters.q;
+    const conditions = Object.entries(filters).map(([key, raw]) => {
+      const column = this.columns[key];
+      if (!column || !["string", "number", "boolean"].includes(column.dataType) ||
+          ["password", "one_time_token"].includes(key)) {
+        throw new RequestError("Unknown filter: " + key);
+      }
+      const values = (Array.isArray(raw) ? raw : [raw]).map((value) => {
+        if (column.dataType === "boolean" && (value === "false" || value === "true")) return value === "true";
+        if (column.dataType === "number" && typeof value === "string" && /^-?\d+$/.test(value)) return Number(value);
+        return value;
+      });
+      if (key === "id" && !values.every(isSequentialId)) return sql`false`;
+      if (column.getSQLType() === "uuid" && !values.every(isUuid)) return sql`false`;
+      return inArray(column, values);
+    });
+    const terms = search ? this.options.searchable?.map((key) =>
+      sql`strpos(lower(${this.columns[key]}::text), lower(${search})) > 0`,
+    ) : undefined;
+    const where = and(this.filter(request), ...conditions, terms?.length ? or(...terms) : undefined);
+    const ordering = (this.options.order ?? ["id"]).map((key) => {
+      const column = this.columns[key.replace(/^-/, "")]!;
+      return key.startsWith("-") ? sql`${desc(column)} nulls last` : asc(column);
+    });
+    const rows = db.select().from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
+    const records = (await (page.requested ? rows.limit(page.limit).offset(page.skip) : rows)) as T["$inferSelect"][];
+    const result = {
+      data: records.map((row) => this.present(row)),
+      message: successMessage(this.options.resource, "fetched"),
+    };
+    if (!page.requested) return reply.send(formatSuccessResponse({ ...result, totalRecordCount: records.length, keyValue: filters }));
+    const total = await db.$count(this.table, where);
+    return reply.send(formatSuccessResponse({ ...result, pagination: buildPagination(page, total) }));
+  });
+
+  readonly getById = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const [row] = await db.select().from(this.table as PgTable).where(this.byId(request)).limit(1);
+    return this.readResult(reply, row as T["$inferSelect"] | undefined, "fetched");
+  });
+
+  readonly create = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const input = this.prepare(request.body);
+    const values = await this.options.prepare?.(input, "create", { request }) ?? input;
+    const actor = auditActor(request);
+    const [row] = await db.insert(this.table).values({ ...values, created_by: actor, updated_by: actor }).returning();
+    return this.readResult(reply, row, "created");
+  });
+
+  private async updateRecord(tx: Transaction, request: FastifyRequest) {
+    const where = and(this.byId(request), this.options.writeFilter);
+    const input = this.prepare(request.body);
+    const [existing] = await tx.select().from(this.table as PgTable).where(where).limit(1).for("update");
+    if (!existing) throw new RequestError("Editable record not found", 404);
+    const values = await this.options.prepare?.(input, "update", { request, existing }) ?? input;
+    const [row] = await tx.update(this.table).set({ ...values, updated_by: auditActor(request) }).where(where).returning();
+    return row;
+  }
+
+  readonly update = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const row = await db.transaction((tx) => this.updateRecord(tx, request));
+    return this.readResult(reply, row, "updated");
+  });
+
+  readonly remove = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
+    const where = and(this.byId(request), this.options.writeFilter);
+    const [row] = this.options.softDelete
+      ? await db.update(this.table).set({ is_deleted: true, updated_by: auditActor(request) } as T["$inferInsert"]).where(where).returning({ id: this.table.id })
+      : await db.delete(this.table).where(where).returning({ id: this.table.id });
+    if (!row) throw new RequestError("Record not found", 404);
+    return reply.send(formatSuccessResponse({
+      data: { success: true, id: row.id, ...(this.options.softDelete ? { is_deleted: true } : {}) },
+      message: successMessage(this.options.resource, "deleted"),
+      pagination: pageOfOne,
+    }));
+  });
 }
-
-/**
- * Mongo's duplicate-key error, matched on `code` rather than `instanceof`.
- *
- * The driver surfaces E11000 as a `MongoServerError` and mongoose wraps it
- * differently across versions, so the constructor is not a reliable test — the
- * numeric code is.
- */
-const isDuplicateKeyError = (error: unknown): error is { code: number } =>
-  typeof error === "object" &&
-  error !== null &&
-  (error as { code?: unknown }).code === 11000;
-
-/**
- * The offending field, parsed from the server's message.
- *
- * E11000 reads like `... index: name_1 dup key: { name: "Soup" }`. Only the
- * field name is extracted — never the value, which is caller-supplied and
- * belongs in neither a response nor a log.
- */
-const duplicateKeyField = (error: unknown): string | undefined => {
-  const message =
-    typeof error === "object" && error !== null
-      ? (error as { message?: unknown }).message
-      : undefined;
-  if (typeof message !== "string") return undefined;
-
-  // The field names come from the `dup key: { ... }` object, NOT from the index
-  // name. An index name is `field_direction` pairs glued together, so
-  // `created_date_1` and `kind_1_name_1` are indistinguishable once parsed —
-  // stripping the trailing `_1` turns both into `created_date` and `kind_name`,
-  // and a field that genuinely contains an underscore cannot be recovered.
-  // The dup key object lists the real fields.
-  //
-  // ponytail: a dup-key value is a scalar (enum, number, short string), so the
-  // key scan below cannot be fooled by nested braces. If a value ever becomes a
-  // document, swap this for a brace-depth scan.
-  const dupKey = message.match(/dup key:\s*\{(.*)\}/s)?.[1];
-  if (dupKey === undefined) return undefined;
-
-  const fields = [
-    ...dupKey.matchAll(/([A-Za-z_$][\w.$]*)\s*:\s*(?:"[^"]*"|[^,}]*)/g),
-  ].map((m) => m[1]!);
-
-  const unique = [...new Set(fields)];
-  return unique.length ? unique.join(".") : undefined;
-};

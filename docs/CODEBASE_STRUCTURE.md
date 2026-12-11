@@ -1,18 +1,20 @@
 # Bizly: Present Codebase and Database Structure
 
-> Snapshot: 2026-12-10
+> **Database update:** This is the pre-cutover audit snapshot. The backend now uses Supabase Postgres and Drizzle. See the [current schema](../SCHEMA.md) and [backend setup](../backend/drizzle/README.md) for entry points, migrations and seed commands.
+
+> Snapshot: 2026-12-11 · `c4f4c3f`
 > Sources of truth: `backend/src`, `frontend/src`, `backend/src/schemas`, generated [`SCHEMA.md`](../SCHEMA.md).
-> Product intent: [`PRD/`](../PRD), [`proj_prd/`](../proj_prd).
-> Delivery status: [`TASK_COMPLETED.md`](./TASK_COMPLETED.md), [`TASK_PENDING.md`](./TASK_PENDING.md).
+> Current product requirements: [`PRD/`](../PRD). Earlier product notes live in [`proj_prd/`](../proj_prd).
+> [Completed work](./TASK_COMPLETED.md) · [Pending work](./TASK_PENDING.md) · [E2E review](./E2E_REVIEW.md) · [Execution plan](./EXECUTION_PLAN.md)
 
 | Item | Value |
 |---|---|
 | Product | Bizly, mobile-first vendor POS, payments recorded only |
 | Backend | Node.js + TypeScript, Fastify 5, Mongoose 7.5 |
-| Frontend | Vite 8, React 19, TypeScript 6, TanStack Router, Tailwind CSS 4, shadcn/ui |
-| Database | MongoDB Atlas, database `bizly`, 12 collections |
+| Frontend | Vite 8, React 19, TypeScript 6, TanStack Router, Tailwind CSS 4, shadcn/ui, Base UI |
+| Database | MongoDB via a configured URI, 12 collections. Transactions require a replica set or sharded deployment. |
 | Backend source files | 48 |
-| Frontend source files | 89 (62 are shadcn/ui components) |
+| Frontend source files | 88 (62 are shadcn/ui components) |
 | Auth | Hand-rolled JWT HS256, access + rotating refresh tokens |
 
 ---
@@ -36,7 +38,7 @@ bizly/
 └── thoughts/                     # Session continuity notes
 ```
 
-Ignored or generated: `node_modules/`, `frontend/dist/`, `frontend/.tanstack/`, `frontend/src/routeTree.gen.ts`.
+Dependency and build directories include `node_modules/`, `frontend/dist/` and `frontend/.tanstack/`. TanStack generates `frontend/src/routeTree.gen.ts`, which is tracked.
 
 ---
 
@@ -306,15 +308,15 @@ References are application-level. Embedded `{ _id, name }` values are snapshots,
 `npm run db:post-install` (`src/db/post-install.ts`):
 
 - Upserts the `business` singleton with defaults.
-- Creates default locations.
+- Seeds one default location and the Cash payment label for a fresh business.
 - Creates the Super Admin from `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD`.
-- Creates the Owner from `OWNER_EMAIL` / `OWNER_PASSWORD` (defaults `owner@bizly.local` / `bizly_786`).
+- Creates the Owner from `OWNER_EMAIL` / `OWNER_PASSWORD`. The built-in credential fallback is tracked as B-15.
 
 ### 4.6 Database commands
 
 | Command | Effect |
 |---|---|
-| `npm run db:schema` | Create collections and indexes, no rows |
+| `npm run db:schema` | Create collections and sync declared indexes. Existing undeclared indexes can be removed. |
 | `npm run db:post-install` | Seed business, locations, Super Admin, Owner |
 | `npm run db:setup` | `db:schema` then `db:post-install` |
 | `npm run db:reset` | Drop every collection in the database (irreversible) |
@@ -349,4 +351,5 @@ References are application-level. Embedded `{ _id, name }` values are snapshots,
 2. `frontend/src` still has the customer-code tenant flow, `Customer` types, and calls to `/customers/*`, which the backend no longer exposes.
 3. `SCHEMA.md` is generated, but its prose can lag the schema docblocks. Regenerate with `npm run db:docs` after schema edits.
 4. The README describes a multi-tenant product while the backend is a single business. This is tracked as `BLOCK-01` in `TASK_PENDING.md`.
-5. `backend/legacy-backup-*.json` is a data backup, not part of the running system.
+5. The legacy-drop helper can emit a local data backup. The tracked Atlas credentials and unsafe bootstrap default are listed in the [review findings](./E2E_REVIEW.md#findings).
+6. Order, inventory and pricing invariants cross generic and dedicated write paths. See the [architecture follow-through](./E2E_REVIEW.md#architecture-and-security-follow-through).

@@ -25,7 +25,7 @@ Tenant data is strictly isolated. Accounts are soft-deleted with 30-day retentio
 
 ## Stack
 
-**Backend** — Node + TypeScript, Fastify, MongoDB (Mongoose), JWT auth (hand-rolled
+**Backend** — Node + TypeScript, Fastify, Supabase Postgres (Drizzle), JWT auth (hand-rolled
 HS256, refresh-token rotation), bcryptjs.
 
 **Frontend** — Vite, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, TanStack Router.
@@ -37,10 +37,13 @@ Two terminals.
 **Backend** (port 4000):
 ```bash
 cd backend
-npm install
-cp .env.example .env   # then fill in values
+npm ci
+cp .env.example .env   # for a new checkout; fill in Postgres, JWT and bootstrap settings
+npm run db:setup
 npm run dev
 ```
+
+The [backend database setup](backend/drizzle/README.md) describes the Supabase connection strings.
 
 **Frontend**:
 ```bash

@@ -1,8 +1,8 @@
 # Bizly Task Tracker: Completed Flow
 
-> Audit date: 2026-12-10
+> Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
-> Pending work lives in [`TASK_PENDING.md`](./TASK_PENDING.md).
+> [Pending work](./TASK_PENDING.md) · [E2E evidence](./E2E_REVIEW.md) · [Module execution plan](./EXECUTION_PLAN.md)
 
 ## How this file is maintained
 
@@ -26,22 +26,16 @@
 |---|---:|---:|---:|---:|---:|
 | Features (F-01..F-28) | 28 | 0 | 15 | 12 | 1 |
 | MVP features (F-01..F-20, F-22..F-28) | 27 | 0 | 15 | 12 | 0 |
-| Functional requirements (FR-001..085) | 85 | 13 | 12 | 60 | 0 |
+| Functional requirements (FR-001..085) | 85 | 5 | 20 | 60 | 0 |
 | Non-functional requirements | 23 | 0 | 4 | 19 | 0 |
-| Business rules (RULE-01..29) | 29 | 3 | 7 | 19 | 0 |
-| Acceptance criteria (AC-01..48) | 48 | 0 verified | 0 | 48 | 0 |
-| Architecture parts (Architecture §4 table) | 10 | 0 | 2 | 8 | 0 |
-| End-to-end flows (E2E-1..7) | 7 | 0 | 4 | 3 | 0 |
+| Business rules (RULE-01..29) | 29 | 2 | 8 | 19 | 0 |
+| Acceptance criteria (AC-01..48) | 48 | 0 fully verified | 0 | 48 | 0 |
+| Architecture parts (Architecture §4 table) | 10 | 0 | 3 | 7 | 0 |
+| End-to-end flows (E2E-1..7) | 7 | 0 | 5 | 2 | 0 |
 
-**Headline:** the backend foundation, catalog CRUD and the online order transaction path exist. No MVP feature is fully complete against its PRD definition, and the offline-first and multi-vendor platform layers are not built.
+The browser sign-in and session shell, database bootstrap and connected API sale path were exercised locally. Zero of 28 features and zero of seven journeys meet their full PRD scope. The inventory below records implemented pieces that can be reused.
 
-Why 0 complete features: every authenticated route is authorized the same way. `requireAuth` verifies the token, but no route checks role, permission, tenant, discount limit, or revenue visibility. A Staff account can currently create users, edit business settings, and read the audit log. That is a feature-level failure for F-05..F-20 even where CRUD exists.
-
-If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 are effectively done and F-11/F-12 are close.
-
----
-
-## ✅ Completed inventory
+## Implemented inventory
 
 ### 1. Backend foundation
 
@@ -52,7 +46,7 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 | 12 Mongoose models registered | `backend/src/schemas/index.ts` | business, user, user_auth_token, category, product, menu, pricing_rule, order, stock_ledger, notification, audit_event, counter |
 | Generic REST controller | `backend/src/helper/rest.controller.ts` | Pagination, search, sort, soft delete, pre-save/post-find hooks |
 | Response envelope | `backend/src/helper/response-formatter.ts` | Used by all controllers |
-| Route prefix `/api/v1` | `backend/src/router/index.ts` | Health and ping public; everything else behind `requireAuth` |
+| Route prefix `/api/v1` | `backend/src/router/index.ts` | Ping, health, auth entry routes, JWT aliases and role metadata are public. Business routes require a bearer token. |
 
 ### 2. Authentication and sessions (F-05 partial)
 
@@ -63,7 +57,7 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 | Refresh-token rotation | `jwt_user.controller.ts` | Old hash replaced; concurrent refresh guarded |
 | Refresh-token revocation | `jwt_user.controller.ts` | Single session or all sessions |
 | Refresh tokens stored hashed | `backend/src/schemas/user-auth-token.schema.ts` | SHA-256; TTL index |
-| `GET /auth/me` | `jwt_user.controller.ts` | Validates access token and checks session is not revoked |
+| `GET /auth/me` | `jwt_user.controller.ts` | Validates bearer token and looks for any live refresh session and active account for that user. |
 | bcrypt password hashing | `backend/src/helper/password.helper.ts`, `user.schema.ts` pre-hooks | Hash on save and on `findOneAndUpdate` |
 | Bearer-token guard | `backend/src/helper/auth.guard.ts` | Signature, expiry, token type only |
 | Frontend sign-in form wired to API | `frontend/src/components/auth/sign-in-form.tsx` | Session saved; redirect to `/home` |
@@ -74,7 +68,7 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 | Capability | Evidence | Notes |
 |---|---|---|
 | Business profile read/update | `backend/src/controllers/business.controller.ts` | Name, logo URL, address, phone, email, country, timezone, currency, tax number, receipt text, week start, negative-stock policy, return window |
-| Locations embedded in business | `backend/src/schemas/business.schema.ts` | Up to 100; default flag, active flag, soft-delete flag |
+| Locations embedded in business | `backend/src/schemas/business.schema.ts` | Default location verified on the seeded database. Setup gate and active location validation are pending. |
 | Payment method labels embedded | `business.schema.ts` | Defaults to Cash; labels only, no processing |
 | Settings snapshot on orders | `order.schema.ts` | Currency code and exponent frozen per order |
 
@@ -93,8 +87,8 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 
 | Feature / FR | Capability | Evidence |
 |---|---|---|
-| F-08 / FR-022 ✅ | Category CRUD, unique live name, display order, soft delete | `backend/src/controllers/category.controller.ts`, `category.schema.ts` |
-| F-09 / FR-023 ✅ | Product CRUD, unlimited count, SKU unique among live rows, soft delete | `product.controller.ts`, `product.schema.ts` |
+| F-08 / FR-022 partial | Category CRUD, single-database unique live name, display order, soft delete | `backend/src/controllers/category.controller.ts`, `category.schema.ts` |
+| F-09 / FR-023 partial | Product CRUD, unlimited count, SKU unique among live rows, soft delete | `product.controller.ts`, `product.schema.ts` |
 | F-09 / FR-024 ✅ | Price edits never rewrite past orders (price snapshot on order line) | `order.schema.ts` |
 | F-10 partial | Menu CRUD with embedded items, per-menu price, active flag | `menu.controller.ts`, `menu.schema.ts` |
 | F-10 / F-23 partial | Hard-to-guess public token field and unique sparse index | `menu.schema.ts` |
@@ -105,7 +99,7 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 |---|---|---|
 | Discount / tax / charge in one model | `backend/src/schemas/pricing-rule.schema.ts` | `kind` discriminator |
 | Percent (basis points) or fixed value | `pricing-rule.schema.ts` | Integer money and rates only |
-| Scope, applies-to, targets, order types, inclusive tax, taxable charge | `pricing-rule.schema.ts` | Full field set |
+| Scope, applies-to, targets, order types, inclusive tax, taxable charge | `pricing-rule.schema.ts` | Configuration fields exist. The calculation does not enforce all applicability and tax behavior. |
 | Active, auto-apply, version | `pricing-rule.schema.ts` | Version increments on definition change in `pricing-rule.controller.ts` |
 | CRUD | `pricing-rule.controller.ts` | Generic REST |
 
@@ -115,11 +109,11 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 |---|---|---|
 | Draft order CRUD | `backend/src/controllers/order.controller.ts` | Order type mandatory in schema |
 | Confirm transaction | `backend/src/helper/order-engine.ts` | Counter `$inc`, order number, bill code, totals snapshot, guarded stock decrement, ledger rows |
-| Idempotent confirm | `order-engine.ts`, `order.schema.ts` unique partial index | Same `idempotency_key` returns the same order |
+| Idempotent confirm | `order-engine.ts`, `order.schema.ts` unique partial index | Same-key sequential retry verified for the same draft. Concurrent and offline behavior remain pending. |
 | Confirm assigns unique number | `order-engine.ts` | `LOCATION-YYYYMMDD-0001` from counter |
-| Rule snapshot on confirm | `order-engine.ts` | Later rule edits cannot change the bill |
-| Cancel with mandatory reason | `order-engine.ts`, `order.controller.ts` | Restocks unreturned units, writes opposing ledger rows, sets refund flag |
-| Return items | `order-engine.ts` | Per-line over-return guard, proportional refund, optional restock |
+| Rule snapshot on confirm | `order-engine.ts` | Aggregate totals are persisted. Applied-rule and per-line amounts remain incomplete. |
+| Cancel with mandatory reason | `order-engine.ts`, `order.controller.ts` | Restock verified. The flag is currently set for an unpaid order with a nonzero total. |
+| Return items | `order-engine.ts` | Restock and sequential quantity guard verified. The refund derives from unpopulated line totals. |
 | Order statuses in schema | `order.schema.ts` | draft, confirmed, completed, cancelled, partially/fully returned |
 | Payments embedded | `order.schema.ts` | Method label, amount, change, reference, pay-later flag |
 | Cancellation embedded | `order.schema.ts` | Reason, actor, time, refund due, settled time |
@@ -156,22 +150,21 @@ If RBAC is excluded from the feature count, the catalog cores of F-08 and F-09 a
 | Auth layout and main layout | `frontend/src/routes/__authLayout.tsx`, `__mainLayout.tsx` | Sidebar, session footer, theme toggle |
 | Session-gated app routes | `__mainLayout.tsx` `beforeLoad` | Redirects to sign-in without a live session |
 | Sign-in page | `frontend/src/routes/__authLayout/sign-in.tsx` | Uses shared form |
-| Placeholder pages | `home.tsx`, `about.tsx`, `settings.tsx` | Static headings only |
+| Workspace routes | `home.tsx`, `about.tsx`, `settings.tsx` | Placeholder screens |
 
 ---
 
 ## Completed requirement IDs
 
-Functional requirements fully met: `FR-018`, `FR-019`, `FR-021`, `FR-022`, `FR-023`, `FR-024`, `FR-028`, `FR-030`, `FR-031`, `FR-035`, `FR-036`, `FR-042`, `FR-051`.
+Implemented functional requirements at their stated scope are `FR-019` (default staff settings), `FR-024` (product price edits preserve prior stored orders), `FR-031` (required order type in persistence), `FR-036` (draft hold and resume through the API), and `FR-042` (manual-only payments scope).
 
-Business rules fully met: `RULE-02`, `RULE-06`, `RULE-12`.
+Implemented business rules are `RULE-02` and `RULE-12`. The portions of `RULE-06` implemented today are stored sale aggregates. Full monetary snapshot behavior is pending.
 
-Architecture parts complete: none. Front door and stock ledger are partial.
+## Runtime evidence
 
----
+- Backend TypeScript and nine generic REST checks passed.
+- A fresh MongoDB replica set received all 12 collections. Bootstrap ran twice and produced a usable default location and Owner account.
+- Browser sign-in, rejected credentials, reload and logout passed. The API smoke covered settings, catalog, draft, confirm/retry, stock, cancellation and return. Refund defects remain open.
+- Frontend application TypeScript and lint failed. Browser smoke ran with a Vite-only bundle from a temporary copy.
 
-## What this does not prove
-
-- No PRD acceptance test exists. `backend/src/helper/rest.controller.test.ts` is the only test file and it tests the generic controller, not the PRD.
-- No tenant isolation test, no offline test, no totals golden test, no load test.
-- The frontend has no business screens beyond placeholders, so every feature is API-only even where the API exists.
+See the [verification record](./E2E_REVIEW.md#verification-record) for inputs, observed results and checks still pending.

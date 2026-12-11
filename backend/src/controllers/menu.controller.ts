@@ -1,31 +1,22 @@
-import RestController from "@/helper/rest.controller.ts";
-import Menu, { type IMenu } from "@/schemas/menu.schema.ts";
+import RestController, { isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
+import { menus } from "../../drizzle/schema.ts";
 
-/**
- * No public-menu endpoint here. F-23 reads a menu by `public_token` with no
- * authentication, and that route must build its response from an explicit
- * allow-list — not from this document with fields stripped, which would leak
- * everything added here later. It belongs in its own controller when it ships.
- */
-class MenuController extends RestController<IMenu, Partial<IMenu>> {
-  protected override readonly model = Menu;
-  protected override get hasSoftDelete(): boolean {
-    return true;
-  }
-
-  protected override getSearchFields(): string[] {
-    return ["name", "description"];
-  }
-
-  constructor() {
-    super({
-      tableName: "menus",
-      schema: "menus",
-      lookupID: "_id",
-      searchAble: true,
-      orderBy: "name",
-    });
-  }
-}
-
-export default new MenuController();
+export default new RestController(menus, {
+  resource: "menus",
+  searchable: ["name", "description"],
+  order: ["name"],
+  writable: ["name", "description", "is_active", "is_published", "public_token", "items"],
+  softDelete: menus.is_deleted,
+  prepare(values) {
+    if (values.items === undefined) return values;
+    if (!Array.isArray(values.items)) throw new RequestError("Invalid menu items");
+    return { ...values, items: values.items.map((item) => {
+      if (!isObject(item) || !isRecordReference(item.product_id) || typeof item.name !== "string" || !item.name.trim() ||
+          (item.price_minor != null && (!Number.isSafeInteger(item.price_minor) || item.price_minor < 0)) ||
+          (item.display_order !== undefined && (!Number.isSafeInteger(item.display_order) || item.display_order < 0))) {
+        throw new RequestError("Invalid menu item");
+      }
+      return { product_id: item.product_id, name: item.name.trim(), price_minor: item.price_minor ?? null, display_order: item.display_order ?? 0 };
+    }) };
+  },
+});

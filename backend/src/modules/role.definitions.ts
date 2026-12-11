@@ -3,7 +3,7 @@
  *
  * Roles are code constants, not database data. The PRD fixes exactly three
  * (PRD §8) and never permits user-defined roles, so the `role` collection that
- * used to mirror these is gone (SCHEMA.md §2). Keeping them in Mongo would need a
+ * used to mirror these is gone (SCHEMA.md §2). Keeping them in the database would need a
  * seed job, would drift between code and collection, and would leave an
  * unauthenticated path to mint an arbitrary role or edit VENDOR_OWNER's
  * permissions.

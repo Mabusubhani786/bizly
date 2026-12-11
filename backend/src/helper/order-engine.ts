@@ -1,452 +1,185 @@
-/**
- * Order confirm / cancel / return — the `withTransaction` engine from SCHEMA.md §5.
- *
- * Everything here is one atomic unit per operation:
- *   confirm — counter `$inc` for the number, bill_code, RULE-03 totals snapshot,
- *             a guarded stock decrement and one append-only ledger row per line
- *   cancel  — status flip, restock, ledger reversal, `cancellation{}`
- *   return  — guarded `returned_qty` `$inc`, proportional refund, optional restock
- *
- * Why a transaction and not application-level checks: two Staff confirming at
- * the same till must not read the same sequence number (counter `$inc` is the
- * only thing that prevents it), and stock must not go negative between a read
- * and a write. MongoDB's single-document atomicity cannot span `order`,
- * `product`, `counter` and `stock_ledger`, so `withTransaction` is the floor,
- * not a nicety. Verified available on this Atlas cluster (`atlas-*` replica set).
- *
- * Rule references: RULE-03 (totals), RULE-04 (discount clamp), RULE-06 (the
- * snapshot is what makes later rule edits harmless), RULE-07 (cancelled orders
- * are not sales; returns reduce the period of the return), RULE-08 (stock moves
- * only through these paths), AC-26 (returned ≤ purchased), FR-035 (confirm is
- * idempotent).
- *
- * ponytail: `negative_stock_policy` is a per-business setting and is NOT read
- * here — a short stock guard rejects the confirmation outright. If an operator
- * needs to oversell, add the policy read to the guard rather than removing it.
- */
+import { randomUUID } from "node:crypto";
+import { eq, inArray, or, sql } from "drizzle-orm";
+import { db } from "../../drizzle/index.ts";
+import { counters, orders, products, stockLedger, type NamedRef } from "../../drizzle/schema.ts";
+import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
+import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
 
-import mongoose from "mongoose";
-import { computeOrderTotals } from "@/helper/order-totals.ts";
-import type { OrderDocument } from "@/schemas/order.schema.ts";
-import Order from "@/schemas/order.schema.ts";
-import Counter from "@/schemas/counter.schema.ts";
-import Product from "@/schemas/product.schema.ts";
-import StockLedger from "@/schemas/stock-ledger.schema.ts";
-
-export class OrderError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "OrderError";
+export class OrderError extends RequestError {
+  constructor(message: string, readonly code: string, statusCode: number) {
+    super(message, statusCode);
   }
 }
 
-type ActorRef = { _id: mongoose.Types.ObjectId; name: string };
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Order = typeof orders.$inferSelect;
+type Product = typeof products.$inferSelect;
+type OrderContext = { orderId: string; actor: NamedRef };
+type StockReason = "order_confirmed" | "order_cancelled" | "return_restocked";
 
-/** `order:<location_code>:<yyyymmdd>` — one row per location per day. */
-const counterId = (locationCode: string, at: Date) =>
-  `order:${locationCode}:${at.toISOString().slice(0, 10).replace(/-/g, "")}`;
+async function lockOrder(tx: Transaction, orderId: string) {
+  const [order] = await tx.select().from(orders).where(recordIdentity(orders, orderId)).for("update");
+  if (!order) throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
+  return order;
+}
 
-const yyyymmdd = (at: Date) =>
-  at.toISOString().slice(0, 10).replace(/-/g, "");
+async function lockProducts(tx: Transaction, order: Order) {
+  const references = order.items.map((item) => item.product_id);
+  const ids = references.filter(isSequentialId);
+  const uuids = references.filter(isUuid);
+  const condition = or(
+    ids.length ? inArray(products.id, ids) : undefined,
+    uuids.length ? inArray(products.uuid, uuids) : undefined,
+  );
+  const rows = condition
+    ? await tx.select().from(products).where(condition).orderBy(products.id).for("update")
+    : [];
+  const locked = new Map<string | number, Product>();
+  for (const product of rows) {
+    locked.set(product.id, product);
+    locked.set(product.uuid, product);
+  }
+  return locked;
+}
 
-interface ConfirmInput {
-  orderId: mongoose.Types.ObjectId;
-  actor: ActorRef;
-  /** FR-035: a repeated confirm with the same key returns the same order. */
-  idempotencyKey?: string;
-  /** The discount the actor applied, already authorised against RULE-04. */
-  discount?: { type: "percent" | "fixed"; value: number } | null;
+async function applyMovement(
+  tx: Transaction, product: Product, delta: number, orderUuid: string, actor: NamedRef, reason: StockReason,
+) {
+  const before = product.stock;
+  const after = before + delta;
+  await tx.update(products).set({ stock: after, updated_by: String(actor.id) }).where(eq(products.id, product.id));
+  await tx.insert(stockLedger).values({
+    product: { id: product.id, name: product.name }, delta, before, after,
+    reason, order_id: orderUuid, actor, created_by: String(actor.id), updated_by: String(actor.id),
+  });
+  product.stock = after;
+}
+
+async function saveOrder(tx: Transaction, orderId: number, actor: NamedRef, changes: Partial<typeof orders.$inferInsert>) {
+  const [updated] = await tx.update(orders).set({ ...changes, updated_by: String(actor.id) })
+    .where(eq(orders.id, orderId)).returning();
+  return updated!;
 }
 
 export async function confirmOrder({
-  orderId,
-  actor,
-  idempotencyKey,
-  discount = null,
-}: ConfirmInput): Promise<OrderDocument> {
-  const session = await mongoose.startSession();
+  orderId, actor, idempotencyKey, discount,
+}: OrderContext & { idempotencyKey?: string; discount: OrderDiscount | null }) {
   try {
-    let result!: OrderDocument;
-    await session.withTransaction(async () => {
-      // FR-035: an idempotent replay returns the order that already exists
-      // instead of confirming a second one.
-      if (idempotencyKey) {
-        const replay = await Order.findOne({ idempotency_key: idempotencyKey })
-          .session(session);
-        if (replay) {
-          result = replay;
-          return;
-        }
-      }
-
-      const order = await Order.findById(orderId).session(session);
-      if (!order) {
-        throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
-      }
-      if (order.status === "confirmed") {
-        throw new OrderError(
-          "Order is already confirmed",
-          "ALREADY_CONFIRMED",
-          409,
-        );
-      }
+    return await db.transaction(async (tx) => {
+      const order = await lockOrder(tx, orderId);
+      if (idempotencyKey && order.idempotency_key === idempotencyKey) return order;
       if (order.status !== "draft") {
-        throw new OrderError(
-          `Cannot confirm an order in status "${order.status}"`,
-          "INVALID_STATUS",
-          409,
-        );
+        throw new OrderError("Only draft orders can be confirmed", "INVALID_STATUS", 409);
       }
-      if (order.items.length === 0) {
-        throw new OrderError(
-          "Cannot confirm an order with no items",
-          "EMPTY_ORDER",
-          422,
-        );
-      }
+      if (!order.items.length) throw new OrderError("Cannot confirm an order with no items", "EMPTY_ORDER", 422);
 
       const at = new Date();
+      const day = at.toISOString().slice(0, 10).replaceAll("-", "");
+      const location = order.location.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+      const [counter] = await tx.insert(counters).values({ counter_key: `order:${location}:${day}`, seq: 1 })
+        .onConflictDoUpdate({ target: counters.counter_key, set: { seq: sql`${counters.seq} + 1` } })
+        .returning();
+      const number = `${location}-${day}-${String(counter!.seq).padStart(4, "0")}`;
+      const totals = computeOrderTotals(order.items, order.rules, discount);
+      if (!Object.values(totals).every(Number.isSafeInteger)) {
+        throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
+      }
 
-      // --- counter $inc: the ONLY way to get an uncontested sequence number --
-      const key = counterId(order.location.name, at);
-      const counter = await Counter.findByIdAndUpdate(
-        key,
-        { $inc: { seq: 1 } },
-        { new: true, upsert: true, session },
-      );
-      const orderNumber = `${order.location.name.replace(/[^A-Za-z0-9]/g, "").toUpperCase()}-${yyyymmdd(at)}-${String(counter.seq).padStart(4, "0")}`;
-
-      // --- RULE-03: snapshot the totals with the rules as they are NOW ------
-      // RULE-06 holds because these numbers are written once and never
-      // recomputed; editing a tax rule later cannot rewrite this bill.
-      const rules = order.rules.map((r) => ({
-        kind: r.kind,
-        value_type: r.value_type,
-        value: r.value,
-        is_inclusive: r.is_inclusive,
-      }));
-      const totals = computeOrderTotals(
-        order.items.map((i) => ({
-          unit_price_minor: i.unit_price_minor,
-          qty: i.qty,
-        })),
-        rules,
-        discount,
-      );
-
-      // --- guarded stock decrement, per line, one query each ----------------
+      const locked = await lockProducts(tx, order);
       for (const line of order.items) {
-        const product = await Product.findById(line.product_id).session(session);
-        if (!product) {
-          throw new OrderError(
-            `Product no longer exists for line "${line.name}"`,
-            "PRODUCT_MISSING",
-            409,
-          );
+        const product = locked.get(line.product_id);
+        if (!product || product.is_deleted || !product.is_available) {
+          throw new OrderError("A product in this order is unavailable", "PRODUCT_UNAVAILABLE", 409);
         }
-        // Untracked products are not stock-managed (F-15) — skip them entirely.
         if (!product.track_inventory) continue;
-
-        // The guard is in the filter, so two concurrent confirms of the last
-        // two units cannot both pass.
-        const decremented = await Product.updateOne(
-          { _id: product._id, stock: { $gte: line.qty } },
-          { $inc: { stock: -line.qty } },
-          { session },
-        );
-        if (decremented.modifiedCount !== 1) {
-          throw new OrderError(
-            `Not enough stock for "${line.name}" (need ${line.qty}, have ${product.stock})`,
-            "INSUFFICIENT_STOCK",
-            409,
-          );
+        if (product.stock < line.qty) {
+          throw new OrderError(`Not enough stock for "${line.name}"`, "INSUFFICIENT_STOCK", 409);
         }
-
-        await new StockLedger({
-          product: { _id: product._id, name: product.name },
-          delta: -line.qty,
-          before: product.stock,
-          after: product.stock - line.qty,
-          reason: "order_confirmed",
-          order_id: order._id,
-          actor,
-        }).save({ session });
+        await applyMovement(tx, product, -line.qty, order.uuid, actor, "order_confirmed");
       }
 
-      order.order_number = orderNumber;
-      order.bill_code = orderNumber;
-      order.status = "confirmed";
-      order.totals = totals;
-      order.confirmed_at = at;
-      order.discount = discount
-        ? { ...discount, rule_id: null, limit_bps: null }
-        : null;
-      if (idempotencyKey) order.idempotency_key = idempotencyKey;
-      await order.save({ session });
-
-      result = order;
-    });
-    return result;
-  } finally {
-    await session.endSession();
-  }
-}
-
-interface CancelInput {
-  orderId: mongoose.Types.ObjectId;
-  actor: ActorRef;
-  reasonCode: string;
-  reasonNote?: string;
-}
-
-/**
- * RULE-07: a cancelled order never counted as sales, so the stock goes back and
- * the ledger gets an opposing entry. A correction is never an edit (FR-044).
- */
-export async function cancelOrder({
-  orderId,
-  actor,
-  reasonCode,
-  reasonNote,
-}: CancelInput): Promise<OrderDocument> {
-  const session = await mongoose.startSession();
-  try {
-    let result!: OrderDocument;
-    await session.withTransaction(async () => {
-      const order = await Order.findById(orderId).session(session);
-      if (!order) throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
-      if (order.status === "cancelled") {
-        throw new OrderError("Order is already cancelled", "ALREADY_CANCELLED", 409);
-      }
-      if (order.status !== "confirmed" && order.status !== "partially_returned") {
-        throw new OrderError(
-          `Cannot cancel an order in status "${order.status}"`,
-          "INVALID_STATUS",
-          409,
-        );
-      }
-
-      const at = new Date();
-
-      // Restock only what was never returned. Restocking returned units would
-      // double-count them: the return already put them back.
-      for (const line of order.items) {
-        const restockQty = line.qty - line.returned_qty;
-        if (restockQty <= 0) continue;
-        const product = await Product.findById(line.product_id).session(session);
-        if (!product || !product.track_inventory) continue;
-        await Product.updateOne(
-          { _id: product._id },
-          { $inc: { stock: restockQty } },
-          { session },
-        );
-        await new StockLedger({
-          product: { _id: product._id, name: product.name },
-          delta: restockQty,
-          before: product.stock,
-          after: product.stock + restockQty,
-          reason: "order_cancelled",
-          order_id: order._id,
-          actor,
-        }).save({ session });
-      }
-
-      order.status = "cancelled";
-      order.cancellation = {
-        reason_code: reasonCode,
-        // exactOptionalPropertyTypes: an absent note must be absent, not undefined.
-        ...(reasonNote ? { reason_note: reasonNote } : {}),
-        by: actor,
-        at,
-        refund_due_minor: order.totals?.grand_minor ?? 0,
-      };
-      // A refund owed keeps the daily reminder running.
-      order.refund_pending = (order.totals?.grand_minor ?? 0) > 0;
-      await order.save({ session });
-
-      result = order;
-    });
-    return result;
-  } finally {
-    await session.endSession();
-  }
-}
-
-interface ReturnLine {
-  itemId: mongoose.Types.ObjectId;
-  qty: number;
-  restock: boolean;
-}
-
-interface ReturnInput {
-  orderId: mongoose.Types.ObjectId;
-  actor: ActorRef;
-  items: ReturnLine[];
-  reasonNote?: string;
-}
-
-/**
- * AC-26: returning more than was bought is impossible, and it must be impossible
- * under concurrency. The `returned_qty < qty` guard lives in the `$inc` filter,
- * so a read-then-write race cannot let two returns each pass a check that only
- * one should.
- */
-export async function returnOrderItems({
-  orderId,
-  actor,
-  items,
-  reasonNote,
-}: ReturnInput): Promise<OrderDocument> {
-  if (items.length === 0) {
-    throw new OrderError("A return must contain at least one line", "EMPTY_RETURN", 422);
-  }
-  const session = await mongoose.startSession();
-  try {
-    let result!: OrderDocument;
-    await session.withTransaction(async () => {
-      const order = await Order.findById(orderId).session(session);
-      if (!order) throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
-      if (order.status !== "confirmed" && order.status !== "partially_returned") {
-        throw new OrderError(
-          `Cannot return items from an order in status "${order.status}"`,
-          "INVALID_STATUS",
-          409,
-        );
-      }
-      if (order.returns.length >= 20) {
-        throw new OrderError(
-          "This order has reached the 20-return limit",
-          "RETURN_LIMIT",
-          422,
-        );
-      }
-
-      const at = new Date();
-      const returnedItems: {
-        item_id: mongoose.Types.ObjectId;
-        name: string;
-        qty: number;
-        restock: boolean;
-        refund_minor: number;
-      }[] = [];
-      let refundMinor = 0;
-
-      for (const req of items) {
-        const index = order.items.findIndex((i) => i._id.equals(req.itemId));
-        if (index === -1) {
-          throw new OrderError(
-            "A returned line does not belong to this order",
-            "ITEM_MISMATCH",
-            422,
-          );
-        }
-        const line = order.items[index];
-        if (!line) {
-          throw new OrderError(
-            "A returned line does not belong to this order",
-            "ITEM_MISMATCH",
-            422,
-          );
-        }
-
-        // AC-26 guard. The bound is a NUMBER, not `"$items.$[el].qty"` — MongoDB
-        // does not evaluate aggregation expressions inside a plain filter, so a
-        // `$lt` against a field path there matches nothing rather than comparing.
-        //
-        // A numeric `$lte` is still correct under concurrency: this runs inside a
-        // transaction, so a competing return either commits first (and our write
-        // hits the guard) or lands after we commit and sees the incremented value.
-        // There is no read-then-write window here because the snapshot we read
-        // `line` from is the same snapshot our write is validated against.
-        const remaining = line.qty - line.returned_qty;
-        if (req.qty > remaining) {
-          throw new OrderError(
-            `Returning ${req.qty} of "${line.name}" exceeds the ${remaining} remaining`,
-            "OVER_RETURN",
-            409,
-          );
-        }
-        const updated = await Order.updateOne(
-          {
-            _id: order._id,
-            items: {
-              $elemMatch: {
-                _id: line._id,
-                returned_qty: { $lte: line.qty - req.qty },
-              },
-            },
-          },
-          { $inc: { "items.$[el].returned_qty": req.qty } },
-          { arrayFilters: [{ "el._id": line._id }], session },
-        );
-        if (updated.modifiedCount !== 1) {
-          throw new OrderError(
-            `Returning ${req.qty} of "${line.name}" exceeds the ${line.qty - line.returned_qty} remaining`,
-            "OVER_RETURN",
-            409,
-          );
-        }
-        line.returned_qty += req.qty;
-
-        // Proportional refund from the line's own totals (EC-08): the schema
-        // keeps per-line discount and tax precisely so this stays exact.
-        const perUnit = line.qty === 0 ? 0 : line.total_minor / line.qty;
-        const lineRefund = Math.round(perUnit * req.qty);
-        refundMinor += lineRefund;
-
-        if (req.restock) {
-          const product = await Product.findById(line.product_id).session(session);
-          if (product?.track_inventory) {
-            await Product.updateOne(
-              { _id: product._id },
-              { $inc: { stock: req.qty } },
-              { session },
-            );
-            await new StockLedger({
-              product: { _id: product._id, name: product.name },
-              delta: req.qty,
-              before: product.stock,
-              after: product.stock + req.qty,
-              reason: "return_restocked",
-              order_id: order._id,
-              actor,
-            }).save({ session });
-          }
-        }
-
-        returnedItems.push({
-          item_id: line._id,
-          name: line.name,
-          qty: req.qty,
-          restock: req.restock,
-          refund_minor: lineRefund,
-        });
-      }
-
-      order.returns.push({
-        _id: new mongoose.Types.ObjectId(),
-        at,
-        by: actor,
-        // exactOptionalPropertyTypes: absent note must be absent, not undefined.
-        ...(reasonNote ? { reason_note: reasonNote } : {}),
-        items: returnedItems,
-        refund_minor: refundMinor,
+      return saveOrder(tx, order.id, actor, {
+        order_number: number, bill_code: number, status: "confirmed", totals, confirmed_at: at,
+        discount: discount ? { ...discount, rule_id: null, limit_bps: null } : null,
+        idempotency_key: idempotencyKey ?? null,
       });
-
-      // RULE-07: partial vs full decides whether the order is fully returned.
-      const allReturned = order.items.every((i) => i.returned_qty >= i.qty);
-      order.status = allReturned ? "fully_returned" : "partially_returned";
-      order.refund_pending = refundMinor > 0;
-      await order.save({ session });
-
-      result = order;
     });
-    return result;
-  } finally {
-    await session.endSession();
+  } catch (error) {
+    if (databaseErrorCode(error) === "23505" && idempotencyKey) {
+      throw new OrderError("Confirmation reference is already in use", "REFERENCE_IN_USE", 409);
+    }
+    throw error;
   }
+}
+
+export async function cancelOrder({
+  orderId, actor, reasonCode, reasonNote,
+}: OrderContext & { reasonCode: string; reasonNote?: string }) {
+  return db.transaction(async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    if (order.status !== "confirmed" && order.status !== "partially_returned") {
+      throw new OrderError("This order cannot be cancelled", "INVALID_STATUS", 409);
+    }
+
+    const locked = await lockProducts(tx, order);
+    for (const line of order.items) {
+      const product = locked.get(line.product_id);
+      const quantity = line.qty - line.returned_qty;
+      if (!product?.track_inventory || quantity <= 0) continue;
+      await applyMovement(tx, product, quantity, order.uuid, actor, "order_cancelled");
+    }
+
+    const amount = order.totals?.grand_minor ?? 0;
+    return saveOrder(tx, order.id, actor, {
+      status: "cancelled",
+      cancellation: {
+        reason_code: reasonCode, ...(reasonNote ? { reason_note: reasonNote } : {}),
+        by: actor, at: new Date().toISOString(), refund_due_minor: amount,
+      },
+      refund_pending: amount > 0,
+    });
+  });
+}
+
+export async function returnOrderItems({
+  orderId, actor, items, reasonNote,
+}: OrderContext & { items: { itemId: string; qty: number; restock: boolean }[]; reasonNote?: string }) {
+  return db.transaction(async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    if (order.status !== "confirmed" && order.status !== "partially_returned") {
+      throw new OrderError("This order cannot be returned", "INVALID_STATUS", 409);
+    }
+    if (!items.length || order.returns.length >= 20) {
+      throw new OrderError("A return must contain items and the order allows at most 20 returns", "RETURN_LIMIT", 422);
+    }
+
+    const locked = await lockProducts(tx, order);
+    const returned = [];
+    for (const item of items) {
+      const line = order.items.find((entry) => entry.id === item.itemId);
+      if (!line) throw new OrderError("A returned line does not belong to this order", "ITEM_MISMATCH", 422);
+      if (!Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > line.qty - line.returned_qty) {
+        throw new OrderError(`Invalid return quantity for "${line.name}"`, "OVER_RETURN", 409);
+      }
+      const previouslyReturned = Math.round(line.total_minor * line.returned_qty / line.qty);
+      line.returned_qty += item.qty;
+      const refund = Math.round(line.total_minor * line.returned_qty / line.qty) - previouslyReturned;
+      const product = locked.get(line.product_id);
+      if (item.restock && product?.track_inventory) {
+        await applyMovement(tx, product, item.qty, order.uuid, actor, "return_restocked");
+      }
+      returned.push({ item_id: line.id, name: line.name, qty: item.qty, restock: item.restock, refund_minor: refund });
+    }
+
+    const amount = returned.reduce((sum, item) => sum + item.refund_minor, 0);
+    return saveOrder(tx, order.id, actor, {
+      items: order.items,
+      returns: [...order.returns, {
+        id: randomUUID(), at: new Date().toISOString(), by: actor,
+        ...(reasonNote ? { reason_note: reasonNote } : {}), items: returned, refund_minor: amount,
+      }],
+      status: order.items.every((line) => line.returned_qty === line.qty) ? "fully_returned" : "partially_returned",
+      refund_pending: order.refund_pending || amount > 0,
+    });
+  });
 }

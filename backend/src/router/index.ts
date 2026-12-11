@@ -118,7 +118,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.get(route("/auth/me"), authController.me);
 
     // Business is a singleton (SCHEMA.md §2). No list, no create, no delete —
-    // the document is seeded once with a fixed _id and only settings editable.
+    // the document is seeded once with a fixed business key and only settings editable.
     api.get(route("/business"), businessController.get);
     api.put(route("/business"), businessController.update);
     api.patch(route("/business"), businessController.update);
@@ -137,10 +137,10 @@ const registerRoutes = async (server: FastifyInstance) => {
     mountRest(api, "/pricing_rules", pricingRuleController);
     mountRest(api, "/orders", orderController);
 
-    // Order lifecycle. NOT `mountRest` — a generic findOneAndUpdate cannot do
+    // Order lifecycle. NOT `mountRest` — a generic update cannot do
     // any of this: confirming assigns a counter-allocated number, decrements
     // guarded stock and freezes RULE-03 totals in one atomic unit, so it needs
-    // the `withTransaction` engine. These are declared after `mountRest` on
+    // the PostgreSQL transaction engine. These are declared after `mountRest` on
     // purpose so `/orders/:id` (the CRUD wildcard) cannot shadow them.
     api.post(route("/orders/:id/confirm"), orderController.confirm);
     api.post(route("/orders/:id/cancel"), orderController.cancel);

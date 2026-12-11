@@ -29,7 +29,8 @@ export interface Customer {
 }
 
 export interface User {
-  _id: string
+  id: number
+  uuid: string
   user_name: string
   email: string
   first_name: string

@@ -1,143 +1,122 @@
-import mongoose from "mongoose";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import RestController from "@/helper/rest.controller.ts";
-import {
-  cancelOrder,
-  confirmOrder,
-  returnOrderItems,
-} from "@/helper/order-engine.ts";
-import { OrderError } from "@/helper/order-engine.ts";
+import RestController, { isObject, isRecordReference, isUuid, RequestError, respondToError } from "@/helper/rest.controller.ts";
+import { cancelOrder, confirmOrder, returnOrderItems } from "@/helper/order-engine.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
-import Order, { type IOrder } from "@/schemas/order.schema.ts";
+import { orders, type NamedRef } from "../../drizzle/schema.ts";
 
-/**
- * The actor comes from the verified token, never the request body. `requireAuth`
- * has already rejected anything unsigned, so `sub` is trustworthy here — and the
- * audit trail must not be forgeable by a client that posts a different `_id`.
- */
-const actorFrom = (request: FastifyRequest) => {
+function actorFrom(request: FastifyRequest): NamedRef {
   const claims = (request as AuthedRequest).auth;
-  return {
-    _id: new mongoose.Types.ObjectId(claims?.sub ?? ""),
-    name: String(claims?.email ?? ""),
-  };
-};
+  if (!isUuid(claims?.sub)) throw new RequestError("Invalid session", 401);
+  return { id: claims.sub, name: String(claims.email ?? "") };
+}
 
-/**
- * Draft CRUD plus the three lifecycle routes.
- *
- * The CRUD half only ever holds a `draft`: PUT can move a draft's items, but
- * nothing here assigns `order_number`, `bill_code`, `totals` or `confirmed_at`,
- * because those come from the `withTransaction` engine in `order-engine.ts` and
- * a generic `findOneAndUpdate` cannot do any of it. Confirm / cancel / return
- * are therefore exposed as explicit POST routes below that delegate to it.
- */
-class OrderController extends RestController<IOrder, Partial<IOrder>> {
-  protected override readonly model = Order;
-
-  /**
-   * Orders have no `is_deleted` — a cancelled order is a status, not a deletion,
-   * and a bill must stay retrievable forever. So no `hasSoftDelete`.
-   */
-  protected override getSearchFields(): string[] {
-    return ["order_number", "bill_code", "customer_name", "customer_phone"];
+function namedRef(value: unknown): NamedRef {
+  if (!isObject(value) || !isRecordReference(value.id) || typeof value.name !== "string" || !value.name.trim()) {
+    throw new RequestError("Invalid order reference");
   }
+  return { id: value.id, name: value.name.trim() };
+}
 
-  /**
-   * Newest-first, confirmed orders ahead of drafts. A draft has no order number
-   * yet, so sorting on `order_number` alone orders the till view arbitrarily.
-   */
-  constructor() {
-    super({
-      tableName: "orders",
-      schema: "orders",
-      lookupID: "_id",
-      searchAble: true,
-      orderBy: "-confirmed_at -created_date",
-    });
-  }
+type OrderRequest = FastifyRequest<{ Params: { id: string } }>;
 
-  // ---- Lifecycle: confirm / cancel / return --------------------------------
-  //
-  // Handlers only. The transaction itself lives in `order-engine.ts`, because
-  // it spans `order`, `product`, `counter` and `stock_ledger` and a controller
-  // has no business owning that. Each one resolves the actor from the verified
-  // token — never from the body, which a client could set to anything.
-
-  /** POST /orders/:id/confirm  { discount?, idempotency_key? } */
-  public readonly confirm = async (
-    request: FastifyRequest<{ Params: { id: string } }>,
-    reply: FastifyReply,
-  ) => {
-    const actor = actorFrom(request);
-    const body = (request.body ?? {}) as {
-      discount?: { type: "percent" | "fixed"; value: number };
-      idempotency_key?: string;
-    };
-    const order = await confirmOrder({
-      orderId: new mongoose.Types.ObjectId(request.params.id),
-      actor,
-      ...(body.idempotency_key ? { idempotencyKey: body.idempotency_key } : {}),
-      discount: body.discount ?? null,
-    });
-    return reply.code(200).send(
-      formatSuccessResponse({ message: "Order confirmed", data: order }),
-    );
-  };
-
-  /** POST /orders/:id/cancel  { reason_code, reason_note? } */
-  public readonly cancel = async (
-    request: FastifyRequest<{ Params: { id: string } }>,
-    reply: FastifyReply,
-  ) => {
-    const actor = actorFrom(request);
-    const body = (request.body ?? {}) as {
-      reason_code?: string;
-      reason_note?: string;
-    };
-    if (!body.reason_code) {
-      throw new OrderError(
-        "A cancellation reason_code is required",
-        "REASON_REQUIRED",
-        422,
-      );
+function orderAction(
+  message: string,
+  run: (id: string, actor: NamedRef, body: Record<string, unknown>) => Promise<unknown>,
+) {
+  return async (request: OrderRequest, reply: FastifyReply) => {
+    try {
+      const id = request.params.id;
+      const body = request.body ?? {};
+      if (!isObject(body)) throw new RequestError("Expected an object body");
+      const order = await run(id, actorFrom(request), body);
+      return reply.send(formatSuccessResponse({ message, data: order }));
+    } catch (error) {
+      return respondToError(reply, "orders", error);
     }
-    const order = await cancelOrder({
-      orderId: new mongoose.Types.ObjectId(request.params.id),
-      actor,
-      reasonCode: body.reason_code,
-      ...(body.reason_note ? { reasonNote: body.reason_note } : {}),
-    });
-    return reply.code(200).send(
-      formatSuccessResponse({ message: "Order cancelled", data: order }),
-    );
   };
+}
 
-  /** POST /orders/:id/returns  { items: [{ item_id, qty, restock }], reason_note? } */
-  public readonly returnItems = async (
-    request: FastifyRequest<{ Params: { id: string } }>,
-    reply: FastifyReply,
-  ) => {
-    const actor = actorFrom(request);
-    const body = (request.body ?? {}) as {
-      items?: { item_id: string; qty: number; restock?: boolean }[];
-      reason_note?: string;
-    };
-    const order = await returnOrderItems({
-      orderId: new mongoose.Types.ObjectId(request.params.id),
-      actor,
-      items: (body.items ?? []).map((i) => ({
-        itemId: new mongoose.Types.ObjectId(i.item_id),
-        qty: i.qty,
-        restock: i.restock ?? false,
-      })),
-      ...(body.reason_note ? { reasonNote: body.reason_note } : {}),
+class OrderController extends RestController<typeof orders> {
+  constructor() {
+    super(orders, {
+      resource: "orders",
+      searchable: ["order_number", "bill_code", "customer_name", "customer_phone"],
+      order: ["-confirmed_at", "-created_time"],
+      writable: ["order_type", "location", "menu", "table_ref", "note", "customer_name", "customer_phone",
+        "currency_code", "currency_exponent", "items", "rules"],
+      writeFilter: eq(orders.status, "draft"),
+      prepare(values, operation, { request }) {
+        if (operation === "create") values.creator = actorFrom(request);
+        if (values.location !== undefined) values.location = namedRef(values.location);
+        if (values.menu != null) values.menu = namedRef(values.menu);
+        if (values.currency_code !== undefined) values.currency_code = values.currency_code.toUpperCase();
+        if (values.items !== undefined) {
+          if (!Array.isArray(values.items)) throw new RequestError("Invalid order items");
+          values.items = values.items.map((line) => {
+            if (!isObject(line) || !isRecordReference(line.product_id) || typeof line.name !== "string" || !line.name.trim() ||
+                !Number.isSafeInteger(line.qty) || line.qty < 1 || !Number.isSafeInteger(line.unit_price_minor) ||
+                line.unit_price_minor < 0) throw new RequestError("Invalid order item");
+            const lineId = line.id ?? randomUUID();
+            if (!isUuid(lineId)) throw new RequestError("Invalid order item identifier");
+            if (line.total_minor !== undefined && (!Number.isSafeInteger(line.total_minor) || line.total_minor < 0)) {
+              throw new RequestError("Invalid order item total");
+            }
+            return { id: lineId, product_id: line.product_id, name: line.name.trim(), qty: line.qty,
+              unit_price_minor: line.unit_price_minor, discount_minor: 0, tax_minor: 0, total_minor: line.total_minor ?? 0, returned_qty: 0 };
+          });
+          if (new Set(values.items.map((line) => line.id)).size !== values.items.length) throw new RequestError("Duplicate order item identifier");
+        }
+        if (values.rules !== undefined && (!Array.isArray(values.rules) || !values.rules.every((rule) =>
+          isObject(rule) && ["discount", "tax", "charge"].includes(rule.kind) &&
+          ["percent", "fixed"].includes(rule.value_type) && Number.isSafeInteger(rule.value) &&
+          rule.value >= 0 && (rule.value_type !== "percent" || rule.value <= 10000)
+        ))) throw new RequestError("Invalid order rules");
+        return values;
+      },
     });
-    return reply.code(200).send(
-      formatSuccessResponse({ message: "Order returned", data: order }),
-    );
-  };
+  }
+
+  readonly confirm = orderAction("Order confirmed", (orderId, actor, body) => {
+    const key = body.idempotency_key;
+    if (key !== undefined && (typeof key !== "string" || !key.trim() || key.trim().length > 128)) {
+      throw new RequestError("Invalid confirmation reference");
+    }
+    const discount = body.discount;
+    if (discount != null && (!isObject(discount) || (discount.type !== "percent" && discount.type !== "fixed") ||
+        typeof discount.value !== "number" || !Number.isSafeInteger(discount.value) ||
+        discount.value < 0 || (discount.type === "percent" && discount.value > 10000))) {
+      throw new RequestError("Invalid discount");
+    }
+    return confirmOrder({
+      orderId, actor,
+      ...(typeof key === "string" ? { idempotencyKey: key.trim() } : {}),
+      discount: discount as Parameters<typeof confirmOrder>[0]["discount"] ?? null,
+    });
+  });
+
+  readonly cancel = orderAction("Order cancelled", (orderId, actor, body) => {
+    if (typeof body.reason_code !== "string" || !body.reason_code.trim()) throw new RequestError("A cancellation reason is required", 422);
+    return cancelOrder({
+      orderId, actor, reasonCode: body.reason_code.trim(),
+      ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note } : {}),
+    });
+  });
+
+  readonly returnItems = orderAction("Order returned", (orderId, actor, body) => {
+    if (!Array.isArray(body.items)) throw new RequestError("Return items are required", 422);
+    const items = body.items.map((item) => {
+      if (!isObject(item) || !isUuid(item.item_id) || typeof item.qty !== "number" ||
+          (item.restock !== undefined && typeof item.restock !== "boolean")) throw new RequestError("Invalid return item", 422);
+      return { itemId: item.item_id, qty: item.qty, restock: item.restock ?? false };
+    });
+    return returnOrderItems({
+      orderId, actor, items,
+      ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note } : {}),
+    });
+  });
 }
 
 export default new OrderController();

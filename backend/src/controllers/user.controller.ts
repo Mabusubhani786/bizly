@@ -1,68 +1,37 @@
-/**
- * User — Owner and Staff logins (SCHEMA.md §3.2).
- *
- * Three changes from the old controller:
- *   - no `role_id` / no `Role` join. `role_name` comes from `getRoleDefinition`,
- *     an in-memory Map lookup, so a page of users costs zero extra queries.
- *   - no `customer_id`. Single business; a user's scope is `role_code` and
- *     `locations[]`.
- *   - no `user_name`. Email is the only login handle.
- *
- * Password hashing is already a schema pre-hook (`pre("save")` and
- * `pre("findOneAndUpdate")` in user.schema.ts), so this controller does NOT hash
- * again — the old `preSave` double-hashed anything the hook had already processed.
- *
- * Users are not soft-deleted: FR-014 deactivates via `status: "deactivated"`,
- * and a deactivated account must stay resolvable for its audit history. So no
- * `hasSoftDelete` — `remove` hard-deletes, and the router should not mount DELETE
- * for this collection until a deactivation-only policy is decided.
- */
+import RestController, { isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
+import { getRoleDefinition, isRoleCode } from "@/modules/role.definitions.ts";
+import { hashPassword } from "@/helper/password.helper.ts";
+import { users } from "../../drizzle/schema.ts";
 
-import type { FastifyRequest } from "fastify";
-import RestController from "@/helper/rest.controller.ts";
-import User from "@/schemas/user.schema.ts";
-import type { IUser } from "@/schemas/user.schema.ts";
-import { getRoleDefinition } from "@/modules/role.definitions.ts";
-
-/** The shape getAll/getById return: a lean user plus the resolved role label. */
-type UserWithRole = IUser & { role_name?: string };
-
-class UserController extends RestController<IUser, Partial<IUser>> {
-  protected override readonly model = User;
-
-  protected override getSearchFields(): string[] {
-    return ["name", "email", "phone"];
-  }
-
-  /**
-   * Resolves `role_name` from `role_code`.
-   *
-   * A synchronous Map read per user — no database round trip, and no query to go
-   * wrong if a role code is somehow absent (the record comes back without a name
-   * rather than erroring the whole page).
-   */
-  protected override async postFind(
-    records: UserWithRole[],
-    _request: FastifyRequest
-  ): Promise<UserWithRole[]> {
-    return records.map((user) => {
-      try {
-        return { ...user, role_name: getRoleDefinition(user.role_code).role_name };
-      } catch {
-        return user;
-      }
-    });
-  }
-
-  constructor() {
-    super({
-      tableName: "users",
-      schema: "users",
-      lookupID: "_id",
-      searchAble: true,
-      orderBy: "created_date",
-    });
-  }
+export function publicUser(row: typeof users.$inferSelect) {
+  const { password, one_time_token, ...user } = row;
+  return { ...user, role_name: getRoleDefinition(user.role_code).role_name };
 }
 
-export default new UserController();
+export default new RestController(users, {
+  resource: "users",
+  searchable: ["name", "email", "phone"],
+  order: ["created_time"],
+  writable: ["name", "email", "password", "phone", "role_code", "status", "must_change_password",
+    "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
+  present: publicUser,
+  async prepare(values, operation) {
+    if (operation === "create" && (!values.name || !values.email || !values.password || !values.role_code)) {
+      throw new RequestError("Name, email, password and role are required");
+    }
+    if ("name" in values && !values.name?.trim()) throw new RequestError("Name is required");
+    if ("email" in values) {
+      if (!values.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) throw new RequestError("Invalid email");
+      values.email = values.email.toLowerCase();
+    }
+    if (values.role_code !== undefined && !isRoleCode(values.role_code)) throw new RequestError("Invalid role");
+    if (values.locations !== undefined && (!Array.isArray(values.locations) ||
+        !values.locations.every((location) => isObject(location) && isRecordReference(location.id) &&
+          typeof location.name === "string" && location.name.trim()))) throw new RequestError("Invalid user locations");
+    if ("password" in values) {
+      if (!values.password || values.password.length < 8) throw new RequestError("Password must be at least 8 characters");
+      values.password = await hashPassword(values.password);
+    }
+    return values;
+  },
+});

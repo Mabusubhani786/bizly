@@ -1,8 +1,9 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import mongoose from "mongoose";
-import UserAuthToken from "@/schemas/user-auth-token.schema.ts";
-import User, { type IUser } from "@/schemas/user.schema.ts";
-import { getRoleDefinition, isRoleCode } from "@/modules/role.definitions.ts";
+import { and, eq, gt } from "drizzle-orm";
+import { db } from "../../drizzle/index.ts";
+import { userAuthTokens, users } from "../../drizzle/schema.ts";
+import { databaseErrorCode, isUuid } from "@/helper/rest.controller.ts";
+import { publicUser } from "./user.controller.ts";
 import {
   accessTokenExpiresIn,
   generateAccessToken,
@@ -42,33 +43,13 @@ export interface JwtUserRevokeRequestBody {
   refresh_token?: string;
 }
 
-type UserRecord = IUser & { _id: mongoose.Types.ObjectId };
-type DuplicateKeyError = {
-  code?: number;
-  keyPattern?: Record<string, number>;
+const findUser = async (id: string) => {
+  if (!isUuid(id)) return undefined;
+  const [user] = await db.select().from(users).where(eq(users.uuid, id)).limit(1);
+  return user;
 };
 
-/**
- * Strips `password` and resolves the role label, so one object can be used as the
- * JWT `user_data` claim, the refresh claim, and the `/me` body without the three
- * call sites drifting apart.
- *
- * `role_name` comes from `ROLE_DEFINITIONS` — roles are code constants, not rows
- * (SCHEMA.md §9.5), and the `role` collection is deleted. So this is a lookup in a
- * Map that is already in memory: the label costs nothing and no longer needs the
- * `role_id` pointer that used to sit on the user document.
- *
- * `role_code` on the user stays authoritative; this only supplies the label.
- */
-const sanitizeUserRecord = (user: Record<string, unknown>) => {
-  const { password, one_time_token, ...safeUser } = user;
-
-  if (!isRoleCode(safeUser.role_code)) {
-    return safeUser;
-  }
-
-  return { ...safeUser, role_name: getRoleDefinition(safeUser.role_code).role_name };
-};
+const trimmed = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 const getErrorMessage = (error: unknown): string => {
   if (error instanceof Error && typeof error.message === "string") {
@@ -103,11 +84,6 @@ const buildTokenPayload = (
   refresh_when_less_than: REFRESH_THRESHOLD_SECONDS,
 });
 
-const isDuplicateKeyError = (error: unknown): boolean => {
-  const candidate = error as DuplicateKeyError | undefined;
-  return candidate?.code === 11000;
-};
-
 class JwtUserController {
   public readonly createToken = async (
     request: FastifyRequest<{ Body: JwtUserTokenRequestBody }>,
@@ -117,10 +93,10 @@ class JwtUserController {
       const body = request.body;
       // One field accepts either handle name; both resolve to the same email
       // lookup. Lowercased because `user.email` is stored lowercased.
-      const identifier = (body?.identifier ?? body?.email)?.trim().toLowerCase();
+      const identifier = trimmed(body?.identifier ?? body?.email).toLowerCase();
       const password = body?.password;
 
-      if (!identifier || !password) {
+      if (!identifier || typeof password !== "string" || !password) {
         return reply.code(400).send(
           formatFailResponse({
             message: "email and password are required",
@@ -128,13 +104,10 @@ class JwtUserController {
         );
       }
 
-      // select("+password") because the field is select:false by default.
-      const user = await User.findOne({ status: "active", email: identifier })
-        .select("+password")
-        .lean<UserRecord>()
-        .exec();
+      const [user] = await db.select().from(users)
+        .where(and(eq(users.status, "active"), eq(users.email, identifier))).limit(1);
 
-      if (!user || typeof user.password !== "string") {
+      if (!user || !user.email || typeof user.password !== "string") {
         return reply.code(401).send(
           formatFailResponse({
             message: "Invalid credentials",
@@ -151,10 +124,8 @@ class JwtUserController {
         );
       }
 
-      const userSnapshot = sanitizeUserRecord(
-        user as unknown as Record<string, unknown>
-      );
-      const userId = String(user._id);
+      const userSnapshot = publicUser(user);
+      const userId = String(user.uuid);
 
       const accessToken = generateAccessToken({
         sub: userId,
@@ -169,8 +140,10 @@ class JwtUserController {
       const deviceInfo = String(request.headers["user-agent"] ?? "");
       const ipAddress = request.ip;
 
-      await UserAuthToken.create({
-        user_id: user._id,
+      await db.insert(userAuthTokens).values({
+        user_id: user.uuid,
+        created_by: user.uuid,
+        updated_by: user.uuid,
         // Hashed, never the token itself (stack §7.3).
         refresh_token_hash: hashToken(refreshToken.token),
         refresh_expires_at: refreshToken.expiresAt,
@@ -196,7 +169,7 @@ class JwtUserController {
         );
       }
 
-      if (isDuplicateKeyError(error)) {
+      if (databaseErrorCode(error) === "23505") {
         return reply.code(409).send(
           formatFailResponse({
             message: "Token session already exists. Please retry.",
@@ -217,7 +190,7 @@ class JwtUserController {
     reply: FastifyReply
   ) => {
     try {
-      const refreshTokenValue = request.body?.refresh_token?.trim();
+      const refreshTokenValue = trimmed(request.body?.refresh_token);
       if (!refreshTokenValue) {
         return reply.code(400).send(
           formatFailResponse({ message: "refresh_token is required" })
@@ -226,19 +199,18 @@ class JwtUserController {
 
       // Verify the signature and type BEFORE trusting any claim in it.
       const claims = verifyJwt(refreshTokenValue, "refresh");
-      if (!claims) {
+      if (!claims || !isUuid(claims.sub)) {
         return reply.code(401).send(
           formatFailResponse({ message: "Invalid or expired refresh token" })
         );
       }
 
-      const tokenRecord = await UserAuthToken.findOne({
-        refresh_token_hash: hashToken(refreshTokenValue),
-        user_id: claims.sub,
-        is_revoked: false,
-      })
-        .lean()
-        .exec();
+      const oldHash = hashToken(refreshTokenValue);
+      const [tokenRecord] = await db.select().from(userAuthTokens).where(and(
+        eq(userAuthTokens.refresh_token_hash, oldHash),
+        eq(userAuthTokens.user_id, claims.sub),
+        eq(userAuthTokens.is_revoked, false),
+      )).limit(1);
 
       if (!tokenRecord) {
         return reply.code(401).send(
@@ -247,48 +219,46 @@ class JwtUserController {
       }
 
       if (new Date(tokenRecord.refresh_expires_at).getTime() <= Date.now()) {
-        await UserAuthToken.updateOne(
-          { _id: tokenRecord._id },
-          { is_revoked: true, revoked_at: new Date() }
-        ).exec();
+        await db.update(userAuthTokens).set({ is_revoked: true, revoked_at: new Date(), updated_by: claims.sub })
+          .where(and(eq(userAuthTokens.id, tokenRecord.id), eq(userAuthTokens.refresh_token_hash, oldHash)));
 
         return reply.code(401).send(
           formatFailResponse({ message: "Refresh token expired" })
         );
       }
 
-      const user = await User.findById(tokenRecord.user_id).lean<UserRecord>().exec();
-      if (!user || user.status !== "active") {
+      const user = await findUser(tokenRecord.user_id);
+      if (!user || !user.email || user.status !== "active") {
         return reply.code(404).send(
           formatFailResponse({ message: "User not found" })
         );
       }
 
-      const userSnapshot = sanitizeUserRecord(user as unknown as Record<string, unknown>);
+      const userSnapshot = publicUser(user);
 
       const accessToken = generateAccessToken({
-        sub: String(user._id),
+        sub: String(user.uuid),
         email: user.email,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
-        sub: String(user._id),
+        sub: String(user.uuid),
         email: user.email,
       });
 
-      // Rotation: the new hash replaces the old, so the previous refresh token
-      // can never be replayed. Guarded on is_revoked:false so two concurrent
-      // refreshes cannot both succeed (the loser finds nothing to update).
-      const rotated = await UserAuthToken.updateOne(
-        { _id: tokenRecord._id, is_revoked: false },
-        {
-          refresh_token_hash: hashToken(refreshToken.token),
-          refresh_expires_at: refreshToken.expiresAt,
-          rotated_at: new Date(),
-        }
-      ).exec();
+      // Compare against the previous hash so simultaneous refreshes cannot both rotate it.
+      const rotated = await db.update(userAuthTokens).set({
+        refresh_token_hash: hashToken(refreshToken.token),
+        refresh_expires_at: refreshToken.expiresAt,
+        rotated_at: new Date(),
+        updated_by: claims.sub,
+      }).where(and(
+        eq(userAuthTokens.id, tokenRecord.id),
+        eq(userAuthTokens.is_revoked, false),
+        eq(userAuthTokens.refresh_token_hash, oldHash),
+      )).returning({ id: userAuthTokens.id });
 
-      if (rotated.modifiedCount === 0) {
+      if (!rotated.length) {
         return reply.code(401).send(
           formatFailResponse({ message: "Refresh token has been revoked" })
         );
@@ -319,7 +289,7 @@ class JwtUserController {
     }
 
     const claims = verifyJwt(bearer, "access");
-    if (!claims) {
+    if (!claims || !isUuid(claims.sub)) {
       return reply.code(401).send(
         formatFailResponse({ message: "Invalid or expired access token" })
       );
@@ -327,11 +297,11 @@ class JwtUserController {
 
     // A signature can be valid while the session has been revoked, so the
     // store still has to be consulted.
-    const active = await UserAuthToken.exists({
-      user_id: claims.sub,
-      is_revoked: false,
-      refresh_expires_at: { $gt: new Date() },
-    });
+    const [active] = await db.select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
+      eq(userAuthTokens.user_id, claims.sub),
+      eq(userAuthTokens.is_revoked, false),
+      gt(userAuthTokens.refresh_expires_at, new Date()),
+    )).limit(1);
 
     if (!active) {
       return reply.code(401).send(
@@ -339,8 +309,8 @@ class JwtUserController {
       );
     }
 
-    const user = await User.findById(claims.sub).lean<UserRecord>().exec();
-    if (!user || user.status !== "active") {
+    const user = await findUser(claims.sub);
+    if (!user || !user.email || user.status !== "active") {
       return reply.code(401).send(
         formatFailResponse({ message: "User not found or inactive" })
       );
@@ -353,7 +323,7 @@ class JwtUserController {
       formatSuccessResponse({
         message: "Token is valid",
         data: {
-          user: sanitizeUserRecord(user as unknown as Record<string, unknown>),
+          user: publicUser(user),
           access_expires_in: Math.max(
             0,
             Math.floor(claims.exp - Date.now() / 1000)
@@ -371,7 +341,7 @@ class JwtUserController {
     reply: FastifyReply
   ) => {
     try {
-      const accessTokenValue = request.body?.access_token?.trim();
+      const accessTokenValue = trimmed(request.body?.access_token);
       if (!accessTokenValue) {
         return reply.code(400).send(
           formatFailResponse({ message: "access_token is required" })
@@ -380,30 +350,25 @@ class JwtUserController {
 
       // The user id comes from the signed token, never from the request body.
       const claims = verifyJwt(accessTokenValue, "access");
-      if (!claims) {
+      if (!claims || !isUuid(claims.sub)) {
         return reply.code(401).send(
           formatFailResponse({ message: "Invalid or expired access token" })
         );
       }
 
-      const filter: Record<string, unknown> = {
-        user_id: claims.sub,
-        is_revoked: false,
-      };
-
-      // An access token can't identify one session: only the refresh token's
-      // hash can. Without it, revoke every active session for the user.
-      const refreshTokenValue = request.body?.refresh_token?.trim();
-      if (!request.body?.all_sessions && refreshTokenValue) {
-        filter.refresh_token_hash = hashToken(refreshTokenValue);
-      }
-
-      const result = await UserAuthToken.updateMany(filter, {
+      const refreshTokenValue = trimmed(request.body?.refresh_token);
+      const result = await db.update(userAuthTokens).set({
         is_revoked: true,
         revoked_at: new Date(),
-      }).exec();
+        updated_by: claims.sub,
+      }).where(and(
+        eq(userAuthTokens.user_id, claims.sub),
+        eq(userAuthTokens.is_revoked, false),
+        !request.body?.all_sessions && refreshTokenValue
+          ? eq(userAuthTokens.refresh_token_hash, hashToken(refreshTokenValue)) : undefined,
+      )).returning({ id: userAuthTokens.id });
 
-      if (result.matchedCount === 0) {
+      if (!result.length) {
         return reply.code(404).send(
           formatFailResponse({ message: "Active token not found" })
         );
@@ -414,7 +379,7 @@ class JwtUserController {
           message: "Token revoked successfully",
           data: {
             user_id: claims.sub,
-            revoked_sessions: result.modifiedCount,
+            revoked_sessions: result.length,
             is_revoked: true,
             all_sessions: Boolean(request.body?.all_sessions),
           },

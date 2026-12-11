@@ -97,7 +97,7 @@ export interface Session {
   decode_token: TokenClaims
   refresh_token: string
   /**
-   * The signed-in user's `_id`, taken from the access token's `sub` — the same
+   * The signed-in user's UUID, taken from the access token's `sub` — the same
    * value the server authorises the request against, so the two cannot disagree.
    *
    * Stored on its own so the sidebar can `GET /users/:id` without re-decoding the
@@ -231,7 +231,7 @@ export const buildSession = (
     access_token: tokens.access_token,
     decode_token: access,
     refresh_token: tokens.refresh_token,
-    // `sub`, not `user_data._id`: `sub` is what the server authorises against.
+    // `sub`, not `user_data.id`: `sub` is what the server authorises against.
     user_id: access.sub?.trim() || null,
     customer_code: options.customerCode?.trim() || null,
     logged_in_at: loggedInAt,

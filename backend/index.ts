@@ -1,6 +1,7 @@
 import fastify from "fastify";
 import cors from "@fastify/cors";
-import connectDB from "@/config/db/dbConfig.ts";
+import { client, db } from "./drizzle/index.ts";
+import { business } from "./drizzle/schema.ts";
 import registerRoutes from "@/router/index.ts";
 
 const server = fastify();
@@ -20,7 +21,8 @@ const corsOrigins = (process.env.CORS_ORIGINS ?? "http://localhost:5173,http://1
   .filter(Boolean);
 
 const start = async () => {
-  await connectDB();
+  await db.select({ id: business.id, uuid: business.uuid }).from(business).limit(1);
+  server.addHook("onClose", async () => { await client.end({ timeout: 5 }); });
 
   // Registered before routes so the preflight hook is in place first.
   await server.register(cors, {
@@ -35,14 +37,13 @@ const start = async () => {
   await registerRoutes(server);
   const port = Number(process.env.PORT) || DEFAULT_PORT;
 
-  server.listen({ port }, (err, address) => {
-    if (err) {
-      console.error(err);
-      process.exit(1);
-    }
-    console.log(`Server listening at ${address}`);
-    console.log(`CORS origins: ${corsOrigins.join(", ")}`);
-  });
+  const address = await server.listen({ port });
+  console.log(`Server listening at ${address}`);
 };
 
-start();
+start().catch(async () => {
+  console.error("Backend startup failed. Check the Postgres connection, migrations, and API port.");
+  await server.close().catch(() => {});
+  await client.end({ timeout: 5 }).catch(() => {});
+  process.exitCode = 1;
+});

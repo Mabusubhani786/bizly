@@ -1,26 +1,10 @@
 import RestController from "@/helper/rest.controller.ts";
-import Category, { type ICategory } from "@/schemas/category.schema.ts";
+import { categories } from "../../drizzle/schema.ts";
 
-/** `hasSoftDelete` keeps deleted rows out of reads and makes DELETE a flag flip. */
-class CategoryController extends RestController<ICategory, Partial<ICategory>> {
-  protected override readonly model = Category;
-  protected override get hasSoftDelete(): boolean {
-    return true;
-  }
-
-  protected override getSearchFields(): string[] {
-    return ["name", "description"];
-  }
-
-  constructor() {
-    super({
-      tableName: "categories",
-      schema: "categories",
-      lookupID: "_id",
-      searchAble: true,
-      orderBy: "display_order",
-    });
-  }
-}
-
-export default new CategoryController();
+export default new RestController(categories, {
+  resource: "categories",
+  searchable: ["name", "description"],
+  order: ["display_order"],
+  writable: ["name", "description", "display_order", "is_active"],
+  softDelete: categories.is_deleted,
+});

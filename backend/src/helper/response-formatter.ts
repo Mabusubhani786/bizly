@@ -186,7 +186,7 @@ export const errorMessage = (
 //
 // `limit` is also accepted as `page_count`. Values come straight off the query
 // string, so they are untrusted input: non-numeric and out-of-range values fall
-// back to the defaults rather than reaching Mongo.
+// back to the defaults rather than reaching the database.
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_PAGE = 1;
@@ -237,7 +237,7 @@ export const buildPagination = (
 
 /**
  * Drop pagination params from a query object. Without this they leak into the
- * Mongo filter and match nothing, so every list endpoint silently returns empty.
+ * database filter and match nothing, so every list endpoint silently returns empty.
  */
 export const omitPageParams = <T extends Record<string, unknown>>(
   query: T

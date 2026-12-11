@@ -171,7 +171,7 @@ export const getCustomer = (code: string) => request<Customer>(`/customers/${enc
 const userInFlight = new Map<string, Promise<User>>()
 
 /**
- * One user by `_id`, with the role label (`role_name`) joined by the backend from
+ * One user by UUID, with the role label (`role_name`) joined by the backend from
  * `role_id`. `password` is stripped server-side.
  *
  * The id comes from `session.user_id`, which `buildSession` took from the access

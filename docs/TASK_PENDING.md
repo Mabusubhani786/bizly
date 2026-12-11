@@ -1,8 +1,8 @@
 # Bizly Task Tracker: Pending Flow
 
-> Audit date: 2026-12-10
+> Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
-> Completed work lives in [`TASK_COMPLETED.md`](./TASK_COMPLETED.md).
+> [Completed work](./TASK_COMPLETED.md) · [E2E evidence and findings](./E2E_REVIEW.md) · [Module execution plan](./EXECUTION_PLAN.md)
 
 ## How this file is maintained
 
@@ -20,12 +20,12 @@ Same counts as `TASK_COMPLETED.md`:
 |---|---:|---:|---:|---:|---:|
 | Features | 28 | 0 | 15 | 12 | 1 |
 | MVP features | 27 | 0 | 15 | 12 | 0 |
-| Functional requirements | 85 | 13 | 12 | 60 | 0 |
+| Functional requirements | 85 | 5 | 20 | 60 | 0 |
 | Non-functional requirements | 23 | 0 | 4 | 19 | 0 |
-| Business rules | 29 | 3 | 7 | 19 | 0 |
-| Acceptance criteria | 48 | 0 verified | 0 | 48 | 0 |
-| Architecture parts | 10 | 0 | 2 | 8 | 0 |
-| E2E flows | 7 | 0 | 4 | 3 | 0 |
+| Business rules | 29 | 2 | 8 | 19 | 0 |
+| Acceptance criteria | 48 | 0 fully verified | 0 | 48 | 0 |
+| Architecture parts | 10 | 0 | 3 | 7 | 0 |
+| E2E flows | 7 | 0 | 5 | 2 | 0 |
 
 ---
 
@@ -40,8 +40,14 @@ Same counts as `TASK_COMPLETED.md`:
 | B-5 | High | The frontend tenant sign-in route calls `/customers/validate` and `/customers/:code`, which no longer exist in the backend. That page cannot resolve a tenant. | `frontend/src/lib/api.ts`, `hooks/use-customer.ts`, `routes/__authLayout/$customer_code/sign-in.tsx` | `FE-02` |
 | B-6 | High | There is no location create/update endpoint. `business` update explicitly excludes `locations` and `payment_methods`, so a new vendor cannot create the first location its orders require. | `controllers/business.controller.ts` | `FOUND-05` |
 | B-7 | High | The confirm engine never writes per-line `discount_minor`, `tax_minor` or `total_minor`. Return refunds read `line.total_minor`, so a return can compute a zero or client-controlled refund. | `helper/order-engine.ts`, `schemas/order.schema.ts` | `SELL-04` |
-| B-8 | Medium | `Product.stock` is writable through the generic product update, bypassing the stock ledger. | `controllers/product.controller.ts`, `helper/rest.controller.ts` | `SELL-05` |
-| B-9 | Medium | `order` update is generic and has no status guard. A confirmed order can be edited outside the engine, with no audit entry. | `controllers/order.controller.ts`, `helper/order-engine.ts` | `SELL-03` |
+| B-8 | High | `Product.stock` is writable through the generic product update, bypassing the stock ledger. | `controllers/product.controller.ts`, `helper/rest.controller.ts` | `SELL-05` |
+| B-9 | High | Generic order mutations have no draft-state guard. The delete fallback removes order history outside the transaction engine. | `controllers/order.controller.ts`, `helper/order-engine.ts` | `SELL-03` |
+| B-10 | Critical | MongoDB Atlas credentials are tracked. Rotation status is unknown. | Review evidence in [E2E review](./E2E_REVIEW.md#findings) | `SEC-01` |
+| B-11 | High | Unpaid cancellation sets refund due. Returns accept Confirmed orders and have no return window check. | `helper/order-engine.ts` | `SELL-06` |
+| B-12 | High | Frontend TypeScript fails and lint reports two errors. | [Verification](./E2E_REVIEW.md#verification-record) | `FE-03` |
+| B-13 | Medium | Sign-in advertises username, but only email works. The account footer displays “User” for the seeded Owner. | `components/auth/sign-in-form.tsx`, `routes/__mainLayout.tsx`, `controllers/jwt_user.controller.ts` | `FE-03` |
+| B-14 | Medium | Refresh can call back into session recovery and has no single-flight guard. | `frontend/src/lib/api.ts` | `FE-03` |
+| B-15 | High | Bootstrap permits a built-in password and normal sign-in does not enforce the stored first-use rotation flag. | `db/post-install.ts`, `controllers/jwt_user.controller.ts` | `SEC-01`, `FOUND-04` |
 
 ---
 
@@ -55,17 +61,17 @@ Same counts as `TASK_COMPLETED.md`:
 | F-04 | Platform Health Dashboard | 🟡 | FR-011 ⬜ | PLAT-02 |
 | F-05 | Authentication & Session Management | 🟡 | FR-012 🟡; FR-013..015 ⬜ | FOUND-04 |
 | F-06 | Vendor Profile & Business Settings | 🟡 | FR-016, 017 🟡 | FOUND-05 |
-| F-07 | Staff Management & Permissions | 🟡 | FR-018, 019, 021 ✅; FR-020 ⬜ | FOUND-06 |
-| F-08 | Category Management | 🟡 | FR-022 ✅ | FOUND-01 |
-| F-09 | Product Management | 🟡 | FR-023, 024 ✅; FR-025 ⬜ | SELL-01 |
+| F-07 | Staff Management & Permissions | 🟡 | FR-019 ✅; FR-018, 021 🟡; FR-020 ⬜ | FOUND-06 |
+| F-08 | Category Management | 🟡 | FR-022 🟡 | FOUND-01 |
+| F-09 | Product Management | 🟡 | FR-024 ✅; FR-023 🟡; FR-025 ⬜ | SELL-01 |
 | F-10 | Special Menus | 🟡 | FR-026 🟡; FR-027 ⬜ | SELL-07 |
-| F-11 | Discount, Tax & Charge Configuration | 🟡 | FR-028 ✅; FR-029 ⬜ | SELL-04 |
-| F-12 | Order Creation | 🟡 | FR-031, 035, 036 ✅; FR-034 🟡; FR-032, 033, 037 ⬜ | SELL-01 |
+| F-11 | Discount, Tax & Charge Configuration | 🟡 | FR-028, 030 🟡; FR-029 ⬜ | SELL-04 |
+| F-12 | Order Creation | 🟡 | FR-031, 036 ✅; FR-034, 035 🟡; FR-032, 033, 037 ⬜ | SELL-01 |
 | F-13 | Order Lifecycle & Editing | 🟡 | FR-038..040 ⬜ | SELL-03 |
 | F-14 | Payment Recording | ⬜ | FR-041 ⬜; FR-042 ✅ | SELL-02 |
 | F-15 | Inventory Tracking | 🟡 | FR-043, 044, 046 🟡; FR-045 ⬜ | SELL-05 |
 | F-16 | Order Cancellation | 🟡 | FR-047, 048 🟡 | SELL-06 |
-| F-17 | Returns | 🟡 | FR-050, 051 🟡/✅; FR-049 ⬜ | SELL-06 |
+| F-17 | Returns | 🟡 | FR-050, 051 🟡; FR-049 ⬜ | SELL-06 |
 | F-18 | Financial Analytics | ⬜ | FR-052..055 ⬜ | INS-01 |
 | F-19 | Notifications | 🟡 | FR-056 ⬜ | FOUND-03 |
 | F-20 | Audit Log | 🟡 | FR-057 ⬜; FR-058 🟡 | FOUND-02 |
@@ -88,15 +94,23 @@ Same counts as `TASK_COMPLETED.md`:
 |---|---|---|---|---|
 | FR-012 | F-05 | Credentials, JWT session, refresh, revoke, active-user check at sign-in | Tenant scope in the session (no tenant exists); deactivated/suspended user refused on every request, not only sign-in; idle timeout | FOUND-04 |
 | FR-016 | F-06 | Profile, timezone, currency, receipt text, negative-stock policy, week start, return window | Location CRUD; payment-method CRUD; Owner-only guard; plan limits; setup wizard gate | FOUND-05 |
-| FR-017 | F-06 | Order requires a location ref | No way to create a location through the API; no default location on setup | FOUND-05 |
+| FR-017 | F-06 | Order requires a location ref, and the seed creates one default location | Resolve active location and enforce the setup gate | FOUND-05 |
+| FR-018 | F-07 | Staff records can store role, grants, discount limit and assigned locations | Owner-only provisioning and validated location assignments | FOUND-06 |
+| FR-021 | F-07 | Status can change and order actor snapshots are stored | Owner-only management and immediate enforcement for active sessions | FOUND-06 |
+| FR-022 | F-08 | Category CRUD, sort order, deactivation and soft deletion paths | Owner authorization and per-tenant uniqueness | FOUND-01 |
+| FR-023 | F-09 | Product CRUD, soft delete and no configured count cap | Owner authorization and remaining field/reference validation | FOUND-01, SELL-01 |
+| FR-028 | F-11 | Discount, tax and charge configuration fields and CRUD | Owner authorization and authoritative applicability validation | FOUND-01, SELL-04 |
+| FR-030 | F-11 | Editing rule config does not directly update stored order totals | Full server-owned snapshots and lifecycle protection | SELL-03, SELL-04 |
 | FR-026 | F-10 | Menu CRUD, items, optional menu price, active flag | Schedule, order-type applicability, menu price actually applied at order entry | SELL-07 |
 | FR-034 | F-12 | Confirm assigns number, bill code, totals snapshot, stock movements, idempotency | Works only while online; no device-first save; no bill output | SELL-01 |
+| FR-035 | F-12 | Same-key serial confirmation returned the same record in the API smoke | Device references, concurrent retries and key-to-content binding | SELL-01, OFF-02 |
 | FR-043 | F-15 | Track flag, stock, threshold on product | Opening-stock ledger entry; adjustment endpoint with reason | SELL-05 |
 | FR-044 | F-15 | Ledger rows on confirm, cancel, return | Device field; manual adjustments; product update cannot bypass ledger | SELL-05 |
 | FR-046 | F-15 | Guarded decrement always blocks negative stock | Business block/warn/allow policy is ignored; post-reconciliation exceptions absent | SELL-05 |
 | FR-047 | F-16 | Cancel with reason, restock of unreturned units, refund flag | Restock vs waste choice; permission check; refund settlement; audit; Owner notification | SELL-06 |
 | FR-048 | F-16 | `refund_pending` and refund amount set | Mark-refund-settled endpoint and daily reminder | SELL-06 |
 | FR-050 | F-17 | Proportional refund from line totals | Per-line totals are not written by the engine (B-7); Owner-only adjustment; settled state | SELL-04, SELL-06 |
+| FR-051 | F-17 | Dedicated return endpoint rejected a quantity above the remaining amount in the smoke | Protect order data through all write entry points and exercise concurrent returns | SELL-03, SELL-06 |
 | FR-058 | F-03/F-20 | Soft delete on category, product, menu; no DELETE route for users; immutable ledger/audit | No tenant purge path; no hard-delete policy end to end | PLAT-01 |
 
 ### 3.2 Not started: grouped by feature
@@ -164,7 +178,7 @@ Every FR below is ⬜. Groups are owned by the task in the last column.
 
 ## 5. Acceptance criteria
 
-All 48 are unverified. There is no PRD-level test suite. `backend/src/helper/rest.controller.test.ts` tests the generic controller only.
+No complete acceptance scenario was recorded in this audit. Local smoke covers parts of AC-07, AC-09, AC-19, AC-22–24 and AC-26. See the [flow review](./E2E_REVIEW.md#verification-record) for exact data and results.
 
 | AC range | Feature area | Status | Verifying task |
 |---|---|---|---|
@@ -203,8 +217,8 @@ All 48 are unverified. There is no PRD-level test suite. `backend/src/helper/res
 | Flow | Status | Gap | Task |
 |---|---|---|---|
 | E2E-1 Overall journey | 🟡 | Sign-in, catalog and selling core exist; staff, device approval and reports do not | PLAT-01, FOUND-06 |
-| E2E-2 Sign-in and device setup | ⬜ | No device approval, no Ready state, no offline unlock | OFF-03 |
-| E2E-3 Sale and sync | 🟡 | Online confirm works; offline wait/retry and queue processor do not | OFF-01, OFF-02 |
+| E2E-2 Sign-in and device setup | 🟡 | Online browser sign-in, reload and logout verified. No device approval, Ready state or offline unlock. | FOUND-04, OFF-03 |
+| E2E-3 Sale and sync | 🟡 | Online confirm and same-key replay verified locally. Device-first save, waiting queue and processor are absent. | OFF-01, OFF-02 |
 | E2E-4 Cancel and return | 🟡 | Cancel/return API exists; permission, refund rules and exception review do not | SELL-06 |
 | E2E-5 Stock and reconciliation | 🟡 | Ledger exists; repeat-reference handling, exceptions and Owner review do not | OFF-04 |
 | E2E-6 Day close and reports | ⬜ | No cash session, no analytics | OFF-05, INS-01 |
@@ -217,6 +231,14 @@ All 48 are unverified. There is no PRD-level test suite. `backend/src/helper/res
 Status marks: ⬜ not started, 🟡 in progress.
 
 ### Phase 0: Decisions and foundations (blocking)
+
+#### SEC-01 ⬜ Rotate committed credentials and secure bootstrap
+
+- **Refs:** B-10, B-15, F-05, NFR-SEC-2
+- **Depends on:** access to the database credential owner. Start independently of `BLOCK-01`.
+- **Scope:** Rotate or revoke the committed credential and verify dependent services. Remove the tracked copy and assess Git exposure. Require external bootstrap credentials and first-use rotation.
+- **Done when:** the owner confirms retirement of the old credential, services use the managed replacement and bootstrap cannot enter the app with an unchanged temporary password.
+
 
 #### BLOCK-01 ⬜ Architecture decision: multi-tenant PRD vs single-business code
 
@@ -290,7 +312,7 @@ Status marks: ⬜ not started, 🟡 in progress.
 
 - **Refs:** F-06, FR-016, FR-017; AC-09
 - **Depends on:** BLOCK-01, FOUND-01
-- **Why:** Orders require a location, and no API can create one.
+- **Why:** The seed has a default location, while order creation does not validate active location or setup status. Generic profile updates expose embedded settings without explicit operations.
 - **Scope:**
   - [ ] Location CRUD (embedded in business), default location, active/deactivate with open-order guard.
   - [ ] Payment-method label CRUD (offline labels only).
@@ -534,7 +556,15 @@ Status marks: ⬜ not started, 🟡 in progress.
   - [ ] Revoked link → not found.
 - **Done when:** AC-36, AC-37 and AC-38 pass.
 
-### Phase 5: Frontend
+### Frontend work across delivery phases
+
+#### FE-03 ⬜ Restore frontend gates and align session UI
+
+- **Refs:** B-12, B-13, B-14, F-05
+- **Depends on:** none for build/lint and current account display. Coordinate session changes with `FOUND-04`.
+- **Scope:** Restore the TypeScript and lint gates, align account name and email on the wire, align the sign-in label with supported identifiers, and unify refresh/logout recovery.
+- **Done when:** production build and lint pass and sign-in, named account display, rotation, expired-session handling and logout are verified.
+
 
 #### FE-01 ⬜ Build the 21-page workspace
 
@@ -561,7 +591,7 @@ Status marks: ⬜ not started, 🟡 in progress.
   - [ ] Remove `/customers/*` calls and `Customer` types, or replace them with the single-business equivalent.
   - [ ] Remove the `/{customer_code}/sign-in` route if there is no tenant code.
   - [ ] Keep one sign-in implementation.
-- **Done when:** `npm run typecheck` passes and no frontend code references a removed backend route.
+- **Done when:** the application TypeScript check passes and no frontend code references a removed backend route.
 
 ### Phase 6: Quality and operations
 
@@ -594,50 +624,7 @@ Status marks: ⬜ not started, 🟡 in progress.
 
 ## 8. Recommended execution flow
 
-```mermaid
-flowchart TD
-    D["BLOCK-01 architecture decision"] --> R["FOUND-01 RBAC + tenant scoping"]
-    R --> A["FOUND-02 audit"]
-    R --> N["FOUND-03 notifications"]
-    R --> AU["FOUND-04 auth lifecycle"]
-    AU --> B["FOUND-05 business/locations"]
-    AU --> S["FOUND-06 staff enforcement"]
-    B --> T["SELL-04 totals engine"]
-    S --> T
-    T --> O["SELL-01 order draft + bill"]
-    O --> P["SELL-02 payment"]
-    O --> L["SELL-03 lifecycle + immutability"]
-    O --> M["SELL-07 special menus"]
-    L --> I["SELL-05 inventory"]
-    I --> CR["SELL-06 cancel/return"]
-    P --> CR
-    CR --> OF1["OFF-01 device store + queue"]
-    OF1 --> OF2["OFF-02 sync intake + processor"]
-    OF2 --> OF3["OFF-03 device approval"]
-    OF2 --> OF4["OFF-04 reconciliation"]
-    P --> OF5["OFF-05 cash session"]
-    B --> OF6["OFF-06 vendor templates"]
-    R --> PL["PLAT-01 vendor lifecycle + plans"]
-    PL --> PH["PLAT-02 health dashboard"]
-    L --> AN["INS-01 analytics"]
-    I --> IM["MOVE-01 import"]
-    L --> QR["MOVE-02 QR"]
-    AN --> FE["FE-01 frontend pages"]
-    IM --> FE
-    QR --> FE
-    OF4 --> FE
-    PH --> FE
-    FE --> QA["QA-01 PRD tests"]
-    PL --> OPS["NFR-01 operations"]
-```
-
-### First three tasks to pick up
-
-1. `BLOCK-01` - the tenant decision changes every later schema and route.
-2. `FOUND-01` - closes the critical authorization hole.
-3. `SELL-04` - fixes the totals/line-total bug that returns and bills depend on.
-
----
+Follow the [module execution plan](./EXECUTION_PLAN.md) and use the [module worklists](./modeule/README.md) for layer-specific flows and checklists. Start `SEC-01`, `BLOCK-01` and the frontend verification work in parallel. Deliver authorization, authoritative order writes and pricing, then prove the device-first sale and reconciliation slice early. Apply each module’s acceptance checks as its changes land.
 
 ## 9. Suggested commit policy while this tracker is active
 
