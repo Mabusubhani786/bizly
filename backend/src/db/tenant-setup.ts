@@ -76,7 +76,7 @@ async function main() {
           code: { type: "string" }, name: { type: "string" }, plan: { type: "string" },
           "owner-email": { type: "string" }, "owner-name": { type: "string" }, "owner-phone": { type: "string" },
           country: { type: "string" }, timezone: { type: "string" }, currency: { type: "string" },
-          "currency-exponent": { type: "string" },
+          "currency-exponent": { type: "string" }, upgrade: { type: "boolean" },
         },
       });
       const country = required(values.country, "country", 2).toUpperCase();
@@ -101,7 +101,7 @@ async function main() {
         country, timezone, currency_code: currency,
         currency_exponent: integer(values["currency-exponent"] ?? "2", "currency exponent", 0, 4),
         owner: { email: email(values["owner-email"]), name: required(values["owner-name"], "Owner name"), phone },
-      });
+      }, values.upgrade ?? false);
       console.log(JSON.stringify({
         vendorCode: vendor.code, database: vendor.database_name, runtimeRole: vendor.runtime_role,
         databaseStatus: vendor.database_status, vendorStatus: vendor.status,

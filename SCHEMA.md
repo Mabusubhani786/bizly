@@ -1,8 +1,8 @@
 # Bizly PostgreSQL schema
 
-The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores platform Super Admin accounts, plans, vendor metadata and database routing and readiness, and the globally unique vendor Owner email directory. It contains no catalog, order, or stock tables.
+The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores Super Admins, plans, vendors, the unique Owner email directory, hashed activation links, lifecycle events, subscription payments, templates and content-free purge receipts. It contains no catalog, order, or stock tables.
 
-Each vendor database uses the [trading schema](backend/drizzle/schema.ts) and its [SQL migrations](backend/drizzle/migrations/). Vendor Owners and Staff use their vendor's database. See the [database setup](backend/drizzle/README.md) for the provisioning flow and connection details.
+Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [workflow schema](backend/drizzle/workflow-schema.ts) and their [SQL migrations](backend/drizzle/migrations/). Vendor Owners and Staff use their vendor's database. See the [database setup](backend/drizzle/README.md) for the provisioning flow and connection details.
 
 | Table | Purpose |
 |---|---|
@@ -19,8 +19,16 @@ Each vendor database uses the [trading schema](backend/drizzle/schema.ts) and it
 | `notifications` | Recipient-scoped messages and read timestamps. |
 | `audit_events` | Actor, action, entity and before/after evidence. |
 
-Scalar constraints and operational indexes live in PostgreSQL. Nested locations, sale lines, and related snapshots use typed JSONB. Confirm, cancel, and return update orders and stock within one transaction. All application tables have row-level security enabled. The Fastify backend connects through Postgres.js and is the application entry point.
+| Tables | Workflow purpose |
+|---|---|
+| `locations`, `workspace_snapshots` | Canonical locations and versioned offline workspace data. |
+| `devices`, `device_users` | Device approval, readiness, user and location access. |
+| `sync_receipts`, `reconciliation_exceptions` | Durable intake, device order, replay and conflict handling, status and review evidence. |
+| `stock_movements`, `stock_balances` | Per-location journal and projected balances, including physical counts. |
+| `receipt_orders`, `payment_records`, `order_reversals` | Receipt-to-order identity, linked payment entries and reversals. |
+| `cash_sessions`, `cash_movements`, `daily_sales` | Drawer movements and close, and daily/location sale and reversal summaries. |
+| `notification_outbox`, `import_batches`, `import_rows`, `menu_publications` | Business event delivery, import history and public menu versions. |
 
-Every application table has an auto-incrementing integer `id` and a separate unique `uuid`. It also has `created_time` and `updated_time` as timestamps with time zone, and `created_by` and `updated_by` as text with a default of `system`. Authenticated app writes use the account UUID as audit text. A database trigger maintains `updated_time` on updates.
+Every application table has an auto-incrementing integer `id`, a separate unique `uuid`, and time-zone-aware `created_time` and `updated_time`. `created_by` and `updated_by` are text and default to `system`. Application writes can set actor UUIDs as text. The existing trading tables use an update-time trigger and the workflow schema uses Drizzle update hooks.
 
-`0000_initial_users` and `0001_backend_postgres` represent the previous schema. The pending `0002_record_identity_and_audit` migration preserves existing UUIDs, order and session references, timestamps, and the serial user IDs. New backend code expects this migration. Existing accounts and business data from a legacy deployment need a separate import and reconciliation before production cutover.
+Parent and vendor migrations are separate. The tenant workflow migration backfills valid legacy location UUIDs. Existing sale, stock and session data still need a cutover and reconciliation before using the new flow in production. Current migrations were exercised locally on disposable PostgreSQL. See the [database module](docs/modeule/DATABASE.md) for verified flows and pending integration.

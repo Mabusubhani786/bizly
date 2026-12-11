@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
+import { products, orders, users } from "../../drizzle/schema.ts";
+import { cashSessions, dailySales, locations, paymentRecords, reconciliationExceptions, reversals, stockBalances, stockMovements } from "../../drizzle/workflow-schema.ts";
+import { hashPassword } from "../helper/password.helper.ts";
+import { hashToken } from "../helper/token.helper.ts";
+import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
+import { cashReview } from "./sync-cash.ts";
+import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
+import { activateVendorOwner, changeVendorStatus, issueOwnerActivation } from "./vendor-lifecycle.ts";
+import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
+
+const testUrl = new URL(process.env.BIZLY_TEST_CLUSTER_URL ?? "postgresql://unconfigured.invalid/postgres");
+assert.equal(testUrl.hostname, "127.0.0.1", "Use a disposable local fixture cluster with alpha and bravo vendors.");
+const url = (name: string, role?: string) => {
+  const result = new URL(testUrl);
+  result.pathname = "/" + name;
+  if (role) result.username = role;
+  return result.toString();
+};
+const parent = connectParent(url("bizly"));
+try {
+  const db = parent.db;
+  const [vendor] = await db.select().from(vendors).where(eq(vendors.code, "alpha"));
+  const [bravo] = await db.select().from(vendors).where(eq(vendors.code, "bravo"));
+  assert.ok(vendor && bravo && vendor.status === "pending");
+  const [owner] = await db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, vendor.id));
+  const [admin] = await db.select().from(platformAdmins).where(eq(platformAdmins.email, "admin@example.test"));
+  assert.ok(owner && admin);
+  const credentials = async (target: { database_name: string; runtime_role: string }) => url(target.database_name, target.runtime_role);
+  await assert.rejects(withVendorDatabase(db, vendor.uuid, async () => credentials(bravo), async () => true), /Unexpected/);
+  await assert.rejects(withVendorDatabase(db, vendor.uuid, async () => url(vendor.database_name), async () => true), /identity/);
+
+  const token = randomUUID();
+  await issueOwnerActivation(db, admin.uuid, owner.uuid, hashToken(token));
+  const password = await hashPassword("local-fixture-only");
+  await activateVendorOwner(db, token, password, credentials);
+  await assert.rejects(activateVendorOwner(db, token, password, credentials), /Activation link/);
+
+  const { location, product, staff } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const [location] = await tenant.select().from(locations).where(eq(locations.is_default, true));
+    assert.ok(location);
+    const [product] = await tenant.insert(products).values({ name: "Coffee", price_minor: 100, track_inventory: true })
+      .returning();
+    const [staff] = await tenant.insert(users).values({
+      name: "Cashier", email: "staff@example.test", role_code: "VENDOR_STAFF", status: "active",
+      locations: [{ id: location.uuid, name: location.name }],
+    }).returning();
+    assert.ok(product && staff);
+    return { location, product, staff };
+  });
+
+  const [a, b] = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const a = await registerDevice(tenant, owner.uuid, location.uuid, "Till One");
+    const b = await registerDevice(tenant, staff.uuid, location.uuid, "Till Two");
+    const until = new Date(Date.now() + 86400000);
+    await approveDevice(tenant, owner.uuid, a.uuid, [owner.uuid], until);
+    await approveDevice(tenant, owner.uuid, b.uuid, [staff.uuid], until);
+    const snapshot = await createWorkspaceSnapshot(tenant, owner.uuid, location.uuid);
+    await assert.rejects(confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, randomUUID()), /current snapshot/);
+    await confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, snapshot.uuid);
+    await confirmDeviceSnapshot(tenant, b.uuid, staff.uuid, snapshot.uuid);
+    return [a, b];
+  });
+
+  const base = Date.now() + 1000;
+  const ownerTill = { deviceUuid: a!.uuid, userUuid: owner.uuid };
+  const staffTill = { deviceUuid: b!.uuid, userUuid: staff.uuid };
+  type Kind = Parameters<typeof receiveVendorReceipt>[4]["kind"];
+  const event = (reference: string, sequence: number, time: number, kind: Kind, payload: Record<string, unknown>) => ({
+    reference, sequence, version: 1, occurredAt: new Date(base + time * 1000).toISOString(), kind, payload,
+  });
+  const receive = (binding: typeof ownerTill, record: ReturnType<typeof event>) => receiveVendorReceipt(db, vendor.uuid, credentials, binding, record);
+  const process = (binding: typeof ownerTill) => processVendorReceipt(db, vendor.uuid, credentials, binding.deviceUuid);
+  async function upload(binding: typeof ownerTill, record: ReturnType<typeof event>) {
+    assert.equal((await receive(binding, record)).status, "received");
+    assert.equal((await process(binding))?.status, "applied", record.reference);
+  }
+  const sale = (number: string, qty: number) => ({
+    orderUuid: randomUUID(), number, orderType: "take_away", currencyCode: "INR", currencyExponent: 2,
+    items: [{ uuid: randomUUID(), productUuid: product.uuid, name: "Coffee", quantity: qty, unitPriceMinor: 100, totalMinor: 100 * qty }],
+    totals: { subtotal: 100 * qty, discount: 0, taxableBase: 100 * qty, tax: 0, charges: 0, grand: 100 * qty },
+  });
+  const stock = () => withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const [balance] = await tenant.select().from(stockBalances);
+    return balance?.quantity;
+  });
+
+  await upload(ownerTill, event("opening-stock", 1, 1, "stock_count", { productUuid: product.uuid, counted: 10, reason: "Opening" }));
+  const ownerSale = sale("TILL-A-1", 7);
+  const staffSale = sale("TILL-B-1", 7);
+  const offlineSale = event("sale-b", 1, 3, "sale", staffSale);
+  await upload(staffTill, offlineSale);
+  await upload(ownerTill, event("sale-a", 2, 2, "sale", ownerSale));
+  assert.equal(await stock(), -4);
+  assert.deepEqual(await receive(staffTill, offlineSale), { reference: "sale-b", status: "applied", duplicate: true });
+
+  await upload(ownerTill, event("new-count", 3, 8, "stock_count", { productUuid: product.uuid, counted: 6, reason: "Count" }));
+  await upload(ownerTill, event("late-stock", 4, 7, "stock_movement", { productUuid: product.uuid, delta: 2, reason: "Late delivery already counted" }));
+  assert.equal(await stock(), 6);
+  await upload(ownerTill, event("later-stock", 5, 9, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "Delivery after count" }));
+  assert.equal(await stock(), 7);
+
+  await upload(staffTill, event("drawer-b", 2, 10, "cash_open", { drawer: "B", openingMinor: 100 }));
+  await upload(staffTill, event("pay-b", 3, 11, "payment", {
+    orderUuid: staffSale.orderUuid, method: "Cash", amountMinor: 800, changeMinor: 100, cashSession: "drawer-b",
+  }));
+  await upload(staffTill, event("complete-b", 4, 12, "complete", { orderUuid: staffSale.orderUuid }));
+  await upload(staffTill, event("close-b", 5, 13, "cash_close", { session: "drawer-b", countedMinor: 790 }));
+  await upload(ownerTill, event("cancel-a", 6, 14, "cancel", { orderUuid: ownerSale.orderUuid, reason: "Cancelled", restock: true }));
+  assert.equal(await stock(), 14);
+
+  const returned = event("return-b", 6, 15, "return", {
+    orderUuid: staffSale.orderUuid, reason: "Refund request",
+    items: [{ lineUuid: staffSale.items[0]!.uuid, quantity: 1, restock: true }],
+  });
+  // A real receipt must remain available even when review is required.
+  assert.equal((await receive(staffTill, returned)).status, "received");
+  assert.equal((await process(staffTill))?.status, "needs_attention");
+
+  const ownerPaid = sale("TILL-A-2", 2);
+  await upload(ownerTill, event("sale-paid", 7, 16, "sale", ownerPaid));
+  await upload(ownerTill, event("pay-a", 8, 17, "payment", { orderUuid: ownerPaid.orderUuid, method: "Cash", amountMinor: 200 }));
+  await upload(ownerTill, event("complete-a", 9, 18, "complete", { orderUuid: ownerPaid.orderUuid }));
+  await upload(ownerTill, event("return-a", 10, 19, "return", {
+    orderUuid: ownerPaid.orderUuid, reason: "One returned", items: [{ lineUuid: ownerPaid.items[0]!.uuid, quantity: 1, restock: true }],
+  }));
+  assert.equal(await stock(), 13);
+  const excessive = event("return-over", 11, 20, "return", {
+    orderUuid: ownerPaid.orderUuid, reason: "Too many",
+    items: [{ lineUuid: ownerPaid.items[0]!.uuid, quantity: 2, restock: true }],
+  });
+  await receive(ownerTill, excessive);
+  assert.equal((await process(ownerTill))?.status, "needs_attention");
+  assert.equal(await stock(), 13);
+  const conflict = event("sale-a", 12, 21, "sale", ownerSale);
+  assert.equal((await receive(ownerTill, conflict)).status, "needs_attention");
+  assert.equal((await process(ownerTill))?.status, "needs_attention");
+  await upload(ownerTill, event("after-conflict", 13, 22, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "Correction" }));
+  assert.equal(await stock(), 14);
+
+  await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const [session] = await tenant.select().from(cashSessions).where(eq(cashSessions.reference, "drawer-b"));
+    const blind = await cashReview(tenant, session!.uuid, staff.uuid);
+    const full = await cashReview(tenant, session!.uuid, owner.uuid);
+    assert.equal(Object.hasOwn(blind, "expectedMinor"), false);
+    assert.equal("expectedMinor" in full ? full.expectedMinor : null, 800);
+    assert.equal("differenceMinor" in full ? full.differenceMinor : null, -10);
+    const refundRows = await tenant.select().from(reversals);
+    assert.deepEqual(refundRows.map((row) => row.refund_due_minor).sort((a, b) => a - b), [0, 100]);
+    assert.equal((await tenant.select().from(paymentRecords)).length, 2);
+    assert.equal((await tenant.select().from(reconciliationExceptions).where(eq(reconciliationExceptions.kind, "negative_stock"))).length, 1);
+    const [cancelled] = await tenant.select().from(orders).where(eq(orders.uuid, ownerSale.orderUuid));
+    assert.equal(cancelled?.status, "cancelled");
+    const [summary] = await tenant.select().from(dailySales);
+    assert.deepEqual([summary?.sales_minor, summary?.reversed_minor], [1600, 800]);
+    assert.ok((await tenant.select().from(stockMovements)).length >= 6);
+  });
+
+  await changeVendorStatus(db, vendor.uuid, admin.uuid, "suspend", "Pilot test");
+  const held = event("held-after-suspension", 14, 23, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
+  assert.equal((await receive(ownerTill, held)).status, "needs_attention");
+  await process(ownerTill);
+  assert.equal(await stock(), 14);
+  const now = new Date();
+  await changeVendorStatus(db, vendor.uuid, admin.uuid, "delete", "Pilot delete", now);
+  await assert.rejects(changeVendorStatus(db, vendor.uuid, admin.uuid, "restore", "Too late",
+    new Date(now.getTime() + 31 * 86400000)), /current state/);
+  assert.equal(await changeVendorStatus(db, vendor.uuid, admin.uuid, "restore", "Restore within window", now), "suspended");
+  assert.equal((await db.select().from(vendorLifecycleEvents)).length, 4);
+  console.log("Database E2E passed: activation, device readiness, ordered receipts, stock, reversal, blind cash close, reporting, and lifecycle holds.");
+} finally {
+  await parent.close();
+}

@@ -22,6 +22,13 @@
       "when": 1796969744262,
       "tag": "0002_record_identity_and_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796972526148,
+      "tag": "0003_tenant_workflows",
+      "breakpoints": true
     }
   ]
 }

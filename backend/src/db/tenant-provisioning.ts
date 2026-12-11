@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql as statement } from "drizzle-orm";
+import { eq, getTableName, is, Table, sql as statement } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import type { ReservedSql } from "postgres";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
-import * as tenantSchema from "../../drizzle/schema.ts";
+import * as coreSchema from "../../drizzle/schema.ts";
+import * as workflowSchema from "../../drizzle/workflow-schema.ts";
+const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
 import {
   ClusterConnections, DatabaseSetupError, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole,
@@ -83,7 +85,7 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
       const [schema] = await client<{ unrelated: boolean }[]>`
         select exists (
           select 1 from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'
-            and table_name not in ('platform_admins', 'plans', 'vendors', 'vendor_owners')
+            and not (table_name = any(${Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName)}))
         ) as unrelated
       `;
       if (schema?.unrelated) throw new DatabaseSetupError("The bizly database contains unrelated application tables.");
@@ -169,17 +171,27 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
   const db = drizzle(sql, { schema: tenantSchema });
   try {
     await migrate(db, { migrationsFolder: fileURLToPath(tenantMigrations) });
-    const { business, users } = tenantSchema;
+    const { business, users, locations } = tenantSchema;
     await db.transaction(async (tx) => {
+      const location = {
+        id: randomUUID(), code: "LOC01", name: "Main",
+        is_default: true, is_active: true, is_deleted: false,
+      };
       await tx.insert(business).values({
         name: vendor.business_name, country: vendor.country, timezone: vendor.timezone,
         currency_code: vendor.currency_code, currency_exponent: vendor.currency_exponent,
-        locations: [{
-          id: randomUUID(), code: "LOC01", name: "Main",
-          is_default: true, is_active: true, is_deleted: false,
-        }],
+        locations: [location],
         payment_methods: [{ label: "Cash", is_active: true }],
       }).onConflictDoNothing({ target: business.business_key });
+      const [profile] = await tx.select().from(business).where(eq(business.business_key, "business"));
+      const defaultLocation = profile?.locations.find((entry) => entry.is_default);
+      if (!profile || !defaultLocation || typeof defaultLocation.id !== "string") {
+        throw new DatabaseSetupError("The vendor business needs a default location with a stable UUID.");
+      }
+      await tx.insert(locations).values({
+        uuid: defaultLocation.id, business_id: profile.uuid, name: defaultLocation.name,
+        code: defaultLocation.code, is_default: true, is_active: defaultLocation.is_active,
+      }).onConflictDoNothing({ target: locations.uuid });
       await tx.insert(users).values({
         uuid: owner.uuid, name: owner.name, email: owner.email, phone: owner.phone,
         role_code: "VENDOR_OWNER", status: "invited",
@@ -191,8 +203,10 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
       await tx.execute(statement`revoke all on schema public from public`);
       await tx.execute(statement`grant usage on schema public to ${statement.identifier(vendor.runtime_role)}`);
       await tx.execute(statement`grant usage, select on all sequences in schema public to ${statement.identifier(vendor.runtime_role)}`);
-      const tables = ["users", "user_auth_tokens", "business", "categories", "products", "menus", "pricing_rules",
-        "orders", "stock_ledger", "notifications", "audit_events", "counters"];
+      const tables = Object.values(tenantSchema).filter((value) => is(value, Table)).map(getTableName);
+      const appendOnly = new Set(["stock_ledger", "audit_events", "stock_movements", "payment_records",
+        "cash_movements", "receipt_orders", "workspace_snapshots"]);
+
       for (const table of tables) {
         const target = statement.identifier(table);
         const role = statement.identifier(vendor.runtime_role);
@@ -200,7 +214,7 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
         await tx.execute(statement`drop policy if exists bizly_vendor_runtime on public.${target}`);
         await tx.execute(statement`create policy bizly_vendor_runtime on public.${target} to ${role} using (true) with check (true)`);
         await tx.execute(statement`grant select, insert on table public.${target} to ${role}`);
-        if (table !== "stock_ledger" && table !== "audit_events") {
+        if (!appendOnly.has(table)) {
           await tx.execute(statement`grant update on table public.${target} to ${role}`);
         }
         if (table === "orders") await tx.execute(statement`grant delete on table public.${target} to ${role}`);
@@ -211,12 +225,12 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
   }
 }
 
-export async function provisionVendor(connections: ClusterConnections, input: VendorRegistration) {
+export async function provisionVendor(connections: ClusterConnections, input: VendorRegistration, upgrade = false) {
   return withClusterLock(connections, "bizly:vendor:" + input.code, async (cluster) => {
     const { client, db } = openParent(connections);
     try {
       const { vendor, owner } = await registerVendor(db, input);
-      if (vendor.database_status === "ready") return vendor;
+      if (vendor.database_status === "ready" && !upgrade) return vendor;
       try {
         await validateRuntimeRole(cluster, vendor.runtime_role);
         await db.update(vendors).set({ database_status: "provisioning" }).where(eq(vendors.id, vendor.id));

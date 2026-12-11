@@ -1,0 +1,60 @@
+#!/bin/bash
+set -euo pipefail
+# All mutations run against this newly initialized local PostgreSQL cluster.
+pg=${PG_BIN:-$(pg_config --bindir)}
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bizly-db-test.XXXXXX")
+port=${BIZLY_TEST_PORT:-41092}
+case "$port" in
+  ''|*[!0-9]*) echo 'BIZLY_TEST_PORT must be a number.' >&2; exit 1 ;;
+esac
+"$pg/initdb" -D "$scratch/data" --username=bizly_operator --auth=trust --no-locale > "$scratch/init.log" 2>&1
+"$pg/pg_ctl" -D "$scratch/data" -l "$scratch/postgres.log" -o "-h 127.0.0.1 -k /tmp -p $port" -w start
+trap '"$pg/pg_ctl" -D "$scratch/data" -m fast -w stop; echo "Disposable cluster files: $scratch"' EXIT
+export DATABASE_CLUSTER_URL="postgresql://bizly_operator@127.0.0.1:$port/postgres"
+export SUPER_ADMIN_EMAIL=admin@example.test SUPER_ADMIN_PASSWORD='LocalParentAdmin!2026' BCRYPT_SALT_ROUNDS=5
+query() { "$pg/psql" "$1" -XAt -v ON_ERROR_STOP=1 -c "$2"; }
+parent="postgresql://bizly_operator@127.0.0.1:$port/bizly"
+npm run db:parent:setup
+npm run db:parent:setup
+npm run db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
+npm run db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
+test "$(query "$parent" "select count(*) from platform_admins where role_code = 'SUPER_ADMIN'")" = 1
+test "$(query "$parent" "select count(*) from plans")" = 1
+test "$(query "$parent" "select to_regclass('public.orders') is null")" = t
+vendor() {
+  npm run db:vendor:provision -- --code "$1" --name "$2" --plan starter --owner-email "$3" \
+    --owner-name 'Sample Owner' --owner-phone '+919876543210' --country IN --timezone Asia/Kolkata --currency INR "${@:4}"
+}
+if vendor alpha 'Alpha Coffee' alpha@example.test; then echo "Expected missing runtime role failure"; exit 1; fi
+test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
+query "$DATABASE_CLUSTER_URL" "create role bizly_app_alpha login; create role bizly_app_bravo login"
+vendor alpha 'Alpha Coffee' alpha@example.test
+vendor alpha 'Alpha Coffee' alpha@example.test
+vendor alpha 'Alpha Coffee' alpha@example.test --upgrade
+vendor bravo 'Bravo Coffee' bravo@example.test
+test "$(query "$parent" "select count(*) from vendors where database_status='ready' and status='pending'")" = 2
+alpha_db=$(query "$parent" "select database_name from vendors where code='alpha'")
+bravo_db=$(query "$parent" "select database_name from vendors where code='bravo'")
+test "$alpha_db" != "$bravo_db"
+alpha="postgresql://bizly_app_alpha@127.0.0.1:$port/$alpha_db"
+bravo="postgresql://bizly_app_bravo@127.0.0.1:$port/$bravo_db"
+test "$(query "$alpha" "select name from business")" = 'Alpha Coffee'
+test "$(query "$bravo" "select name from business")" = 'Bravo Coffee'
+test "$(query "$alpha" "select uuid from users where email='alpha@example.test' and status='invited' and password is null")" = "$(query "$parent" "select uuid from vendor_owners where email='alpha@example.test'")"
+if query "postgresql://bizly_app_alpha@127.0.0.1:$port/$bravo_db" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
+grep -q 'permission denied for database' "$scratch/denied"
+if query "postgresql://bizly_app_alpha@127.0.0.1:$port/bizly" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
+grep -q 'permission denied for database' "$scratch/denied"
+if query "$alpha" "insert into users (role_code) values ('SUPER_ADMIN')" > "$scratch/denied" 2>&1; then exit 1; fi
+grep -q 'bizly_vendor_user_role' "$scratch/denied"
+test "$(query "$alpha" "insert into categories (name) values ('Coffee') returning name" | head -1)" = Coffee
+test "$(query "$bravo" "select count(*) from categories")" = 0
+if vendor charlie 'Duplicate Owner' alpha@example.test; then exit 1; fi
+test "$(query "$parent" "select count(*) from vendors where code='charlie'")" = 0
+echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
+
+BIZLY_TEST_CLUSTER_URL="$DATABASE_CLUSTER_URL" node --import tsx src/db/workflow.integration.ts
+
+DATABASE_URL="$DATABASE_CLUSTER_URL" DATABASE_MIGRATION_URL="$DATABASE_CLUSTER_URL" npm run db:setup
+test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from locations where is_default and is_active")" = 1
+DATABASE_URL="$DATABASE_CLUSTER_URL" JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth

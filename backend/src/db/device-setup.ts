@@ -1,0 +1,107 @@
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { business, categories, menus, pricingRules, products, users } from "../../drizzle/schema.ts";
+import { devices, deviceUsers, locations, stockBalances, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
+import { DatabaseSetupError } from "./database-address.ts";
+import type { TradingDb, TradingTransaction } from "./workflow-connections.ts";
+
+async function requireOwner(tx: TradingTransaction, ownerUuid: string) {
+  const [owner] = await tx.select({ id: users.id }).from(users).where(and(
+    eq(users.uuid, ownerUuid), eq(users.role_code, "VENDOR_OWNER"), eq(users.status, "active"),
+  ));
+  if (!owner) throw new DatabaseSetupError("An active vendor Owner is required.");
+}
+
+export async function registerDevice(db: TradingDb, userUuid: string, locationUuid: string, name: string) {
+  const label = name.trim();
+  if (!label || label.length > 200) throw new DatabaseSetupError("A valid device name is required.");
+  return db.transaction(async (tx) => {
+    const [user] = await tx.select().from(users).where(eq(users.uuid, userUuid));
+    const [location] = await tx.select().from(locations).where(and(
+      eq(locations.uuid, locationUuid), eq(locations.is_active, true),
+    ));
+    if (!user || user.status !== "active" || !location ||
+        (user.role_code !== "VENDOR_OWNER" && !user.locations.some((item) => item.id === locationUuid))) {
+      throw new DatabaseSetupError("Active user and assigned location are required.");
+    }
+    const [device] = await tx.insert(devices).values({
+      name: label, location_id: locationUuid, created_by: userUuid,
+    }).returning();
+    return device!;
+  });
+}
+
+export async function approveDevice(db: TradingDb, ownerUuid: string, deviceUuid: string, userUuids: string[], offlineUntil: Date) {
+  const now = new Date();
+  const uniqueUsers = [...new Set(userUuids)];
+  if (!uniqueUsers.length || !Number.isFinite(offlineUntil.getTime()) || offlineUntil <= now) {
+    throw new DatabaseSetupError("An approved device needs assigned users and a future offline expiry.");
+  }
+  return db.transaction(async (tx) => {
+    await requireOwner(tx, ownerUuid);
+    const [device] = await tx.select().from(devices).where(eq(devices.uuid, deviceUuid)).for("update");
+    if (device?.status !== "pending") throw new DatabaseSetupError("Only pending devices can be approved.");
+    const accounts = await tx.select().from(users).where(and(inArray(users.uuid, uniqueUsers), eq(users.status, "active")));
+    if (accounts.length !== uniqueUsers.length || accounts.some((user) =>
+      user.role_code !== "VENDOR_OWNER" && !user.locations.some((location) => location.id === device.location_id))) {
+      throw new DatabaseSetupError("Assign only active users who can use this location.");
+    }
+    await tx.insert(deviceUsers).values(uniqueUsers.map((userUuid) => ({
+      device_id: deviceUuid, user_id: userUuid, offline_until: offlineUntil, created_by: ownerUuid,
+    })));
+    await tx.update(devices).set({ status: "active", approved_by: ownerUuid, approved_at: now, updated_by: ownerUuid })
+      .where(eq(devices.uuid, deviceUuid));
+  });
+}
+
+export async function createWorkspaceSnapshot(db: TradingDb, ownerUuid: string, locationUuid: string) {
+  return db.transaction(async (tx) => {
+    await requireOwner(tx, ownerUuid);
+    const [location] = await tx.select().from(locations).where(and(
+      eq(locations.uuid, locationUuid), eq(locations.is_active, true),
+    )).for("update");
+    if (!location) throw new DatabaseSetupError("Active location required.");
+    const [latest] = await tx.select({ version: workspaceSnapshots.version }).from(workspaceSnapshots)
+      .where(eq(workspaceSnapshots.location_id, locationUuid)).orderBy(desc(workspaceSnapshots.version)).limit(1);
+    const [settings] = await tx.select({
+      currency_code: business.currency_code, currency_exponent: business.currency_exponent,
+      timezone: business.timezone, negative_stock_policy: business.negative_stock_policy, return_window_days: business.return_window_days,
+      payment_methods: business.payment_methods, receipt_header: business.receipt_header, receipt_footer: business.receipt_footer,
+    }).from(business).where(eq(business.uuid, location.business_id));
+    const catalog = await tx.select({
+      uuid: products.uuid, name: products.name, is_available: products.is_available, price_minor: products.price_minor,
+      track_inventory: products.track_inventory, is_taxable: products.is_taxable, category_refs: products.categories,
+    }).from(products).where(eq(products.is_deleted, false));
+    const activeCategories = await tx.select().from(categories)
+      .where(and(eq(categories.is_deleted, false), eq(categories.is_active, true)));
+    const activeMenus = await tx.select({ uuid: menus.uuid, name: menus.name, items: menus.items }).from(menus)
+      .where(and(eq(menus.is_deleted, false), eq(menus.is_active, true)));
+    const rules = await tx.select().from(pricingRules).where(and(eq(pricingRules.is_deleted, false), eq(pricingRules.is_active, true)));
+    const stock = await tx.select({ product_id: stockBalances.product_id, quantity: stockBalances.quantity })
+      .from(stockBalances).where(eq(stockBalances.location_id, locationUuid));
+    const [snapshot] = await tx.insert(workspaceSnapshots).values({
+      location_id: locationUuid, version: (latest?.version ?? 0) + 1, created_by: ownerUuid,
+      payload: { settings, products: catalog, categories: activeCategories, menus: activeMenus, rules, stock },
+    }).returning();
+    return snapshot!;
+  });
+}
+
+export async function confirmDeviceSnapshot(db: TradingDb, deviceUuid: string, userUuid: string, snapshotUuid: string) {
+  return db.transaction(async (tx) => {
+    const [device] = await tx.select().from(devices).where(eq(devices.uuid, deviceUuid)).for("update");
+    const [assignment] = await tx.select().from(deviceUsers).where(and(
+      eq(deviceUsers.device_id, deviceUuid), eq(deviceUsers.user_id, userUuid),
+    ));
+    const [user] = await tx.select({ status: users.status }).from(users).where(eq(users.uuid, userUuid));
+    if (device?.status !== "active" || user?.status !== "active" || !assignment ||
+        assignment.revoked_at || assignment.offline_until <= new Date()) {
+      throw new DatabaseSetupError("This user cannot prepare the device.");
+    }
+    const [snapshot] = await tx.select({ uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version })
+      .from(workspaceSnapshots).where(eq(workspaceSnapshots.location_id, device.location_id))
+      .orderBy(desc(workspaceSnapshots.version)).limit(1);
+    if (snapshot?.uuid !== snapshotUuid) throw new DatabaseSetupError("The device has not acknowledged the current snapshot.");
+    await tx.update(devices).set({ snapshot_id: snapshotUuid, ready_at: new Date(), updated_by: userUuid })
+      .where(eq(devices.id, device.id));
+  });
+}

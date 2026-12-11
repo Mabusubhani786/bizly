@@ -4,8 +4,8 @@ One PostgreSQL cluster hosts two kinds of application database.
 
 | Database | Data it owns | Connection |
 |---|---|---|
-| `bizly` | Vendor and Owner directory, plans, provisioning state, and Super Admin accounts | Platform/operator connection |
-| `bizly_vendor_<vendor UUID without hyphens>` | Business profile, tenant users, sessions, catalog, sales, stock, and tenant audit | Dedicated vendor login `bizly_app_<vendor-code>` |
+| `bizly` | Vendor and Owner directory, Super Admins, plans, activation, subscription payment and lifecycle history | Platform/operator connection |
+| `bizly_vendor_<vendor UUID without hyphens>` | Business, tenant users, devices, catalog, sync receipts, sales, stock, drawers, reports and audit | Dedicated vendor login `bizly_app_<vendor-code>` |
 
 The Owner and Staff of one vendor share its database. The parent directory stores the Owner's email and UUID for discovery. The corresponding tenant account uses that UUID. Credentials for tenant users belong in the tenant database, while the Super Admin credential stays in the parent.
 
@@ -34,7 +34,7 @@ npm run db:vendor:provision -- --code coffee_shop --name "Coffee Shop" --plan st
   --country IN --timezone Asia/Kolkata --currency INR --currency-exponent 2
 ```
 
-The command reserves the vendor and unique Owner email in `bizly`, creates a database from `template0`, applies the trading migrations, and seeds the business profile, default location, Cash label, and invited Owner. It grants access to that vendor's database login and records database readiness. Repeat the same command to retry a failed step. Provisioning leaves the vendor Pending and the owner Invited. The activation email, password activation, and portal-wide tenant routing are subsequent application work. An existing database without this provisioner's ownership marker requires operator review before adoption.
+The command reserves the vendor and unique Owner email in `bizly`, creates a database from `template0`, applies the trading migrations, and seeds the business profile, default location, Cash label, and invited Owner. It grants access to that vendor's database login and records database readiness. Repeat the same command to retry a failed step. Provisioning leaves the vendor Pending and the owner Invited. The database service can issue and redeem a hashed activation token. Delivery and portal routing still need application integration. Pass `--upgrade` with the same vendor registration to apply reviewed trading migrations and refresh grants for a ready database. An existing database without this provisioner's ownership marker requires operator review before adoption.
 
 On hosted Supabase, connect to these databases through PostgreSQL or Supavisor by database name. Supabase Dashboard, Auth and Data API integration stays tied to the default `postgres` database. The commands depend on the cluster role's ability to create databases. [Supavisor FAQ](https://supabase.com/kb/troubleshooting/supavisor-faq-YyP5tI) · [Supabase dashboard visibility](https://supabase.com/kb/troubleshooting/manually-created-databases-are-not-visible-in-the-supabase-dashboard-4415aa).
 
@@ -53,7 +53,13 @@ npm run db:postgres:check
 npm start
 ```
 
-`db:setup` applies migrations and seeds the singleton business, its default location, and any configured accounts. Rerunning it keeps existing passwords and business settings. Use `npm run db:postgres:generate` after editing [schema.ts](./schema.ts), then review the generated SQL before applying it.
+`db:setup` applies migrations and seeds the singleton business, its default location, and any configured accounts. Rerunning it keeps existing passwords and business settings. Use `npm run db:postgres:generate` after editing [schema.ts](./schema.ts) or [workflow-schema.ts](./workflow-schema.ts), then review the generated SQL before applying it.
+
+## Local verification
+
+From `backend/`, run `npm run test:db:workflows` with local PostgreSQL binaries installed. Set `PG_BIN` to their directory if `pg_config --bindir` does not find them. Set `BIZLY_TEST_PORT` if 41092 is occupied. The command initializes a fresh loopback cluster, provisions two vendors, checks isolation and exercises the PRD database workflows. It stops the cluster and prints its temporary directory for inspection. It uses the scratch connection for migrations and fixture writes.
+
+The database entry points resolve the vendor from the parent registry and validate the actual database and login. The caller supplies its secret resolver. Device receipt intake and business application are separate durable operations. The existing HTTP routes and browser checkout still require integration.
 
 The [schema reference](../../SCHEMA.md) lists the application tables. The existing API binds to one trading database per process. Parent migrations are generated with `npm run db:parent:generate` and are separate from the trading migrations. Legacy data requires a separate import and reconciliation before switching a live deployment.
 

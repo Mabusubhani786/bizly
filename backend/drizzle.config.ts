@@ -9,7 +9,7 @@ if (migrationUrl && databaseName(migrationUrl) === PARENT_DATABASE) {
 
 export default defineConfig({
   dialect: "postgresql",
-  schema: "./drizzle/schema.ts",
+  schema: ["./drizzle/schema.ts", "./drizzle/workflow-schema.ts"],
   out: "./drizzle/migrations",
   ...(migrationUrl ? { dbCredentials: { url: migrationUrl } } : {}),
 });
