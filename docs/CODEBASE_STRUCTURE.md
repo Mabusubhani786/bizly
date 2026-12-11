@@ -305,7 +305,7 @@ References are application-level. Embedded `{ _id, name }` values are snapshots,
 
 ### 4.5 Bootstrap and seed
 
-`npm run db:post-install` runs the PostgreSQL cluster installer in `src/db/cluster-post-install.ts`. It bootstraps the Super Admin in `bizly` and creates vendor databases and invited accounts from the fixtures in `backend/drizzle/post-install.sql`.
+`npm run db:post-install` runs the PostgreSQL cluster installer in `src/db/cluster-post-install.ts`. It bootstraps the Super Admin in `bizly` and provisions or migrates the vendors listed in `backend/drizzle/post-install.json`.
 
 ### 4.6 Database commands
 

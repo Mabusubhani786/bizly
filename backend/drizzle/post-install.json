@@ -1,0 +1,40 @@
+{
+  "plan": {
+    "code": "starter",
+    "name": "Starter",
+    "staff_limit": 5,
+    "location_limit": 1
+  },
+  "vendor_defaults": {
+    "country": "IN",
+    "timezone": "Asia/Kolkata",
+    "currency_code": "INR",
+    "currency_exponent": 2
+  },
+  "vendors": [
+    {
+      "business_name": "Roastery Coffee House",
+      "business_description": "A café serving specialty coffee, baked goods, and light meals.",
+      "owner": {
+        "email": "roastery.coffee.house@example.test",
+        "phone": "+919876543211"
+      }
+    },
+    {
+      "business_name": "Chutneys",
+      "business_description": "A restaurant serving South Indian breakfasts, meals, and a variety of house chutneys.",
+      "owner": {
+        "email": "chutneys@example.test",
+        "phone": "+919876543212"
+      }
+    },
+    {
+      "business_name": "MSR Supermarket",
+      "business_description": "A grocery store stocked with fresh produce, pantry staples, and everyday household essentials.",
+      "owner": {
+        "email": "msr.supermarket@example.test",
+        "phone": "+919876543213"
+      }
+    }
+  ]
+}
