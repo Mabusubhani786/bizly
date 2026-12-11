@@ -3,7 +3,8 @@ import {
   bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text,
   timestamp, uniqueIndex, uuid, varchar,
 } from "drizzle-orm/pg-core";
-import { recordFields } from "./record-fields.ts";
+import { auditFields, recordId } from "./record-fields.ts";
+import { roleFields } from "./role-fields.ts";
 
 export type NamedRef = { id: string | number; name: string };
 type BusinessLocation = NamedRef & {
@@ -71,13 +72,14 @@ export const valueType = pgEnum("pricing_value_type", ["percent", "fixed"]);
 export const userStatus = pgEnum("user_status", ["invited", "active", "deactivated"]);
 export const roleCode = pgEnum("role_code", ["SUPER_ADMIN", "VENDOR_OWNER", "VENDOR_STAFF"]);
 
-export const users = pgTable("users", {
-  ...recordFields(),
+export const users = pgTable("user", {
+  id: recordId(),
   name: text("full_name"),
   phone: varchar("phone", { length: 256 }),
   email: varchar({ length: 320 }).unique(),
   password: text(),
   role_code: roleCode().default("VENDOR_STAFF").notNull(),
+  ...roleFields(),
   status: userStatus().default("invited").notNull(),
   must_change_password: boolean().default(true).notNull(),
   discount_limit_bps: integer().default(0).notNull(),
@@ -88,14 +90,15 @@ export const users = pgTable("users", {
   failed_login_count: integer().default(0).notNull(),
   locked_until: timestamp({ withTimezone: true }),
   one_time_token: jsonb().$type<{ purpose: string; hash: string; expires_at: string }>(),
+  ...auditFields(),
 }, (t) => [
   index("users_role_status_idx").on(t.role_code, t.status),
   check("users_discount_limit_check", sql`${t.discount_limit_bps} between 0 and 10000`),
   check("users_discount_max_check", sql`${t.discount_max_minor} >= 0`),
 ]).enableRLS();
 
-export const userAuthTokens = pgTable("user_auth_tokens", {
-  ...recordFields(),
+export const userAuthTokens = pgTable("user_auth_token", {
+  id: recordId(),
   user_id: uuid().notNull().references(() => users.uuid),
   refresh_token_hash: varchar({ length: 128 }).notNull().unique(),
   refresh_expires_at: timestamp({ withTimezone: true }).notNull(),
@@ -104,13 +107,14 @@ export const userAuthTokens = pgTable("user_auth_tokens", {
   rotated_at: timestamp({ withTimezone: true }),
   device_info: varchar({ length: 500 }),
   ip_address: varchar({ length: 45 }),
+  ...auditFields(),
 }, (t) => [
   index("user_auth_tokens_user_revoked_idx").on(t.user_id, t.is_revoked),
   index("user_auth_tokens_expiration_idx").on(t.refresh_expires_at),
 ]).enableRLS();
 
 export const business = pgTable("business", {
-  ...recordFields(),
+  id: recordId(),
   business_key: text().default("business").notNull().unique(),
   organization_code: varchar({ length: 24 }).unique(),
   name: varchar({ length: 200 }).default("Bizly").notNull(),
@@ -132,6 +136,7 @@ export const business = pgTable("business", {
   setup_completed: boolean().default(false).notNull(),
   payment_methods: jsonb().$type<{ label: string; is_active: boolean }[]>().default([]).notNull(),
   locations: jsonb().$type<BusinessLocation[]>().default([]).notNull(),
+  ...auditFields(),
 }, (t) => [
   check("business_singleton_check", sql`${t.business_key} = 'business'`),
   check("business_organization_code_check", sql`${t.organization_code} ~ '^[a-z][a-z0-9_]{2,23}$'`),
@@ -141,21 +146,22 @@ export const business = pgTable("business", {
   check("business_stock_policy_check", sql`${t.negative_stock_policy} in ('block', 'allow')`),
 ]).enableRLS();
 
-export const categories = pgTable("categories", {
-  ...recordFields(),
+export const categories = pgTable("category", {
+  id: recordId(),
   name: varchar({ length: 150 }).notNull(),
   description: varchar({ length: 500 }),
   display_order: integer().default(0).notNull(),
   is_active: boolean().default(true).notNull(),
   is_deleted: boolean().default(false).notNull(),
+  ...auditFields(),
 }, (t) => [
   uniqueIndex("categories_live_name_key").on(t.name).where(sql`not ${t.is_deleted}`),
   index("categories_display_order_idx").on(t.display_order),
   check("categories_display_order_check", sql`${t.display_order} >= 0`),
 ]).enableRLS();
 
-export const products = pgTable("products", {
-  ...recordFields(),
+export const products = pgTable("product", {
+  id: recordId(),
   name: varchar({ length: 200 }).notNull(),
   description: varchar({ length: 1000 }),
   image_url: varchar({ length: 2048 }),
@@ -168,6 +174,7 @@ export const products = pgTable("products", {
   stock: integer().default(0).notNull(),
   low_stock_threshold: integer().default(0).notNull(),
   is_deleted: boolean().default(false).notNull(),
+  ...auditFields(),
 }, (t) => [
   uniqueIndex("products_live_sku_key").on(t.sku).where(sql`not ${t.is_deleted}`),
   index("products_name_idx").on(t.name),
@@ -175,8 +182,8 @@ export const products = pgTable("products", {
   check("products_low_stock_check", sql`${t.low_stock_threshold} >= 0`),
 ]).enableRLS();
 
-export const menus = pgTable("menus", {
-  ...recordFields(),
+export const menus = pgTable("menu", {
+  id: recordId(),
   name: varchar({ length: 150 }).notNull(),
   description: varchar({ length: 500 }),
   is_active: boolean().default(true).notNull(),
@@ -184,12 +191,13 @@ export const menus = pgTable("menus", {
   public_token: text().unique(),
   items: jsonb().$type<{ product_id: string | number; name: string; price_minor: number | null; display_order: number }[]>().default([]).notNull(),
   is_deleted: boolean().default(false).notNull(),
+  ...auditFields(),
 }, (t) => [
   uniqueIndex("menus_live_name_key").on(t.name).where(sql`not ${t.is_deleted}`),
 ]).enableRLS();
 
-export const pricingRules = pgTable("pricing_rules", {
-  ...recordFields(),
+export const pricingRules = pgTable("pricing_rule", {
+  id: recordId(),
   kind: ruleKind().notNull(),
   name: varchar({ length: 150 }).notNull(),
   value_type: valueType().notNull(),
@@ -204,6 +212,7 @@ export const pricingRules = pgTable("pricing_rules", {
   is_auto_apply: boolean().default(false).notNull(),
   version: integer().default(1).notNull(),
   is_deleted: boolean().default(false).notNull(),
+  ...auditFields(),
 }, (t) => [
   uniqueIndex("pricing_rules_live_kind_name_key").on(t.kind, t.name).where(sql`not ${t.is_deleted}`),
   index("pricing_rules_kind_active_idx").on(t.kind, t.is_active),
@@ -212,8 +221,8 @@ export const pricingRules = pgTable("pricing_rules", {
   check("pricing_rules_targets_check", sql`${t.applies_to} in ('all', 'categories', 'products')`),
 ]).enableRLS();
 
-export const orders = pgTable("orders", {
-  ...recordFields(),
+export const orders = pgTable("order", {
+  id: recordId(),
   order_number: text().unique(),
   bill_code: text().unique(),
   idempotency_key: varchar({ length: 128 }).unique(),
@@ -239,6 +248,7 @@ export const orders = pgTable("orders", {
   refund_pending: boolean().default(false).notNull(),
   confirmed_at: timestamp({ withTimezone: true }),
   completed_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
 }, (t) => [
   index("orders_status_confirmed_idx").on(t.status, t.confirmed_at),
   index("orders_location_confirmed_idx").on(sql`(${t.location}->>'id')`, t.confirmed_at),
@@ -246,7 +256,7 @@ export const orders = pgTable("orders", {
 ]).enableRLS();
 
 export const stockLedger = pgTable("stock_ledger", {
-  ...recordFields(),
+  id: recordId(),
   product: jsonb().$type<NamedRef>().notNull(),
   delta: integer().notNull(),
   before: integer().notNull(),
@@ -255,35 +265,39 @@ export const stockLedger = pgTable("stock_ledger", {
   note: varchar({ length: 500 }),
   order_id: uuid().references(() => orders.uuid),
   actor: jsonb().$type<NamedRef>().notNull(),
+  ...auditFields(),
 }, (t) => [
   index("stock_ledger_product_date_idx").on(sql`(${t.product}->>'id')`, t.created_time),
   index("stock_ledger_order_idx").on(t.order_id),
   check("stock_ledger_balance_check", sql`${t.delta} <> 0 and ${t.after} = ${t.before} + ${t.delta}`),
 ]).enableRLS();
 
-export const auditEvents = pgTable("audit_events", {
-  ...recordFields(),
+export const auditEvents = pgTable("audit_event", {
+  id: recordId(),
   actor: jsonb().$type<NamedRef & { role: string }>().notNull(),
   action: text().notNull(),
   entity: jsonb().$type<{ type: string; id: string }>().notNull(),
   before: jsonb(),
   after: jsonb(),
   ip_address: varchar({ length: 45 }),
+  ...auditFields(),
 }, (t) => [index("audit_events_created_time_idx").on(t.created_time)]).enableRLS();
 
-export const notifications = pgTable("notifications", {
-  ...recordFields(),
+export const notifications = pgTable("notification", {
+  id: recordId(),
   user_id: uuid().notNull().references(() => users.uuid),
   type: text().notNull(),
   text: varchar({ length: 300 }).notNull(),
   ref: jsonb().$type<{ kind: string; id: string }>(),
   read_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
 }, (t) => [
   index("notifications_user_read_created_idx").on(t.user_id, t.read_at, t.created_time),
 ]).enableRLS();
 
-export const counters = pgTable("counters", {
-  ...recordFields(),
+export const counters = pgTable("counter", {
+  id: recordId(),
   counter_key: text().notNull().unique(),
   seq: integer().default(0).notNull(),
+  ...auditFields(),
 }).enableRLS();

@@ -1,27 +1,41 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, integer, pgEnum, pgTable, jsonb, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
-import { recordFields } from "../record-fields.ts";
+import { auditFields, recordId } from "../record-fields.ts";
+import { roleFields } from "../role-fields.ts";
 
 export const vendorStatus = pgEnum("vendor_status", ["pending", "active", "suspended", "pending_deletion", "purged"]);
 export const databaseStatus = pgEnum("vendor_database_status", ["pending", "provisioning", "ready", "failed"]);
 
-export const platformAdmins = pgTable("users", {
-  ...recordFields(),
+export const platformSite = pgTable("site", {
+  id: recordId(),
+  code: varchar({ length: 24 }).notNull().unique(),
+  name: varchar({ length: 150 }).notNull(),
+  ...auditFields(),
+}, (t) => [
+  check("site_platform_code_check", sql`${t.code} = 'platform'`),
+]).enableRLS();
+
+export const platformAdmins = pgTable("user", {
+  id: recordId(),
   email: varchar({ length: 320 }).notNull().unique(),
-  password_hash: text().notNull(),
+  password: text().notNull(),
   role_code: text({ enum: ["SUPER_ADMIN"] }).default("SUPER_ADMIN").notNull().unique(),
+  ...roleFields(),
+  site_id: integer().notNull().references(() => platformSite.id),
+  ...auditFields(),
 }, (t) => [
   check("platform_admins_role_check", sql`${t.role_code} = 'SUPER_ADMIN'`),
   check("platform_admins_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),
 ]).enableRLS();
 
-export const plans = pgTable("plans", {
-  ...recordFields(),
+export const plans = pgTable("plan", {
+  id: recordId(),
   code: varchar({ length: 24 }).notNull().unique(),
   name: varchar({ length: 150 }).notNull().unique(),
   staff_limit: integer().notNull(),
   location_limit: integer().notNull(),
   is_active: boolean().default(true).notNull(),
+  ...auditFields(),
 }, (t) => [
   check("plans_staff_limit_check", sql`${t.staff_limit} >= 0`),
   check("plans_location_limit_check", sql`${t.location_limit} >= 1`),
@@ -35,8 +49,8 @@ export type OrganizationDetails = {
   business_description?: string;
 };
 
-export const vendors = pgTable("vendors", {
-  ...recordFields(),
+export const vendors = pgTable("vendor", {
+  id: recordId(),
   organization_code: varchar({ length: 24 }).notNull().unique("vendors_code_unique"),
   business_name: varchar({ length: 200 }).notNull(),
   plan_id: integer().notNull().references(() => plans.id),
@@ -51,6 +65,7 @@ export const vendors = pgTable("vendors", {
   purge_after: timestamp({ withTimezone: true }),
   restore_status: vendorStatus(),
   purged_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
 }, (t) => [
   check("vendors_database_name_check", sql`(
     ${t.database_name} in ('bizly_vendor_' || ${t.organization_code}, 'bizly_vendor_' || replace(${t.uuid}::text, '-', ''))
@@ -79,70 +94,78 @@ export const vendors = pgTable("vendors", {
   ) is true`),
 ]).enableRLS();
 
-export const vendorDatabaseCredentials = pgTable("vendor_database_credentials", {
-  ...recordFields(),
+export const vendorDatabaseCredentials = pgTable("vendor_database_credential", {
+  id: recordId(),
   vendor_id: integer().notNull().unique().references(() => vendors.id),
   password_encrypted: text().notNull(),
+  ...auditFields(),
 }).enableRLS();
 
-export const vendorOwners = pgTable("vendor_owners", {
-  ...recordFields(),
+export const vendorOwners = pgTable("vendor_owner", {
+  id: recordId(),
   vendor_id: integer().notNull().unique().references(() => vendors.id),
   email: varchar({ length: 320 }).notNull().unique(),
   name: varchar({ length: 200 }).notNull(),
   phone: varchar({ length: 32 }).notNull(),
+  ...auditFields(),
 }, (t) => [
   check("vendor_owners_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),
 ]).enableRLS();
 
-export const vendorSites = pgTable("vendor_sites", {
-  ...recordFields(),
+export const vendorSites = pgTable("vendor_site", {
+  id: recordId(),
   vendor_id: integer().notNull().references(() => vendorOwners.vendor_id),
   location_uuid: uuid().notNull(),
   code: varchar({ length: 32 }).notNull(),
   name: varchar({ length: 200 }).notNull(),
   is_default: boolean().notNull(),
   is_active: boolean().notNull(),
+  ...auditFields(),
 }, (t) => [
   uniqueIndex("vendor_sites_location_key").on(t.vendor_id, t.location_uuid),
 ]).enableRLS();
 
-export const ownerActivations = pgTable("owner_activations", {
-  ...recordFields(),
+export const ownerActivations = pgTable("owner_activation", {
+  id: recordId(),
   owner_id: uuid().notNull().references(() => vendorOwners.uuid),
   token_hash: varchar({ length: 64 }).notNull().unique(),
   expires_at: timestamp({ withTimezone: true }).notNull(),
   consumed_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
 }).enableRLS();
 
-export const subscriptionPayments = pgTable("subscription_payments", {
-  ...recordFields(),
+export const subscriptionPayments = pgTable("subscription_payment", {
+  id: recordId(),
   vendor_id: integer().notNull().references(() => vendors.id),
   plan_id: integer().notNull().references(() => plans.id),
   reference: varchar({ length: 128 }).notNull().unique(),
   amount_minor: bigint({ mode: "number" }).notNull(),
   recorded_at: timestamp({ withTimezone: true }).notNull(),
   expires_at: timestamp({ withTimezone: true }).notNull(),
+  ...auditFields(),
 }, (t) => [check("subscription_payments_amount_check", sql`${t.amount_minor} >= 0`)]).enableRLS();
 
-export const vendorLifecycleEvents = pgTable("vendor_lifecycle_events", {
-  ...recordFields(),
+export const vendorLifecycleEvents = pgTable("vendor_lifecycle_event", {
+  id: recordId(),
   vendor_id: integer().notNull().references(() => vendors.id),
   from_status: vendorStatus().notNull(),
   to_status: vendorStatus().notNull(),
   reason: text().notNull(),
+  ...auditFields(),
 }).enableRLS();
 
-export const purgeReceipts = pgTable("purge_receipts", {
-  ...recordFields(),
+export const purgeReceipts = pgTable("purge_receipt", {
+  id: recordId(),
   vendor_uuid: uuid().notNull().unique(),
   completed_at: timestamp({ withTimezone: true }).notNull(),
+  ...auditFields(),
 }).enableRLS();
 
-export const vendorTemplates = pgTable("vendor_templates", {
-  ...recordFields(),
+export const vendorTemplates = pgTable("vendor_template", {
+  id: recordId(),
   code: varchar({ length: 32 }).notNull(),
   version: integer().notNull(),
   defaults: jsonb().$type<Record<string, unknown>>().notNull(),
   is_active: boolean().default(true).notNull(),
+  ...auditFields(),
 }, (t) => [uniqueIndex("vendor_templates_code_version_key").on(t.code, t.version)]).enableRLS();

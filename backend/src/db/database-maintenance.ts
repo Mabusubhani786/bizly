@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import * as tradingSchema from "../../drizzle/schema.ts";
 import * as workflowSchema from "../../drizzle/workflow-schema.ts";
+import { legacyParentTables, legacyTradingTables } from "../../drizzle/legacy-table-names.ts";
 import { ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, validateVendorCode, withClusterLock } from "./database-address.ts";
 
 type Database = { name: string; owned: boolean; marker: string | null };
@@ -12,6 +13,11 @@ type Organization = { code: string; business: string; database: string };
 type Catalog = Pick<ReturnType<typeof drizzle>, "execute">;
 const tradingTables = Object.values({ ...tradingSchema, ...workflowSchema }).filter((value) => is(value, Table)).map(getTableName);
 const coreTables = Object.values(tradingSchema).filter((value) => is(value, Table)).map(getTableName);
+const tradingLegacyNames = new Map<string, string>(
+  Object.entries(legacyTradingTables).map(([legacy, current]) => [current, legacy]),
+);
+const legacyTradingNames = tradingTables.map((name) => tradingLegacyNames.get(name) ?? name);
+const legacyCoreNames = coreTables.map((name) => tradingLegacyNames.get(name) ?? name);
 
 function isMarked(database: Database) {
   return isManagedDatabaseName(database.name) && database.marker === "bizly-managed:" + database.name;
@@ -31,20 +37,25 @@ async function editDefaultDatabase(connections: ClusterConnections, action: "ins
   const client = connections.connect("postgres");
   try {
     return await drizzle(client).transaction(async (tx) => {
-      const tables = await findTables(tx, tradingTables);
+      const tables = await findTables(tx, [...new Set([...tradingTables, ...legacyTradingNames])]);
       const found = new Set(tables.map((table) => table.name));
+      const current = coreTables.every((table) => found.has(table));
+      const legacy = legacyCoreNames.every((table) => found.has(table));
+      const orderTable = current ? "order" : "orders";
+      const userTable = current ? "user" : "users";
       const [signature] = await tx.execute<{ matches: number }>(sql`
         select count(*)::int as matches from information_schema.columns
         where table_schema = 'public' and (table_name, column_name) in (
           ('business', 'locations'), ('business', 'payment_methods'),
-          ('orders', 'bill_code'), ('users', 'role_code')
+          (${orderTable}, 'bill_code'), (${userTable}, 'role_code')
         )
       `);
-      const verified = signature?.matches === 4 && coreTables.every((table) => found.has(table));
+      const verified = signature?.matches === 4 && current !== legacy;
       if (!verified && action === "clear") {
         throw new DatabaseSetupError("The default database does not contain the expected Bizly trading schema.");
       }
-      const targets = verified ? tables.map((table) => table.name) : [];
+      const layout = current ? tradingTables : legacyTradingNames;
+      const targets = verified ? layout.filter((name) => found.has(name)) : [];
       if (action === "inspect") return targets;
       await tx.execute(sql`set local lock_timeout = '5s'`);
       if (action === "clear") {
@@ -65,7 +76,9 @@ async function editDefaultDatabase(connections: ClusterConnections, action: "ins
 async function clearDatabase(connections: ClusterConnections, name: string) {
   const client = connections.connect(name);
   try {
-    const names = name === PARENT_DATABASE ? Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName) : tradingTables;
+    const names = name === PARENT_DATABASE
+      ? [...Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName), ...Object.keys(legacyParentTables), "platform_admins"]
+      : [...new Set([...tradingTables, ...legacyTradingNames])];
     await drizzle(client).transaction(async (tx) => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
       const tables = await findTables(tx, names);
@@ -81,15 +94,16 @@ async function clearDatabase(connections: ClusterConnections, name: string) {
 async function readOrganizationDirectory(connections: ClusterConnections) {
   const client = connections.connect(PARENT_DATABASE);
   try {
-    const [registry] = await client<{ present: boolean }[]>`
-      select to_regclass('public.vendors') is not null as present
+    const [registry] = await client<{ name: string | null }[]>`
+      select case when to_regclass('public.vendor') is not null then 'vendor'
+        when to_regclass('public.vendors') is not null then 'vendors' end as name
     `;
-    if (!registry?.present) return [];
+    if (!registry?.name) return [];
     return await client<Organization[]>`
       select coalesce(to_jsonb(v)->>'organization_code', to_jsonb(v)->>'code') as code,
         v.business_name as business,
         coalesce(to_jsonb(v)->>'vendor_name', to_jsonb(v)->>'database_name') as database
-      from public.vendors v
+      from public.${client(registry.name)} v
     `;
   } finally {
     await client.end({ timeout: 5 });
@@ -99,12 +113,13 @@ async function readOrganizationDirectory(connections: ClusterConnections) {
 async function disableVendorRouting(connections: ClusterConnections, name: string) {
   const client = connections.connect(PARENT_DATABASE);
   try {
-    const [registry] = await client<{ present: boolean }[]>`
-      select to_regclass('public.vendors') is not null as present
+    const [registry] = await client<{ name: string | null }[]>`
+      select case when to_regclass('public.vendor') is not null then 'vendor'
+        when to_regclass('public.vendors') is not null then 'vendors' end as name
     `;
-    if (!registry?.present) return;
+    if (!registry?.name) return;
     await client`
-      update public.vendors v set database_status = 'failed', updated_by = 'system', updated_time = now()
+      update public.${client(registry.name)} v set database_status = 'failed', updated_by = 'system', updated_time = now()
       where coalesce(to_jsonb(v)->>'vendor_name', to_jsonb(v)->>'database_name') = ${name}
     `;
   } finally {

@@ -19,62 +19,64 @@ npm run db:parent:setup
 npm run db:parent:setup
 npm run db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
 npm run db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
-test "$(query "$parent" "select count(*) from users where role_code = 'SUPER_ADMIN'")" = 1
-test "$(query "$parent" "select count(*) from plans")" = 1
-test "$(query "$parent" "select to_regclass('public.orders') is null")" = t
+test "$(query "$parent" "select count(*) from \"user\" where role_code = 'SUPER_ADMIN'")" = 1
+test "$(query "$parent" "select u.role_id, u.role_name, s.code, length(u.password) from \"user\" u join site s on s.id=u.site_id")" = '1|Super Admin|platform|60'
+test "$(query "$parent" "select count(*) from plan")" = 1
+test "$(query "$parent" "select to_regclass('public.\"order\"') is null")" = t
 vendor() {
   npm run db:vendor:provision -- --name "$1" --plan starter --owner-email "$2" \
     --owner-name 'Sample Owner' --owner-phone '+919876543210' --country IN --timezone Asia/Kolkata --currency INR "${@:3}"
 }
 query "$DATABASE_URL" "create role bizly_app_alpha_coffee nologin"
 if vendor 'Alpha Coffee' alpha@example.test; then echo "Expected unusable runtime role failure"; exit 1; fi
-test "$(query "$parent" "select database_status from vendors where vendor_name='alpha_coffee'")" = failed
+test "$(query "$parent" "select database_status from vendor where vendor_name='alpha_coffee'")" = failed
 query "$DATABASE_URL" "alter role bizly_app_alpha_coffee login password 'LocalAlphaFixture!2026'"
 if vendor 'Alpha Coffee' alpha@example.test; then echo "Expected existing login to require a password"; exit 1; fi
 printf '%s\n' 'LocalAlphaFixture!2026' | vendor 'Alpha Coffee' alpha@example.test --password-stdin
 vendor 'Alpha Coffee' alpha@example.test
 vendor 'Alpha Coffee' alpha@example.test --upgrade
 vendor 'Bravo Coffee' bravo@example.test
-test "$(query "$parent" "select count(*) from vendors where database_status='ready' and status='pending'")" = 2
-test "$(query "$parent" "select count(*) from vendors where organization_details = '{\"country\":\"IN\",\"timezone\":\"Asia/Kolkata\",\"currency_code\":\"INR\",\"currency_exponent\":2}'::jsonb")" = 2
-alpha_db=$(query "$parent" "select vendor_name from vendors where vendor_name='alpha_coffee'")
-bravo_db=$(query "$parent" "select vendor_name from vendors where vendor_name='bravo_coffee'")
+test "$(query "$parent" "select count(*) from vendor where database_status='ready' and status='pending'")" = 2
+test "$(query "$parent" "select count(*) from vendor where organization_details = '{\"country\":\"IN\",\"timezone\":\"Asia/Kolkata\",\"currency_code\":\"INR\",\"currency_exponent\":2}'::jsonb")" = 2
+alpha_db=$(query "$parent" "select vendor_name from vendor where vendor_name='alpha_coffee'")
+bravo_db=$(query "$parent" "select vendor_name from vendor where vendor_name='bravo_coffee'")
 test "$alpha_db" = alpha_coffee
 test "$bravo_db" = bravo_coffee
-test "$(query "$parent" "select count(*) from vendor_database_credentials where password_encrypted <> 'LocalAlphaFixture!2026'")" = 2
+test "$(query "$parent" "select count(*) from vendor_database_credential where password_encrypted <> 'LocalAlphaFixture!2026'")" = 2
 test "$alpha_db" != "$bravo_db"
-test "$(query "$parent" "select count(distinct organization_code) from vendors where organization_code ~ '^[a-z][a-z0-9_]{7}$' and organization_code ~ '[0-9]' and position('_' in organization_code) > 0")" = 2
+test "$(query "$parent" "select count(distinct organization_code) from vendor where organization_code ~ '^[a-z][a-z0-9_]{7}$' and organization_code ~ '[0-9]' and position('_' in organization_code) > 0")" = 2
 alpha="postgresql://bizly_app_alpha_coffee@127.0.0.1:$port/$alpha_db"
 bravo="postgresql://bizly_app_bravo_coffee@127.0.0.1:$port/$bravo_db"
 test "$(query "$alpha" "select name from business")" = 'Alpha Coffee'
 test "$(query "$bravo" "select name from business")" = 'Bravo Coffee'
-test "$(query "$bravo" "select to_regclass('public.platform_admins') is null and to_regclass('public.vendors') is null")" = t
-test "$(query "$alpha" "select organization_code from business")" = "$(query "$parent" "select organization_code from vendors where vendor_name='alpha_coffee'")"
-bravo_code=$(query "$parent" "select organization_code from vendors where vendor_name='bravo_coffee'")
+test "$(query "$bravo" "select to_regclass('public.platform_admins') is null and to_regclass('public.vendor') is null")" = t
+test "$(query "$alpha" "select organization_code from business")" = "$(query "$parent" "select organization_code from vendor where vendor_name='alpha_coffee'")"
+bravo_code=$(query "$parent" "select organization_code from vendor where vendor_name='bravo_coffee'")
 test "$(query "$bravo" "select organization_code from business")" = "$bravo_code"
-test "$(query "$parent" "select count(*) from vendor_sites join vendor_owners using (vendor_id) where is_default and is_active")" = 2
-test "$(query "$parent" "select location_uuid from vendor_sites join vendors on vendors.id=vendor_sites.vendor_id where vendor_name='alpha_coffee'")" = "$(query "$alpha" "select uuid from locations where is_default")"
+test "$(query "$parent" "select count(*) from vendor_site join vendor_owner using (vendor_id) where is_default and is_active")" = 2
+test "$(query "$parent" "select location_uuid from vendor_site join vendor on vendor.id=vendor_site.vendor_id where vendor_name='alpha_coffee'")" = "$(query "$alpha" "select uuid from location where is_default")"
 if query "$alpha" "update business set organization_code='$bravo_code'" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'bizly_vendor_organization_code' "$scratch/denied"
-test "$(query "$alpha" "select uuid from users where email='alpha@example.test' and status='invited' and password is null")" = "$(query "$parent" "select uuid from vendor_owners where email='alpha@example.test'")"
+test "$(query "$alpha" "select uuid from \"user\" where email='alpha@example.test' and status='invited' and password is null")" = "$(query "$parent" "select uuid from vendor_owner where email='alpha@example.test'")"
+test "$(query "$alpha" "select role_id, role_name from \"user\" where role_code='VENDOR_OWNER'")" = '2|Vendor Owner'
 if query "postgresql://bizly_app_alpha_coffee@127.0.0.1:$port/$bravo_db" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'permission denied for database' "$scratch/denied"
 if query "postgresql://bizly_app_alpha_coffee@127.0.0.1:$port/bizly" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'permission denied for database' "$scratch/denied"
-if query "$alpha" "insert into users (role_code) values ('SUPER_ADMIN')" > "$scratch/denied" 2>&1; then exit 1; fi
+if query "$alpha" "insert into \"user\" (role_code) values ('SUPER_ADMIN')" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'bizly_vendor_user_role' "$scratch/denied"
-test "$(query "$alpha" "insert into categories (name) values ('Coffee') returning name" | head -1)" = Coffee
-test "$(query "$bravo" "select count(*) from categories")" = 0
+test "$(query "$alpha" "insert into category (name) values ('Coffee') returning name" | head -1)" = Coffee
+test "$(query "$bravo" "select count(*) from category")" = 0
 if vendor 'Duplicate Owner' alpha@example.test; then exit 1; fi
-test "$(query "$parent" "select count(*) from vendors where vendor_name='duplicate_owner'")" = 0
+test "$(query "$parent" "select count(*) from vendor where vendor_name='duplicate_owner'")" = 0
 echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
 
 BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" node --import tsx src/db/workflow.integration.ts
 
 DATABASE_MIGRATION_URL="$DATABASE_URL" npm run db:setup
-test "$(query "$DATABASE_URL" "select count(*) from locations where is_default and is_active")" = 1
+test "$(query "$DATABASE_URL" "select count(*) from location where is_default and is_active")" = 1
 test "$(query "$DATABASE_URL" "select organization_code is null from business")" = t
-test "$(query "$DATABASE_URL" "select count(*) from users where role_code='SUPER_ADMIN'")" = 0
+test "$(query "$DATABASE_URL" "select count(*) from \"user\" where role_code='SUPER_ADMIN'")" = 0
 JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
 
 maintenance() { npm run "$@"; }
@@ -84,27 +86,27 @@ query "$DATABASE_URL" "create database unrelated_business"
 all_preview=$(maintenance db:drop:all)
 printf '%s\n' "$all_preview" | grep -q 'Database name'
 printf '%s\n' "$all_preview" | grep -q 'Alpha Coffee'
-test "$(query "$parent" "select count(*) from vendors")" = 2
+test "$(query "$parent" "select count(*) from vendor")" = 2
 if maintenance db:drop -- --database "$unmanaged" --confirm "$unmanaged"; then exit 1; fi
 if maintenance db:drop -- --database unrelated_business --confirm unrelated_business --force; then exit 1; fi
 if maintenance db:drop -- --database "$alpha_db" --confirm "$bravo_db"; then exit 1; fi
 if maintenance db:clear -- --database bizly --confirm bizly; then exit 1; fi
-alpha_code=$(query "$parent" "select organization_code from vendors where vendor_name='alpha_coffee'")
+alpha_code=$(query "$parent" "select organization_code from vendor where vendor_name='alpha_coffee'")
 organization_preview=$(maintenance db:clear -- --organization "$alpha_code")
 printf '%s\n' "$organization_preview" | grep -q "$alpha_code"
 printf '%s\n' "$organization_preview" | grep -q "$alpha_db"
 if maintenance db:drop -- --organization "$alpha_code" --confirm "$alpha_db"; then exit 1; fi
 if maintenance db:drop -- --organization "$alpha_code" --database "$alpha_db"; then exit 1; fi
-test "$(query "$alpha" "select count(*) from orders")" -gt 0
+test "$(query "$alpha" "select count(*) from \"order\"")" -gt 0
 alpha_operator="${DATABASE_URL%/*}/$alpha_db"
 migrations=$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")
 query "$alpha_operator" "create table unrelated (id integer); insert into unrelated values (42)"
 maintenance db:clear -- --organization "$alpha_code" --confirm "$alpha_code"
-test "$(query "$alpha" "select count(*) from orders")" = 0
-test "$(query "$alpha" "insert into categories (name) values ('After clear') returning id" | head -1)" = 1
+test "$(query "$alpha" "select count(*) from \"order\"")" = 0
+test "$(query "$alpha" "insert into category (name) values ('After clear') returning id" | head -1)" = 1
 test "$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")" = "$migrations"
 test "$(query "$alpha_operator" "select id from unrelated")" = 42
-test "$(query "$parent" "select database_status from vendors where vendor_name='alpha_coffee'")" = failed
+test "$(query "$parent" "select database_status from vendor where vendor_name='alpha_coffee'")" = failed
 maintenance db:drop -- --organization "$alpha_code" --confirm "$alpha_code"
 test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname='$alpha_db'")" = 0
 test "$(query "$bravo" "select count(*) from business")" = 1
@@ -116,13 +118,13 @@ query "$DATABASE_URL" "create schema auth; create table auth.fixture (id integer
 default_migrations=$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")
 maintenance db:clear -- --database postgres --confirm postgres
 test "$(query "$DATABASE_URL" "select count(*) from business")" = 0
-test "$(query "$DATABASE_URL" "select count(*) from locations")" = 0
+test "$(query "$DATABASE_URL" "select count(*) from location")" = 0
 test "$(query "$DATABASE_URL" "select id from public.unrelated")" = 42
 test "$(query "$DATABASE_URL" "select id from auth.fixture")" = 42
 test "$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")" = "$default_migrations"
 query "$DATABASE_URL" "create view unrelated_business_view as select name from public.business"
 if maintenance db:drop:all -- --confirm all; then exit 1; fi
-test "$(query "$parent" "select count(*) from vendors")" = 2
+test "$(query "$parent" "select count(*) from vendor")" = 2
 test "$(query "$bravo" "select count(*) from business")" = 1
 query "$DATABASE_URL" "drop view unrelated_business_view"
 BIZLY_TEST_PARENT_URL="$parent" BIZLY_TEST_VENDOR_URL="$bravo" node --input-type=module <<'JS'
@@ -157,11 +159,11 @@ try {
 JS
 test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname in ('bizly', '$bravo_db')")" = 0
 test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname in ('postgres', 'template0', 'template1', '$unmanaged', 'unrelated_business')")" = 5
-test "$(query "$DATABASE_URL" "select to_regclass('public.business') is null and to_regclass('public.locations') is null and to_regclass('public.users') is null")" = t
+test "$(query "$DATABASE_URL" "select to_regclass('public.business') is null and to_regclass('public.location') is null and to_regclass('public.\"user\"') is null")" = t
 test "$(query "$DATABASE_URL" "select id from public.unrelated")" = 42
 test "$(query "$DATABASE_URL" "select id from auth.fixture")" = 42
 test "$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")" = "$default_migrations"
 npm run db:parent:setup
 maintenance db:clear -- --database bizly --confirm bizly
-test "$(query "$parent" "select count(*) from users")" = 0
+test "$(query "$parent" "select count(*) from \"user\"")" = 0
 echo 'Verified maintenance preview, confirmation, isolation, data clearing and database removal.'

@@ -57,6 +57,7 @@ export type Permission =
   | `tenant.${(typeof STAFF_PERMISSIONS)[number]}`;
 
 export interface RoleDefinition {
+  readonly role_id: number;
   readonly role_code: RoleCode;
   readonly role_name: string;
   readonly description: string;
@@ -84,6 +85,7 @@ const VENDOR_STAFF_PERMISSIONS = VENDOR_OWNER_PERMISSIONS;
 
 export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
   {
+    role_id: 1,
     role_code: ROLE_SUPER_ADMIN,
     role_name: "Super Admin",
     description:
@@ -92,6 +94,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
     permissions: SUPER_ADMIN_PERMISSIONS,
   },
   {
+    role_id: 2,
     role_code: ROLE_VENDOR_OWNER,
     role_name: "Vendor Owner",
     description:
@@ -100,6 +103,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
     permissions: VENDOR_OWNER_PERMISSIONS,
   },
   {
+    role_id: 3,
     role_code: ROLE_VENDOR_STAFF,
     role_name: "Vendor Staff",
     description:

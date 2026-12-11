@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
+import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
 import { products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, locations, paymentRecords, reconciliationExceptions, reversals, stockBalances, stockMovements } from "../../drizzle/workflow-schema.ts";
@@ -10,7 +11,21 @@ import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, register
 import { cashReview } from "./sync-cash.ts";
 import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
 import { activateVendorOwner, changeVendorStatus, issueOwnerActivation } from "./vendor-lifecycle.ts";
-import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
+import { connectParent, tradingSchema, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
+
+async function assertPhysicalLayout(db: Pick<ParentDb, "execute">, schema: Record<string, unknown>) {
+  const rows = await db.execute<{ table_name: string; column_name: string }>(sql`
+    select c.relname::text as table_name, a.attname::text as column_name
+    from pg_attribute a join pg_class c on c.oid = a.attrelid
+    where c.relnamespace = 'public'::regnamespace and a.attnum > 0 and not a.attisdropped
+    order by c.relname, a.attnum
+  `);
+  for (const table of Object.values(schema).filter((value) => is(value, Table))) {
+    const name = getTableName(table);
+    assert.deepEqual(rows.filter((row) => row.table_name === name).map((row) => row.column_name),
+      Object.values(getTableColumns(table)).map((column) => column.name), name + " physical column order");
+  }
+}
 
 const testUrl = new URL(process.env.BIZLY_TEST_CLUSTER_URL ?? "postgresql://unconfigured.invalid/postgres");
 assert.equal(testUrl.hostname, "127.0.0.1", "Use a disposable local fixture cluster with alpha and bravo vendors.");
@@ -23,6 +38,7 @@ const url = (name: string, role?: string) => {
 const parent = connectParent(url("bizly"));
 try {
   const db = parent.db;
+  await assertPhysicalLayout(db, parentSchema);
   const [vendor] = await db.select().from(vendors).where(eq(vendors.database_name, "alpha_coffee"));
   const [bravo] = await db.select().from(vendors).where(eq(vendors.database_name, "bravo_coffee"));
   assert.ok(vendor && bravo && vendor.status === "pending");
@@ -40,6 +56,7 @@ try {
   await assert.rejects(activateVendorOwner(db, token, password, credentials), /Activation link/);
 
   const { location, product, staff } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    await assertPhysicalLayout(tenant, tradingSchema);
     const [location] = await tenant.select().from(locations).where(eq(locations.is_default, true));
     assert.ok(location);
     const [product] = await tenant.insert(products).values({ name: "Coffee", price_minor: 100, track_inventory: true })

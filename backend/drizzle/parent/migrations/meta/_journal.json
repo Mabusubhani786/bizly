@@ -50,6 +50,13 @@
       "when": 1796983501590,
       "tag": "0006_vendor_names_and_parent_users",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796986764451,
+      "tag": "0007_singular_tables_and_role_fields",
+      "breakpoints": true
     }
   ]
 }

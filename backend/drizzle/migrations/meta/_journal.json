@@ -43,6 +43,13 @@
       "when": 1796982341045,
       "tag": "0005_business_description",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796986764446,
+      "tag": "0006_singular_tables_and_role_fields",
+      "breakpoints": true
     }
   ]
 }

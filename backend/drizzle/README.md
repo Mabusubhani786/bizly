@@ -21,11 +21,11 @@ npm run db:post-install
 
 [post-install.json](./post-install.json) defines the starter plan, shared setup defaults, and the vendors to provision or migrate. Edit its `vendors` array to choose the targets. Each entry has a business name, optional description, and Owner email and phone. Override the shared regional defaults with an entry's `organization_details`, or supply its existing `organization_code` when an earlier installation used a different database name. The installer validates the complete JSON before changing any database, then runs the parent and trading Drizzle SQL migrations for the listed targets. Existing vendors outside the list are skipped.
 
-Roastery Coffee House, Chutneys, and MSR Supermarket each get an invited Vendor Owner and Vendor Staff account in their own database. Staff start with no optional permissions, a zero discount limit, and revenue visibility off. `bizly.public.users` holds the single Super Admin account. Vendor accounts use the PRD roles in their own databases. The installer prints each organization code, database name, and runtime role. The operator needs `CREATEDB` and permission to create missing login roles. Rerunning preserves existing passwords and permissions.
+Roastery Coffee House, Chutneys, and MSR Supermarket each get an invited Vendor Owner and Vendor Staff account in their own database. Staff start with no optional permissions, a zero discount limit, and revenue visibility off. `bizly.public.user` holds the single Super Admin account. Vendor accounts use the PRD roles in their own databases. The installer prints each organization code, database name, and runtime role. The operator needs `CREATEDB` and permission to create missing login roles. Rerunning preserves existing passwords and permissions.
 
-The registry's `vendor_name` is the PostgreSQL database name. New names use lowercase words separated by underscores, such as `roastery_coffee_house`. Provisioning generates a separate unique eight-character `organization_code` with lowercase letters, digits, and at least one underscore. The migration preserves existing database names and codes. The parent stores Owner contacts in `vendor_owners` and the encrypted database password in `vendor_database_credentials`. Listing and provisioning commands print no passwords.
+The registry's `vendor_name` is the PostgreSQL database name. New names use lowercase words separated by underscores, such as `roastery_coffee_house`. Provisioning generates a separate unique eight-character `organization_code` with lowercase letters, digits, and at least one underscore. The migration preserves existing database names and codes. The parent stores Owner contacts in `vendor_owner` and the encrypted database password in `vendor_database_credential`. Listing and provisioning commands print no passwords.
 
-`bizly.public.vendor_sites` holds the site directory linked to the vendor's Owner record. It stores the tenant location UUID, site code, name, and status. Detailed location and user records stay in the vendor database. Provisioning and upgrades refresh the parent site directory from the vendor's normalized locations.
+`bizly.public.vendor_site` holds the site directory linked to the vendor's Owner record. It stores the tenant location UUID, site code, name, and status. Detailed location and user records stay in the vendor database. Provisioning and upgrades refresh the parent site directory from the vendor's normalized locations.
 
 Run `npm run db:vendor:list` from `backend/` to see each vendor's database name, organization code, database status, and runtime role. Provisioning copies the parent code to `public.business.organization_code` in the vendor database and enforces the match. Re-run provisioning with `--upgrade` to backfill an existing managed vendor. Use `--code` to look up a vendor whose existing database name differs from the current naming convention. Standalone trading databases can leave the field empty.
 
@@ -34,6 +34,8 @@ The parent keeps the vendor name, routing, plan, lifecycle, and a compact `organ
 The post-install file includes a description for each demo vendor. For an individual vendor, pass `--business-description` to seed `public.business.business_description` from the parent defaults. Use `--upgrade` for an existing vendor. The business settings API can edit the vendor's description, and provisioning preserves any description already present.
 
 Run the parent setup and register an explicit plan from `backend/`. Optional `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` bootstrap the platform account.
+
+Parent setup and vendor provisioning apply [the physical column layout](./reorder-columns.sql) after the Drizzle migrations. Tables already in order are skipped. Reordering an existing layout copies rows while holding exclusive locks. Run it with trading clients disconnected. Unexpected external dependencies stop the reorder and roll back that database's table changes. Each database is handled separately.
 
 ```sh
 npm run db:parent:setup
@@ -107,7 +109,7 @@ npm run db:drop -- --organization "$organization" --confirm "$organization"
 
 If active clients block a confirmed drop, disconnect them or run `npm run db:drop:all -- --confirm all --force`. PostgreSQL attempts to terminate sessions on the listed Bizly databases, which rolls back their open transactions. A connection the operator cannot terminate can still block the drop.
 
-Find the exact vendor database name in the vendor provisioning output or in `bizly.public.vendors.vendor_name`. Drop commands require the Bizly provisioner's ownership marker and exclude PostgreSQL's default and template databases. The parent `bizly` database can be dropped or cleared individually after all managed vendor databases are removed.
+Find the exact vendor database name in the vendor provisioning output or in `bizly.public.vendor.vendor_name`. Drop commands require the Bizly provisioner's ownership marker and exclude PostgreSQL's default and template databases. The parent `bizly` database can be dropped or cleared individually after all managed vendor databases are removed.
 
 If Bizly was installed in the default `postgres` database, run `npm run db:clear -- --database postgres` to preview the application tables. Append `--confirm postgres` to clear their rows and reset IDs. The command checks for the Bizly trading schema and preserves the database, unrelated tables, and Supabase-managed schemas.
 

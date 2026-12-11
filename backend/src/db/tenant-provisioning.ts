@@ -8,6 +8,7 @@ import type { ReservedSql } from "postgres";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import * as coreSchema from "../../drizzle/schema.ts";
 import * as workflowSchema from "../../drizzle/workflow-schema.ts";
+import { legacyParentTables } from "../../drizzle/legacy-table-names.ts";
 const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
 import { getRoleDefinition, ROLE_SUPER_ADMIN, ROLE_VENDOR_OWNER, ROLE_VENDOR_STAFF } from "../modules/role.definitions.ts";
@@ -15,8 +16,9 @@ import {
   ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
 } from "./database-address.ts";
 import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, vendorCredentialKey } from "./vendor-credentials.ts";
+import { applyColumnLayout } from "./column-layout.ts";
 
-const { platformAdmins, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials } = parentSchema;
+const { platformAdmins, platformSite, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials } = parentSchema;
 type Parent = ReturnType<typeof openParent>;
 type Vendor = typeof vendors.$inferSelect;
 type Plan = Pick<typeof plans.$inferInsert, "code" | "name" | "staff_limit" | "location_limit">;
@@ -81,22 +83,28 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
       const [schema] = await client<{ unrelated: boolean }[]>`
         select exists (
           select 1 from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'
-            and not (table_name = any(${["platform_admins", ...Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName)]}))
+            and not (table_name = any(${["platform_admins", ...Object.keys(legacyParentTables), ...Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName)]}))
         ) as unrelated
       `;
       if (schema?.unrelated) throw new DatabaseSetupError("The bizly database contains unrelated application tables.");
       await migrate(db, { migrationsFolder: fileURLToPath(parentMigrations) });
-      if (admin) {
-        const [existing] = await db.select({ email: platformAdmins.email }).from(platformAdmins);
+      await applyColumnLayout(client, parentSchema);
+      await db.transaction(async (tx) => {
+        await tx.insert(platformSite).values({ code: "platform", name: "Bizly Platform" })
+          .onConflictDoNothing({ target: platformSite.code });
+        if (!admin) return;
+        const [existing] = await tx.select({ email: platformAdmins.email }).from(platformAdmins);
         if (existing && existing.email !== admin.email) {
           throw new DatabaseSetupError("The parent database already has a Super Admin with a different email.");
         }
         if (!existing) {
-          await db.insert(platformAdmins).values({
-            email: admin.email, password_hash: await hashPassword(admin.password), role_code: ROLE_SUPER_ADMIN,
+          const [site] = await tx.select({ id: platformSite.id }).from(platformSite).where(eq(platformSite.code, "platform"));
+          if (!site) throw new DatabaseSetupError("The Super Admin site is unavailable.");
+          await tx.insert(platformAdmins).values({
+            email: admin.email, password: await hashPassword(admin.password), role_code: ROLE_SUPER_ADMIN, site_id: site.id,
           }).onConflictDoNothing({ target: platformAdmins.role_code });
         }
-      }
+      });
     } finally {
       await client.end({ timeout: 5 });
     }
@@ -252,6 +260,7 @@ async function migrateVendor(
   const db = drizzle(sql, { schema: tenantSchema });
   try {
     await migrate(db, { migrationsFolder: fileURLToPath(tenantMigrations) });
+    await applyColumnLayout(sql, tenantSchema);
     const { business, users, locations } = tenantSchema;
     const { country, timezone, currency_code, currency_exponent, business_description } = vendor.organization_details;
     return await db.transaction(async (tx) => {
@@ -320,15 +329,17 @@ async function migrateVendor(
         ) as command
       `);
       await tx.execute(statement.raw(identityConstraint!.command));
-      await tx.execute(statement`alter table public.users drop constraint if exists bizly_vendor_user_role`);
-      await tx.execute(statement`alter table public.users add constraint bizly_vendor_user_role
+      await tx.execute(statement`alter table public."user" drop constraint if exists bizly_vendor_user_role`);
+      await tx.execute(statement`alter table public."user" add constraint bizly_vendor_user_role
         check (role_code in ('VENDOR_OWNER', 'VENDOR_STAFF'))`);
       await tx.execute(statement`revoke all on schema public from public`);
       await tx.execute(statement`grant usage on schema public to ${statement.identifier(vendor.runtime_role)}`);
       await tx.execute(statement`grant usage, select on all sequences in schema public to ${statement.identifier(vendor.runtime_role)}`);
       const tables = Object.values(tenantSchema).filter((value) => is(value, Table)).map(getTableName);
-      const appendOnly = new Set(["stock_ledger", "audit_events", "stock_movements", "payment_records",
-        "cash_movements", "receipt_orders", "workspace_snapshots"]);
+      const appendOnly = new Set<string>([
+        tenantSchema.stockLedger, tenantSchema.auditEvents, tenantSchema.stockMovements, tenantSchema.paymentRecords,
+        tenantSchema.cashMovements, tenantSchema.receiptOrders, tenantSchema.workspaceSnapshots,
+      ].map(getTableName));
 
       for (const table of tables) {
         const target = statement.identifier(table);
@@ -340,7 +351,7 @@ async function migrateVendor(
         if (!appendOnly.has(table)) {
           await tx.execute(statement`grant update on table public.${target} to ${role}`);
         }
-        if (table === "orders") await tx.execute(statement`grant delete on table public.${target} to ${role}`);
+        if (table === getTableName(tenantSchema.orders)) await tx.execute(statement`grant delete on table public.${target} to ${role}`);
       }
       return tx.select({
         location_uuid: locations.uuid, code: locations.code, name: locations.name,
