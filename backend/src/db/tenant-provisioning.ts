@@ -90,6 +90,14 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
       await migrate(db, { migrationsFolder: fileURLToPath(parentMigrations) });
       await applyColumnLayout(client, parentSchema);
       await db.transaction(async (tx) => {
+        const missingUrls = await tx.select({
+          id: vendorDatabaseCredentials.id, database: vendors.database_name, role: vendors.runtime_role,
+        }).from(vendorDatabaseCredentials).innerJoin(vendors, eq(vendorDatabaseCredentials.vendor_id, vendors.id))
+          .where(isNull(vendorDatabaseCredentials.connection_url));
+        for (const { id, database, role } of missingUrls) {
+          await tx.update(vendorDatabaseCredentials).set({ connection_url: connections.vendorConnectionUrl(database, role) })
+            .where(and(eq(vendorDatabaseCredentials.id, id), isNull(vendorDatabaseCredentials.connection_url)));
+        }
         await tx.insert(platformSite).values({ code: "platform", name: "Bizly Platform" })
           .onConflictDoNothing({ target: platformSite.code });
         if (!admin) return;
@@ -202,7 +210,7 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration, datab
 }
 
 async function prepareRuntimeLogin(
-  sql: ReservedSql, db: Parent["db"], vendor: Vendor, key: Buffer, existingPassword?: string,
+  sql: ReservedSql, db: Parent["db"], vendor: Vendor, connectionUrl: string, key: Buffer, existingPassword?: string,
 ) {
   const role = vendor.runtime_role;
   const [result] = await sql<{ usable: boolean }[]>`
@@ -225,7 +233,7 @@ async function prepareRuntimeLogin(
   if (!result) {
     if (!stored) {
       await db.insert(vendorDatabaseCredentials).values({
-        vendor_id: vendor.id, password_encrypted: encryptVendorPassword(password, vendor.uuid, key),
+        vendor_id: vendor.id, connection_url: connectionUrl, password_encrypted: encryptVendorPassword(password, vendor.uuid, key),
       });
     }
     const [ddl] = await sql<{ command: string }[]>`
@@ -379,8 +387,9 @@ export async function provisionVendor(connections: ClusterConnections, input: Ve
       if (vendor.database_status === "ready" && !upgrade) return vendor;
       let provisioning = false;
       try {
+        const connectionUrl = connections.vendorConnectionUrl(vendor.database_name, vendor.runtime_role);
         const key = vendorCredentialKey();
-        const login = await prepareRuntimeLogin(cluster, db, vendor, key, input.existingDatabasePassword);
+        const login = await prepareRuntimeLogin(cluster, db, vendor, connectionUrl, key, input.existingDatabasePassword);
         await db.update(vendors).set({ database_status: "provisioning" }).where(eq(vendors.id, vendor.id));
         provisioning = true;
         await ensureDatabase(cluster, vendor.database_name);
@@ -390,8 +399,11 @@ export async function provisionVendor(connections: ClusterConnections, input: Ve
         const [ready] = await db.transaction(async (tx) => {
           if (login.adopt) {
             await tx.insert(vendorDatabaseCredentials).values({
-              vendor_id: vendor.id, password_encrypted: encryptVendorPassword(login.password, vendor.uuid, key),
+              vendor_id: vendor.id, connection_url: connectionUrl, password_encrypted: encryptVendorPassword(login.password, vendor.uuid, key),
             });
+          } else {
+            await tx.update(vendorDatabaseCredentials).set({ connection_url: connectionUrl })
+              .where(eq(vendorDatabaseCredentials.vendor_id, vendor.id));
           }
           await tx.delete(vendorSites).where(and(
             eq(vendorSites.vendor_id, vendor.id),

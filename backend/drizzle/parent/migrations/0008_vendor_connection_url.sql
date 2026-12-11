@@ -1,0 +1,1 @@
+ALTER TABLE "vendor_database_credential" ADD COLUMN "connection_url" text;

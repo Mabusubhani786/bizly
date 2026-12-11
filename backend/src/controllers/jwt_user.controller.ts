@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, eq, gt } from "drizzle-orm";
-import { db } from "../../drizzle/index.ts";
+import { currentOrganizationCode, getTradingDatabase } from "../../drizzle/index.ts";
 import { userAuthTokens, users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, isUuid } from "@/helper/rest.controller.ts";
 import { publicUser } from "./user.controller.ts";
@@ -45,11 +45,16 @@ export interface JwtUserRevokeRequestBody {
 
 const findUser = async (id: string) => {
   if (!isUuid(id)) return undefined;
-  const [user] = await db.select().from(users).where(eq(users.uuid, id)).limit(1);
+  const [user] = await getTradingDatabase().select().from(users).where(eq(users.uuid, id)).limit(1);
   return user;
 };
 
 const trimmed = (value: unknown) => typeof value === "string" ? value.trim() : "";
+
+const organizationClaim = () => {
+  const code = currentOrganizationCode();
+  return code ? { organization_code: code } : {};
+};
 
 const getErrorMessage = (error: unknown): string => {
   if (error instanceof Error && typeof error.message === "string") {
@@ -104,7 +109,7 @@ class JwtUserController {
         );
       }
 
-      const [user] = await db.select().from(users)
+      const [user] = await getTradingDatabase().select().from(users)
         .where(and(eq(users.status, "active"), eq(users.email, identifier))).limit(1);
 
       if (!user || !user.email || typeof user.password !== "string") {
@@ -128,11 +133,13 @@ class JwtUserController {
       const userId = String(user.uuid);
 
       const accessToken = generateAccessToken({
+        ...organizationClaim(),
         sub: userId,
         email: user.email,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
+        ...organizationClaim(),
         sub: userId,
         email: user.email,
       });
@@ -140,7 +147,7 @@ class JwtUserController {
       const deviceInfo = String(request.headers["user-agent"] ?? "");
       const ipAddress = request.ip;
 
-      await db.insert(userAuthTokens).values({
+      await getTradingDatabase().insert(userAuthTokens).values({
         user_id: user.uuid,
         created_by: user.uuid,
         updated_by: user.uuid,
@@ -206,7 +213,7 @@ class JwtUserController {
       }
 
       const oldHash = hashToken(refreshTokenValue);
-      const [tokenRecord] = await db.select().from(userAuthTokens).where(and(
+      const [tokenRecord] = await getTradingDatabase().select().from(userAuthTokens).where(and(
         eq(userAuthTokens.refresh_token_hash, oldHash),
         eq(userAuthTokens.user_id, claims.sub),
         eq(userAuthTokens.is_revoked, false),
@@ -219,7 +226,7 @@ class JwtUserController {
       }
 
       if (new Date(tokenRecord.refresh_expires_at).getTime() <= Date.now()) {
-        await db.update(userAuthTokens).set({ is_revoked: true, revoked_at: new Date(), updated_by: claims.sub })
+        await getTradingDatabase().update(userAuthTokens).set({ is_revoked: true, revoked_at: new Date(), updated_by: claims.sub })
           .where(and(eq(userAuthTokens.id, tokenRecord.id), eq(userAuthTokens.refresh_token_hash, oldHash)));
 
         return reply.code(401).send(
@@ -237,17 +244,19 @@ class JwtUserController {
       const userSnapshot = publicUser(user);
 
       const accessToken = generateAccessToken({
+        ...organizationClaim(),
         sub: String(user.uuid),
         email: user.email,
         user_data: userSnapshot,
       });
       const refreshToken = generateRefreshToken({
+        ...organizationClaim(),
         sub: String(user.uuid),
         email: user.email,
       });
 
       // Compare against the previous hash so simultaneous refreshes cannot both rotate it.
-      const rotated = await db.update(userAuthTokens).set({
+      const rotated = await getTradingDatabase().update(userAuthTokens).set({
         refresh_token_hash: hashToken(refreshToken.token),
         refresh_expires_at: refreshToken.expiresAt,
         rotated_at: new Date(),
@@ -297,7 +306,7 @@ class JwtUserController {
 
     // A signature can be valid while the session has been revoked, so the
     // store still has to be consulted.
-    const [active] = await db.select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
+    const [active] = await getTradingDatabase().select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
       eq(userAuthTokens.user_id, claims.sub),
       eq(userAuthTokens.is_revoked, false),
       gt(userAuthTokens.refresh_expires_at, new Date()),
@@ -357,7 +366,7 @@ class JwtUserController {
       }
 
       const refreshTokenValue = trimmed(request.body?.refresh_token);
-      const result = await db.update(userAuthTokens).set({
+      const result = await getTradingDatabase().update(userAuthTokens).set({
         is_revoked: true,
         revoked_at: new Date(),
         updated_by: claims.sub,

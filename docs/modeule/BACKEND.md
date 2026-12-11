@@ -2,6 +2,8 @@
 
 The connected Fastify API uses Drizzle and Supabase Postgres. The current source expects the prepared identity and audit migration. See the review baseline before treating the previous connected smoke results as current runtime evidence.
 
+In registry mode the backend maintains connections for the ready vendors in `bizly`. Sign-in selects an organization by code. Protected routes and token rotation use the organization in the verified token. The API checks the vendor's live status before accessing its trading database. [Organization connection service](../../backend/src/db/organization-connections.ts) · [Connection setup](../../backend/drizzle/README.md#check-organization-connections)
+
 Start with the [flow index](./README.md). Use the [pending tracker](../TASK_PENDING.md) for backlog IDs and the [review baseline](./README.md#review-baseline) for verification limits. Check off work when the corresponding behavior is verified. PRD acceptance also requires the linked layers.
 
 ## M1 Platform administration

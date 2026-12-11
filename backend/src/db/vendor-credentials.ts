@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { vendorDatabaseCredentials, vendors } from "../../drizzle/parent/schema.ts";
 import { ClusterConnections, DatabaseSetupError } from "./database-address.ts";
 import type { ParentDb } from "./workflow-connections.ts";
@@ -49,7 +49,11 @@ export function postgresPasswordVerifier(password: string) {
 /** Use this resolver with withVendorDatabase. Never return its URL from an API response. */
 export function storedVendorConnection(parent: Pick<ParentDb, "select">, connections: ClusterConnections) {
   return async (target: { uuid: string; database_name: string; runtime_role: string }) => {
-    const [credential] = await parent.select({ encrypted: vendorDatabaseCredentials.password_encrypted })
+    const [credential] = await parent.select({
+      encrypted: vendorDatabaseCredentials.password_encrypted,
+      // An older parent database returns null until its URL column is added and backfilled.
+      connectionUrl: sql<string | null>`to_jsonb(${vendorDatabaseCredentials})->>'connection_url'`,
+    })
       .from(vendorDatabaseCredentials).innerJoin(vendors, eq(vendorDatabaseCredentials.vendor_id, vendors.id))
       .where(and(
         eq(vendors.uuid, target.uuid), eq(vendors.database_name, target.database_name),
@@ -57,6 +61,6 @@ export function storedVendorConnection(parent: Pick<ParentDb, "select">, connect
       ));
     if (!credential) throw new DatabaseSetupError("This vendor database has no stored credential.");
     const password = decryptVendorPassword(credential.encrypted, target.uuid, vendorCredentialKey());
-    return connections.vendorUrl(target.database_name, target.runtime_role, password);
+    return connections.vendorUrl(target.database_name, target.runtime_role, password, credential.connectionUrl);
   };
 }

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fastify from "fastify";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { products, orders, users } from "../../drizzle/schema.ts";
+import { business, products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { cashReview } from "./sync-cash.ts";
 import { findVendorReceipt } from "./receipt-lookup.ts";
+import { ClusterConnections } from "./database-address.ts";
+import { connectOrganizationDatabases } from "./organization-connections.ts";
 import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
 import { activateVendorOwner, changeVendorStatus, issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { connectParent, tradingSchema, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
@@ -43,6 +46,22 @@ try {
   const [vendor] = await db.select().from(vendors).where(eq(vendors.database_name, "alpha_coffee"));
   const [bravo] = await db.select().from(vendors).where(eq(vendors.database_name, "bravo_coffee"));
   assert.ok(vendor && bravo && vendor.status === "pending");
+  const organizationDatabases = connectOrganizationDatabases(new ClusterConnections(testUrl.toString()));
+  try {
+    const profiles = await Promise.all([vendor, bravo].map((entry) =>
+      organizationDatabases.withOrganization(entry.organization_code, async (tenant) => {
+        const [profile] = await tenant.select({ code: business.organization_code }).from(business);
+        return profile?.code;
+      })));
+    assert.deepEqual(profiles, [vendor.organization_code, bravo.organization_code]);
+    const results = [];
+    for await (const entry of organizationDatabases.checkConnections()) results.push(entry);
+    assert.deepEqual(results.map(({ databaseName, connection }) => [databaseName, connection]).sort(),
+      [["alpha_coffee", "ok"], ["bravo_coffee", "ok"]]);
+    await assert.rejects(organizationDatabases.withOrganization("unknown_org", async () => true), /unavailable/);
+  } finally {
+    await organizationDatabases.close();
+  }
   const [owner] = await db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, vendor.id));
   const [admin] = await db.select().from(platformAdmins).where(eq(platformAdmins.email, "admin@example.test"));
   assert.ok(owner && admin);
@@ -55,6 +74,55 @@ try {
   const password = await hashPassword("local-fixture-only");
   await activateVendorOwner(db, token, password, credentials);
   await assert.rejects(activateVendorOwner(db, token, password, credentials), /Activation link/);
+
+  const [bravoOwner] = await db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, bravo.id));
+  assert.ok(bravoOwner);
+  const bravoToken = randomUUID();
+  await issueOwnerActivation(db, admin.uuid, bravoOwner.uuid, hashToken(bravoToken));
+  await activateVendorOwner(db, bravoToken, password, credentials);
+
+  process.env.JWT_SECRET = "disposable-db-organization-fixture";
+  process.env.BIZLY_DATABASE_MODE = "registry";
+  const { initializeTradingDatabase } = await import("../../drizzle/index.ts");
+  const { default: registerRoutes } = await import("../router/index.ts");
+  const api = fastify();
+  const apiDatabases = await initializeTradingDatabase();
+  try {
+    assert.equal(apiDatabases.results.filter((result) => result.connected).length, 2);
+    await registerRoutes(api);
+    const missingOrganization = await api.inject({
+      method: "POST", url: "/api/v1/auth/sign-in", payload: { email: owner.email, password: "local-fixture-only" },
+    });
+    assert.equal(missingOrganization.statusCode, 400);
+    const signIn = (organizationCode: string, email: string) => api.inject({
+      method: "POST", url: "/api/v1/auth/sign-in",
+      payload: { organization_code: organizationCode, email, password: "local-fixture-only" },
+    });
+    const [alphaLogin, bravoLogin] = await Promise.all([
+      signIn(vendor.organization_code, owner.email), signIn(bravo.organization_code, bravoOwner.email),
+    ]);
+    assert.equal(alphaLogin.statusCode, 200, alphaLogin.body);
+    assert.equal(bravoLogin.statusCode, 200, bravoLogin.body);
+    assert.equal((await signIn(bravo.organization_code, owner.email)).statusCode, 401);
+    const [alphaSession] = alphaLogin.json().data;
+    const [bravoSession] = bravoLogin.json().data;
+    const profile = (token: string, hint?: string) => api.inject({
+      url: "/api/v1/business",
+      headers: { authorization: `Bearer ${token}`, ...(hint ? { "x-organization-code": hint } : {}) },
+    });
+    const [alphaProfile, bravoProfile] = await Promise.all([
+      profile(alphaSession.access_token), profile(bravoSession.access_token),
+    ]);
+    assert.equal(alphaProfile.json().data[0].organization_code, vendor.organization_code);
+    assert.equal(bravoProfile.json().data[0].organization_code, bravo.organization_code);
+    assert.equal((await profile(alphaSession.access_token, bravo.organization_code)).statusCode, 403);
+    const rotated = await api.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refresh_token: bravoSession.refresh_token } });
+    assert.equal(rotated.statusCode, 200, rotated.body);
+    assert.equal((await profile(rotated.json().data[0].access_token)).json().data[0].organization_code, bravo.organization_code);
+  } finally {
+    await api.close();
+    await apiDatabases.close();
+  }
 
   const { location, product, staff } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
     await assertPhysicalLayout(tenant, tradingSchema);
@@ -92,10 +160,10 @@ try {
     reference, sequence, version: 1, occurredAt: new Date(base + time * 1000).toISOString(), kind, payload,
   });
   const receive = (binding: typeof ownerTill, record: ReturnType<typeof event>) => receiveVendorReceipt(db, vendor.uuid, credentials, binding, record);
-  const process = (binding: typeof ownerTill) => processVendorReceipt(db, vendor.uuid, credentials, binding.deviceUuid);
+  const processReceipt = (binding: typeof ownerTill) => processVendorReceipt(db, vendor.uuid, credentials, binding.deviceUuid);
   async function upload(binding: typeof ownerTill, record: ReturnType<typeof event>) {
     assert.equal((await receive(binding, record)).status, "received");
-    assert.equal((await process(binding))?.status, "applied", record.reference);
+    assert.equal((await processReceipt(binding))?.status, "applied", record.reference);
   }
   const sale = (number: string, qty: number) => ({
     orderUuid: randomUUID(), number, orderType: "take_away", currencyCode: "INR", currencyExponent: 2,
@@ -141,7 +209,7 @@ try {
   });
   // A real receipt must remain available even when review is required.
   assert.equal((await receive(staffTill, returned)).status, "received");
-  assert.equal((await process(staffTill))?.status, "needs_attention");
+  assert.equal((await processReceipt(staffTill))?.status, "needs_attention");
 
   const ownerPaid = sale("TILL-A-2", 2);
   await upload(ownerTill, event("sale-paid", 7, 16, "sale", ownerPaid));
@@ -159,11 +227,11 @@ try {
     items: [{ lineUuid: ownerPaid.items[0]!.uuid, quantity: 2, restock: true }],
   });
   await receive(ownerTill, excessive);
-  assert.equal((await process(ownerTill))?.status, "needs_attention");
+  assert.equal((await processReceipt(ownerTill))?.status, "needs_attention");
   assert.equal(await stock(), 13);
   const conflict = event("sale-a", 12, 21, "sale", ownerSale);
   assert.equal((await receive(ownerTill, conflict)).status, "needs_attention");
-  assert.equal((await process(ownerTill))?.status, "needs_attention");
+  assert.equal((await processReceipt(ownerTill))?.status, "needs_attention");
   await upload(ownerTill, event("after-conflict", 13, 22, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "Correction" }));
   assert.equal(await stock(), 14);
 
@@ -203,14 +271,14 @@ try {
   await changeVendorStatus(db, vendor.uuid, admin.uuid, "suspend", "Pilot test");
   const held = event("held-after-suspension", 14, 23, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
   assert.equal((await receive(ownerTill, held)).status, "needs_attention");
-  await process(ownerTill);
+  await processReceipt(ownerTill);
   assert.equal(await stock(), 14);
   const now = new Date();
   await changeVendorStatus(db, vendor.uuid, admin.uuid, "delete", "Pilot delete", now);
   await assert.rejects(changeVendorStatus(db, vendor.uuid, admin.uuid, "restore", "Too late",
     new Date(now.getTime() + 31 * 86400000)), /current state/);
   assert.equal(await changeVendorStatus(db, vendor.uuid, admin.uuid, "restore", "Restore within window", now), "suspended");
-  assert.equal((await db.select().from(vendorLifecycleEvents)).length, 4);
+  assert.equal((await db.select().from(vendorLifecycleEvents).where(eq(vendorLifecycleEvents.vendor_id, vendor.id))).length, 4);
   console.log("Database E2E passed: activation, device readiness, ordered receipts, stock, reversal, blind cash close, reporting, and lifecycle holds.");
 } finally {
   await parent.close();

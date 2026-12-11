@@ -1,7 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, asc, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { db } from "../../drizzle/index.ts";
+import { getTradingDatabase } from "../../drizzle/index.ts";
+import { databaseErrorCode } from "../db/database-address.ts";
 import type { AuthedRequest } from "./auth.guard.ts";
 import {
   buildPagination, errorMessage, formatFailResponse, formatSuccessResponse,
@@ -14,11 +15,7 @@ export class RequestError extends Error {
   }
 }
 
-export function databaseErrorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || !error) return undefined;
-  if ("code" in error && typeof error.code === "string") return error.code;
-  return "cause" in error ? databaseErrorCode(error.cause) : undefined;
-}
+export { databaseErrorCode } from "../db/database-address.ts";
 
 export const isUuid = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
@@ -37,7 +34,7 @@ export function respondToError(reply: FastifyReply, resource: string, error: unk
   if (code?.startsWith("22") || code?.startsWith("23")) {
     return reply.code(400).send(formatFailResponse({ message: errorMessage(resource, "VALIDATION_FAILED") }));
   }
-  reply.log.error({ databaseCode: code }, "Database request failed");
+  reply.log.error({ event: "db.request.failed", databaseCode: code }, "Database request failed");
   return reply.code(500).send(formatFailResponse({ message: errorMessage(resource, "INTERNAL_ERROR") }));
 }
 
@@ -60,7 +57,7 @@ export const auditActor = (request: FastifyRequest) =>
   (request as AuthedRequest).auth?.sub ?? "system";
 type Mutation = "create" | "update";
 type Context = { request: FastifyRequest; existing?: Record<string, unknown> };
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Transaction = Parameters<Parameters<ReturnType<typeof getTradingDatabase>["transaction"]>[0]>[0];
 
 interface ResourceOptions<T extends DbTable> {
   resource: string;
@@ -173,19 +170,19 @@ export default class RestController<T extends DbTable> {
       const column = this.columns[key.replace(/^-/, "")]!;
       return key.startsWith("-") ? sql`${desc(column)} nulls last` : asc(column);
     });
-    const rows = db.select().from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
+    const rows = getTradingDatabase().select().from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
     const records = (await (page.requested ? rows.limit(page.limit).offset(page.skip) : rows)) as T["$inferSelect"][];
     const result = {
       data: records.map((row) => this.present(row)),
       message: successMessage(this.options.resource, "fetched"),
     };
     if (!page.requested) return reply.send(formatSuccessResponse({ ...result, totalRecordCount: records.length, keyValue: filters }));
-    const total = await db.$count(this.table, where);
+    const total = await getTradingDatabase().$count(this.table, where);
     return reply.send(formatSuccessResponse({ ...result, pagination: buildPagination(page, total) }));
   });
 
   readonly getById = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    const [row] = await db.select().from(this.table as PgTable).where(this.byId(request)).limit(1);
+    const [row] = await getTradingDatabase().select().from(this.table as PgTable).where(this.byId(request)).limit(1);
     return this.readResult(reply, row as T["$inferSelect"] | undefined, "fetched");
   });
 
@@ -193,7 +190,7 @@ export default class RestController<T extends DbTable> {
     const input = this.prepare(request.body);
     const values = await this.options.prepare?.(input, "create", { request }) ?? input;
     const actor = auditActor(request);
-    const [row] = await db.insert(this.table).values({ ...values, created_by: actor, updated_by: actor }).returning();
+    const [row] = await getTradingDatabase().insert(this.table).values({ ...values, created_by: actor, updated_by: actor }).returning();
     return this.readResult(reply, row, "created");
   });
 
@@ -208,7 +205,7 @@ export default class RestController<T extends DbTable> {
   }
 
   readonly update = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    const row = await db.transaction((tx) => this.updateRecord(tx, request));
+    const row = await getTradingDatabase().transaction((tx) => this.updateRecord(tx, request));
     return this.readResult(reply, row, "updated");
   });
 
@@ -216,8 +213,8 @@ export default class RestController<T extends DbTable> {
     if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
     const where = and(this.byId(request), this.options.writeFilter);
     const [row] = this.options.softDelete
-      ? await db.update(this.table).set({ is_deleted: true, updated_by: auditActor(request) } as T["$inferInsert"]).where(where).returning({ id: this.table.id })
-      : await db.delete(this.table).where(where).returning({ id: this.table.id });
+      ? await getTradingDatabase().update(this.table).set({ is_deleted: true, updated_by: auditActor(request) } as T["$inferInsert"]).where(where).returning({ id: this.table.id })
+      : await getTradingDatabase().delete(this.table).where(where).returning({ id: this.table.id });
     if (!row) throw new RequestError("Record not found", 404);
     return reply.send(formatSuccessResponse({
       data: { success: true, id: row.id, ...(this.options.softDelete ? { is_deleted: true } : {}) },

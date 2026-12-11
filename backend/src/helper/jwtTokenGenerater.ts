@@ -5,6 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 export interface TokenPayload {
   sub: string;
   email: string;
+  organization_code?: string;
   user_data?: Record<string, unknown>;
   type: "access" | "refresh";
   iat: number;
@@ -150,6 +151,7 @@ const generateToken = (
 export const generateAccessToken = (payload: {
   sub: string;
   email: string;
+  organization_code?: string;
   user_data?: Record<string, unknown>;
 }): GeneratedToken => {
   // Strip here rather than trusting every caller to remember. A token is
@@ -158,7 +160,8 @@ export const generateAccessToken = (payload: {
   const { password: _password, ...safeUserData } = payload.user_data ?? {};
 
   // exactOptionalPropertyTypes is on, so omit the key rather than set undefined.
-  const base = { sub: payload.sub, email: payload.email };
+  const base = { sub: payload.sub, email: payload.email,
+    ...(payload.organization_code ? { organization_code: payload.organization_code } : {}) };
   const hasUserData = Object.keys(safeUserData).length > 0;
 
   return generateToken(
@@ -170,4 +173,5 @@ export const generateAccessToken = (payload: {
 export const generateRefreshToken = (payload: {
   sub: string;
   email: string;
+  organization_code?: string;
 }): GeneratedToken => generateToken(payload, "refresh");

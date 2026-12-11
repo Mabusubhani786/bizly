@@ -42,15 +42,21 @@ alpha_db=$(query "$parent" "select vendor_name from vendor where vendor_name='al
 bravo_db=$(query "$parent" "select vendor_name from vendor where vendor_name='bravo_coffee'")
 test "$alpha_db" = alpha_coffee
 test "$bravo_db" = bravo_coffee
-test "$(query "$parent" "select count(*) from vendor_database_credential where password_encrypted <> 'LocalAlphaFixture!2026'")" = 2
-test "$alpha_db" != "$bravo_db"
-test "$(query "$parent" "select count(distinct organization_code) from vendor where organization_code ~ '^[a-z][a-z0-9_]{7}$' and organization_code ~ '[0-9]' and position('_' in organization_code) > 0")" = 2
 alpha="postgresql://bizly_app_alpha_coffee@127.0.0.1:$port/$alpha_db"
 bravo="postgresql://bizly_app_bravo_coffee@127.0.0.1:$port/$bravo_db"
+test "$(query "$parent" "select count(*) from vendor_database_credential where password_encrypted <> 'LocalAlphaFixture!2026'")" = 2
+test "$(query "$parent" "select connection_url from vendor_database_credential join vendor on vendor.id = vendor_id where vendor_name = 'alpha_coffee'")" = "$alpha"
+test "$(query "$parent" "select connection_url from vendor_database_credential join vendor on vendor.id = vendor_id where vendor_name = 'bravo_coffee'")" = "$bravo"
+query "$parent" "update vendor_database_credential set connection_url = null where vendor_id = (select id from vendor where vendor_name = 'alpha_coffee')"
+npm run db:parent:setup
+test "$(query "$parent" "select connection_url from vendor_database_credential join vendor on vendor.id = vendor_id where vendor_name = 'alpha_coffee'")" = "$alpha"
+test "$alpha_db" != "$bravo_db"
+test "$(query "$parent" "select count(distinct organization_code) from vendor where organization_code ~ '^[a-z][a-z0-9_]{7}$' and organization_code ~ '[0-9]' and position('_' in organization_code) > 0")" = 2
 test "$(query "$alpha" "select name from business")" = 'Alpha Coffee'
 test "$(query "$bravo" "select name from business")" = 'Bravo Coffee'
 test "$(query "$bravo" "select to_regclass('public.platform_admins') is null and to_regclass('public.vendor') is null")" = t
 test "$(query "$alpha" "select organization_code from business")" = "$(query "$parent" "select organization_code from vendor where vendor_name='alpha_coffee'")"
+alpha_code=$(query "$parent" "select organization_code from vendor where vendor_name='alpha_coffee'")
 bravo_code=$(query "$parent" "select organization_code from vendor where vendor_name='bravo_coffee'")
 test "$(query "$bravo" "select organization_code from business")" = "$bravo_code"
 test "$(query "$parent" "select count(*) from vendor_site join vendor_owner using (vendor_id) where is_default and is_active")" = 2
@@ -72,6 +78,12 @@ test "$(query "$parent" "select count(*) from vendor where vendor_name='duplicat
 echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
 
 BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" node --import tsx src/db/workflow.integration.ts
+connections=$(npm run db:connections:check)
+printf '%s\n' "$connections" | grep -q $'\talpha_coffee\tok\tready'
+printf '%s\n' "$connections" | grep -q $'\tbravo_coffee\tok\tready'
+connection=$(npm run db:connections:check -- --organization "$alpha_code")
+printf '%s\n' "$connection" | grep -q $'\talpha_coffee\tok\tready'
+if printf '%s\n' "$connection" | grep -q 'bravo_coffee'; then exit 1; fi
 
 DATABASE_MIGRATION_URL="$DATABASE_URL" npm run db:setup
 test "$(query "$DATABASE_URL" "select count(*) from location where is_default and is_active")" = 1
@@ -91,7 +103,6 @@ if maintenance db:drop -- --database "$unmanaged" --confirm "$unmanaged"; then e
 if maintenance db:drop -- --database unrelated_business --confirm unrelated_business --force; then exit 1; fi
 if maintenance db:drop -- --database "$alpha_db" --confirm "$bravo_db"; then exit 1; fi
 if maintenance db:clear -- --database bizly --confirm bizly; then exit 1; fi
-alpha_code=$(query "$parent" "select organization_code from vendor where vendor_name='alpha_coffee'")
 organization_preview=$(maintenance db:clear -- --organization "$alpha_code")
 printf '%s\n' "$organization_preview" | grep -q "$alpha_code"
 printf '%s\n' "$organization_preview" | grep -q "$alpha_db"

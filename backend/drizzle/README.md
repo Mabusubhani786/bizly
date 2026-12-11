@@ -9,6 +9,27 @@ One PostgreSQL cluster hosts two kinds of application database.
 
 The Owner and Staff of one vendor share its database. The parent directory stores the Owner's email and UUID for discovery. The corresponding tenant account uses that UUID. Credentials for tenant users belong in the tenant database, while the Super Admin credential stays in the parent.
 
+## Check organization connections
+
+Run these commands from `backend/` using `DATABASE_URL` and the `VENDOR_DB_ENCRYPTION_KEY` used during provisioning.
+
+```sh
+npm run db:connections:check
+npm run db:connections:check -- --organization <organization_code>
+```
+
+The check reads `bizly.public.vendor` and verifies each ready vendor through its stored login. It checks the connected PostgreSQL database, runtime role and `business.organization_code`. The output lists the organization code, database name, connection result and registry status. All checks are read-only. Vendors that are still provisioning or have been purged are skipped. With an explicit organization code, a skipped or failed check returns a nonzero exit status.
+
+Backend modules can open one `connectOrganizationDatabases()` instance and use `withOrganization(organizationCode, callback)` to query a verified vendor database. The callback owns the lifetime of the vendor connection and the instance should be closed at shutdown. Authenticate the caller and verify organization access before using the callback for an HTTP request.
+
+Set `BIZLY_DATABASE_MODE=registry` and `DB_NAME=bizly` in `backend/.env` to run the multi-organization API with `npm run dev`. Keep `DATABASE_URL` set to the Supabase base URL. Startup reads the organization registry from `DB_NAME` and verifies each ready vendor database with its dedicated login. Each vendor client can reuse one connection and release it while idle. The API opens newly provisioned organizations on demand and closes all clients at shutdown.
+
+An organization signs in with `POST /api/v1/auth/sign-in` and a JSON body such as `{"organization_code":"your_code","email":"owner@example.com","password":"your account password"}`. The required code can also be sent in `X-Organization-Code`. After sign-in, the signed token selects the database. Switching organizations requires signing in to the other organization.
+
+The parent `bizly.public.vendor_database_credential` stores the vendor's password-free `connection_url` and its encrypted `password_encrypted` separately. The backend validates the stored URL against the configured cluster, database name and runtime role before attaching the decrypted password. API responses omit connection credentials. `npm run db:parent:setup` applies the parent migration and backfills missing URLs for registered vendors. Until the parent migration is applied, the backend builds each vendor URL from the existing registry record and encrypted password.
+
+The API formats development console logs with `pino-pretty`, including local timestamps. Development is the default when `NODE_ENV` is unset. Set `NODE_ENV=production` for JSON output or `NODE_ENV=test` to disable the logger. With `LOG_LEVEL=info`, startup logs the registry result, each vendor connection result, and verified and failed totals. Verified connection URLs contain the actual database passwords. The logger removes query options and fragments. Successful vendor records include the organization code, database name, role, lifecycle status and verification time. Set `LOG_LEVEL=debug` to also see successful organization routing by request ID.
+
 ## Parent and vendor provisioning
 
 Vendor migration `0007_receipt_settlement_delivery` assigns QR receipt codes, creates the real-time outbox and adds notification failure tracking. Vendor migration `0008_restore_manual_payment_methods` gives existing and new profiles the three fixed options Cash, UPI and Card. Historical payment records retain their values. The parent schema needs no migration for these changes.

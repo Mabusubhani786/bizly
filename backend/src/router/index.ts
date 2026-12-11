@@ -1,4 +1,7 @@
 import type { FastifyInstance } from "fastify";
+import { organizationDatabases } from "../../drizzle/index.ts";
+import { routeToOrganization } from "./organization-routing.ts";
+import { databaseErrorCode } from "../db/database-address.ts";
 
 import { requireAuth } from "@/helper/auth.guard.ts";
 
@@ -85,18 +88,26 @@ const mountReadOnly = (
 
 const registerRoutes = async (server: FastifyInstance) => {
   server.get(route("/ping"), pingHandler);
-  server.get(route("/health"), healthCheckHandler);
+  server.get(route("/health"), async (request, reply) => {
+    if (!organizationDatabases) return healthCheckHandler();
+    try {
+      await organizationDatabases.ping();
+      return { health: "ok" };
+    } catch (error) {
+      request.log.warn({ event: "db.registry.unavailable", databaseCode: databaseErrorCode(error) }, "Parent database health check failed");
+      return reply.code(503).send({ health: "unavailable" });
+    }
+  });
 
   // Auth: sign-in / refresh / revoke / validate.
-  server.post(route("/auth/sign-in"), authController.signIn);
-  server.post(route("/auth/refresh"), authController.refresh);
-  server.post(route("/auth/revoke"), authController.revoke);
-  
-
-  // Legacy aliases from the pre-/api/v1 layout.
-  server.post(route("/jwt_user/token"), jwtUserController.createToken);
-  server.post(route("/jwt_user/refresh"), jwtUserController.refreshToken);
-  server.post(route("/jwt_user/revoke"), jwtUserController.revokeToken);
+  const mountAuth = (path: string, selection: "sign-in" | "refresh" | "revoke", handler: Handler) =>
+    server.post(route(path), (request, reply) => routeToOrganization(request, reply, selection, () => handler(request, reply)));
+  mountAuth("/auth/sign-in", "sign-in", authController.signIn);
+  mountAuth("/auth/refresh", "refresh", authController.refresh);
+  mountAuth("/auth/revoke", "revoke", authController.revoke);
+  mountAuth("/jwt_user/token", "sign-in", jwtUserController.createToken);
+  mountAuth("/jwt_user/refresh", "refresh", jwtUserController.refreshToken);
+  mountAuth("/jwt_user/revoke", "revoke", jwtUserController.revokeToken);
 
   // Roles are code constants (role.definitions.ts), never a collection. Public:
   // they are the label set a sign-in form needs before it has a token.
@@ -111,6 +122,12 @@ const registerRoutes = async (server: FastifyInstance) => {
   // is unprotected — that ordering is the whole mechanism, so keep it explicit.
   await server.register(async (api) => {
     api.addHook("preHandler", requireAuth);
+    api.addHook("onRoute", (options) => {
+      const handler = options.handler;
+      options.handler = function (request, reply) {
+        return routeToOrganization(request, reply, "protected", () => handler.call(this, request, reply));
+      };
+    });
 
     // Already parses the token itself and needs `request.auth` to be unset only to
     // produce its own 401, so it would work either way — registered here so "who am

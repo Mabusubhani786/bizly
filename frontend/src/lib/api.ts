@@ -194,16 +194,8 @@ export const getUserById = (id: string): Promise<User> => {
 // Auth
 // ---------------------------------------------------------------------------
 
-/**
- * Sign-in itself is NOT tenant-scoped in the backend: `user_name` and `email` are
- * unique platform-wide, so the identifier alone resolves the user.
- *
- * `customer_code` is a frontend route segment — `/{customer_code}/sign-in` — used
- * to validate the tenant before this call. It gates the screen; it is not part of
- * the request.
- */
-export const signIn = (identifier: string, password: string) =>
-  post<Tokens>("/auth/sign-in", { identifier, password })
+export const signIn = (identifier: string, password: string, organizationCode: string) =>
+  post<Tokens>("/auth/sign-in", { identifier, password, organization_code: organizationCode })
 
 export const refreshTokens = () =>
   post<Tokens>("/auth/refresh", { refresh_token: readSession()?.refresh_token ?? null })

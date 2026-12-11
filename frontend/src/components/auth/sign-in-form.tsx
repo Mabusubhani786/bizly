@@ -35,9 +35,10 @@ export function SignInForm({
 }: {
   readOnly?: boolean
   timeZone?: string
-  /** The tenant, from the URL only. Never from the form's identifier field. */
+  /** The organization code supplied by an organization-specific route. */
   customerCode?: string
 }) {
+  const [enteredCode, setEnteredCode] = useState("")
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
@@ -51,14 +52,19 @@ export function SignInForm({
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     setError(null)
+    const organizationCode = (customerCode ?? enteredCode).trim()
+    if (!organizationCode) {
+      setError("Enter your organization code.")
+      return
+    }
     setPending(true)
 
     try {
-      const tokens = await signIn(identifier.trim(), password)
+      const tokens = await signIn(identifier.trim(), password, organizationCode)
 
       // A token we cannot decode is not a session. Report it rather than
       // navigating into an app that has nothing to authenticate with.
-      if (!saveTokens(tokens, { timeZone, customerCode })) {
+      if (!saveTokens(tokens, { timeZone, customerCode: organizationCode })) {
         setError("We could not start your session. Please try again.")
         return
       }
@@ -97,6 +103,23 @@ export function SignInForm({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit} noValidate>
+      {!customerCode && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="organization-code" className="text-sm">
+            Organization code
+          </Label>
+          <Input
+            id="organization-code"
+            name="organization_code"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            value={enteredCode}
+            onChange={(event) => setEnteredCode(event.target.value)}
+            disabled={pending || blocked}
+          />
+        </div>
+      )}
       <div className="flex flex-col gap-2">
         <Label htmlFor="identifier" className="text-sm">
           Email or username

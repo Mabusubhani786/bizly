@@ -1,10 +1,27 @@
-import fastify from "fastify";
+import fastify, { LogController } from "fastify";
 import cors from "@fastify/cors";
-import { client, db } from "./drizzle/index.ts";
+import { client, db, initializeTradingDatabase } from "./drizzle/index.ts";
 import { business } from "./drizzle/schema.ts";
 import registerRoutes from "@/router/index.ts";
+import { databaseErrorCode, DatabaseSetupError } from "./src/db/database-address.ts";
 
-const server = fastify();
+const environment = process.env.NODE_ENV || "development";
+const server = fastify({
+  logController: new LogController({ disableRequestLogging: true }),
+  logger: environment === "test" ? false : {
+    level: process.env.LOG_LEVEL?.trim() || "info",
+    ...(environment === "development" ? {
+      transport: {
+        target: "pino-pretty",
+        options: { translateTime: "HH:MM:ss Z", ignore: "pid,hostname" },
+      },
+    } : {}),
+    serializers: {
+      req: (request) => ({ id: request.id, method: request.method }),
+      err: (error) => ({ type: "Error", message: "", stack: "", code: databaseErrorCode(error) }),
+    },
+  },
+});
 const DEFAULT_PORT = 4000;
 
 /**
@@ -21,8 +38,12 @@ const corsOrigins = (process.env.CORS_ORIGINS ?? "http://localhost:5173,http://1
   .filter(Boolean);
 
 const start = async () => {
-  await db.select({ id: business.id, uuid: business.uuid }).from(business).limit(1);
-  server.addHook("onClose", async () => { await client.end({ timeout: 5 }); });
+  const trading = await initializeTradingDatabase(server.log);
+  server.addHook("onClose", trading.close);
+  if (!trading.managed) {
+    await db.select({ id: business.id, uuid: business.uuid }).from(business).limit(1);
+    server.log.info({ event: "db.standalone.verified" }, "Standalone trading database connection verified");
+  }
 
   // Registered before routes so the preflight hook is in place first.
   await server.register(cors, {
@@ -30,7 +51,7 @@ const start = async () => {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     // `Authorization` matters here: sign-in is fine, but /auth/me and /auth/revoke
     // send a bearer token and fail the preflight without this.
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Organization-Code"],
     maxAge: 86400,
   });
 
@@ -38,11 +59,16 @@ const start = async () => {
   const port = Number(process.env.PORT) || DEFAULT_PORT;
 
   const address = await server.listen({ port });
-  console.log(`Server listening at ${address}`);
+  server.log.info({ event: "api.listening", address, databaseMode: trading.managed ? "registry" : "standalone" }, "Backend API listening");
 };
 
-start().catch(async () => {
-  console.error("Backend startup failed. Check the Postgres connection, migrations, and API port.");
+start().catch(async (error: unknown) => {
+  const code = databaseErrorCode(error);
+  const reason = error instanceof DatabaseSetupError ? error.message :
+    code === "42P01" ? "The database schema is missing. Set BIZLY_DATABASE_MODE=registry for a prepared Bizly cluster, or use a migrated standalone trading database." :
+    code === "EADDRINUSE" ? "The API port is already in use. Set PORT to an available port." :
+    `Check the PostgreSQL connection and API configuration${code ? ` (${code})` : ""}.`;
+  server.log.error({ event: "api.startup.failed", code, reason }, "Backend startup failed");
   await server.close().catch(() => {});
   await client.end({ timeout: 5 }).catch(() => {});
   process.exitCode = 1;

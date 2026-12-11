@@ -17,6 +17,15 @@ export function isManagedDatabaseName(name: string) {
 
 export class DatabaseSetupError extends Error {}
 
+export function databaseErrorCode(error: unknown): string | undefined {
+  let cause: unknown = error;
+  for (let depth = 0; depth < 5 && typeof cause === "object" && cause; depth++) {
+    if ("code" in cause && typeof cause.code === "string" && /^[A-Z0-9_]{1,40}$/.test(cause.code)) return cause.code;
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  return undefined;
+}
+
 export function validateVendorCode(value: string) {
   if (!vendorCodePattern.test(value)) {
     throw new DatabaseSetupError("Use a vendor code of 3–24 lowercase letters, digits, or underscores, starting with a letter.");
@@ -59,44 +68,69 @@ export function databaseName(connectionString: string) {
   }
 }
 
+export function connectionUrlForLog(connectionString: string) {
+  const endpoint = databaseEndpoint(connectionString);
+  endpoint.search = "";
+  endpoint.hash = "";
+  return endpoint.toString();
+}
+
 export class ClusterConnections {
   private readonly endpoint: URL;
 
-  static fromEnv(env: { DATABASE_URL?: string }) {
+  static fromEnv(env: { DATABASE_URL?: string; DB_NAME?: string }) {
     const runtime = env.DATABASE_URL?.trim();
     if (!runtime) throw new DatabaseSetupError("Set DATABASE_URL in backend/.env.");
     const endpoint = databaseEndpoint(runtime);
     if (endpoint.port === "6543" && endpoint.hostname.endsWith(".pooler.supabase.com")) {
       endpoint.port = "5432";
     }
-    return new ClusterConnections(endpoint.toString());
+    return new ClusterConnections(endpoint.toString(), env.DB_NAME?.trim() || PARENT_DATABASE);
   }
 
-  constructor(connectionString: string) {
+  constructor(connectionString: string, readonly parentDatabase = PARENT_DATABASE) {
+    if (parentDatabase !== PARENT_DATABASE) throw new DatabaseSetupError("DB_NAME must be bizly, the parent registry database.");
     this.endpoint = databaseEndpoint(connectionString);
     if (this.endpoint.port === "6543") {
       throw new DatabaseSetupError("Database provisioning requires a direct or session-pooler URL.");
     }
   }
 
-  connect(database: string) {
+  urlFor(database: string) {
     if (database !== "postgres" && !isManagedDatabaseName(database)) {
       throw new DatabaseSetupError("Invalid database target for Bizly provisioning.");
     }
     const url = new URL(this.endpoint);
     url.pathname = "/" + database;
-    return postgres(url.toString(), { max: 1, prepare: false, connect_timeout: 10 });
+    return url.toString();
   }
 
-  vendorUrl(database: string, role: string, password: string) {
+  connect(database: string) {
+    return postgres(this.urlFor(database), { max: 1, prepare: false, connect_timeout: 10 });
+  }
+
+  vendorConnectionUrl(database: string, role: string) {
     if (database === PARENT_DATABASE || !isManagedDatabaseName(database) || !/^bizly_app_[a-z][a-z0-9_]{2,47}$/.test(role)) {
       throw new DatabaseSetupError("Invalid vendor database or login.");
     }
     const endpoint = new URL(this.endpoint);
     const project = endpoint.hostname.endsWith(".pooler.supabase.com") ? endpoint.username.split(".")[1] : undefined;
     endpoint.username = project ? role + "." + project : role;
-    endpoint.password = encodeURIComponent(password);
+    endpoint.password = "";
     endpoint.pathname = "/" + database;
+    endpoint.search = "";
+    endpoint.hash = "";
+    return endpoint.toString();
+  }
+
+  vendorUrl(database: string, role: string, password: string, storedUrl?: string | null) {
+    const expected = this.vendorConnectionUrl(database, role);
+    if (storedUrl != null && storedUrl !== expected) {
+      throw new DatabaseSetupError("The vendor connection URL does not match the configured cluster and login.");
+    }
+    const endpoint = new URL(storedUrl ?? expected);
+    endpoint.password = encodeURIComponent(password);
+    endpoint.search = this.endpoint.search;
     return endpoint.toString();
   }
 

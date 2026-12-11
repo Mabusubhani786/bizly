@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { db } from "../../drizzle/index.ts";
+import { getTradingDatabase } from "../../drizzle/index.ts";
 import { auditEvents, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
 import { receiptOrders } from "../../drizzle/workflow-schema.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
@@ -12,7 +12,7 @@ export class OrderError extends RequestError {
   }
 }
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Transaction = Parameters<Parameters<ReturnType<typeof getTradingDatabase>["transaction"]>[0]>[0];
 type Order = typeof orders.$inferSelect;
 type Product = typeof products.$inferSelect;
 type OrderContext = { orderId: string; actor: NamedRef };
@@ -66,7 +66,7 @@ export async function confirmOrder({
   orderId, actor, idempotencyKey, discount,
 }: OrderContext & { idempotencyKey?: string; discount: OrderDiscount | null }) {
   try {
-    return await db.transaction(async (tx) => {
+    return await getTradingDatabase().transaction(async (tx) => {
       const order = await lockOrder(tx, orderId);
       if (idempotencyKey && order.idempotency_key === idempotencyKey) return order;
       if (order.status !== "draft") {
@@ -116,7 +116,7 @@ export async function confirmOrder({
 export async function cancelOrder({
   orderId, actor, reasonCode, reasonNote,
 }: OrderContext & { reasonCode: string; reasonNote?: string }) {
-  return db.transaction(async (tx) => {
+  return getTradingDatabase().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (order.status !== "confirmed" && order.status !== "partially_returned") {
       throw new OrderError("This order cannot be cancelled", "INVALID_STATUS", 409);
@@ -143,7 +143,7 @@ export async function cancelOrder({
 }
 
 export function recordOrderPayment({ orderId, actor, method }: OrderContext & { method: PaymentMethod }) {
-  return db.transaction(async (tx) => {
+  return getTradingDatabase().transaction(async (tx) => {
     const [user] = await tx.select().from(users).where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active")));
     if (!user || (user.role_code !== "VENDOR_OWNER" && user.role_code !== "VENDOR_STAFF")) {
       throw new OrderError("An active vendor account is required", "PAYMENT_FORBIDDEN", 403);
@@ -179,7 +179,7 @@ export function recordOrderPayment({ orderId, actor, method }: OrderContext & { 
 export async function returnOrderItems({
   orderId, actor, items, reasonNote,
 }: OrderContext & { items: { itemId: string; qty: number; restock: boolean }[]; reasonNote?: string }) {
-  return db.transaction(async (tx) => {
+  return getTradingDatabase().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (order.status !== "confirmed" && order.status !== "partially_returned") {
       throw new OrderError("This order cannot be returned", "INVALID_STATUS", 409);

@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
 import { auditActor, isObject, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { db } from "../../drizzle/index.ts";
+import { getTradingDatabase } from "../../drizzle/index.ts";
 import { business } from "../../drizzle/schema.ts";
 
 const editable = [
@@ -48,7 +48,7 @@ function settings(body: unknown) {
 class BusinessController {
   readonly get = async (_request: FastifyRequest, reply: FastifyReply) => {
     try {
-      const [record] = await db.select().from(business).where(eq(business.business_key, "business")).limit(1);
+      const [record] = await getTradingDatabase().select().from(business).where(eq(business.business_key, "business")).limit(1);
       if (!record) throw new RequestError("Business not found", 404);
       return reply.send(formatSuccessResponse({ message: "Business fetched successfully", data: record }));
     } catch (error) {
@@ -60,7 +60,7 @@ class BusinessController {
     try {
       const changes = settings(request.body);
       const actor = auditActor(request);
-      const [record] = await db.insert(business).values({ ...changes, created_by: actor, updated_by: actor })
+      const [record] = await getTradingDatabase().insert(business).values({ ...changes, created_by: actor, updated_by: actor })
         .onConflictDoUpdate({ target: business.business_key, set: { ...changes, updated_by: actor } }).returning();
       return reply.send(formatSuccessResponse({ message: "Business updated successfully", data: record }));
     } catch (error) {

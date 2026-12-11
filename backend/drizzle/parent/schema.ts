@@ -97,6 +97,7 @@ export const vendors = pgTable("vendor", {
 export const vendorDatabaseCredentials = pgTable("vendor_database_credential", {
   id: recordId(),
   vendor_id: integer().notNull().unique().references(() => vendors.id),
+  connection_url: text(),
   password_encrypted: text().notNull(),
   ...auditFields(),
 }).enableRLS();
