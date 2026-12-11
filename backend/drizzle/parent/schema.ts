@@ -5,11 +5,11 @@ import { recordFields } from "../record-fields.ts";
 export const vendorStatus = pgEnum("vendor_status", ["pending", "active", "suspended", "pending_deletion", "purged"]);
 export const databaseStatus = pgEnum("vendor_database_status", ["pending", "provisioning", "ready", "failed"]);
 
-export const platformAdmins = pgTable("platform_admins", {
+export const platformAdmins = pgTable("users", {
   ...recordFields(),
   email: varchar({ length: 320 }).notNull().unique(),
   password_hash: text().notNull(),
-  role_code: text({ enum: ["SUPER_ADMIN"] }).default("SUPER_ADMIN").notNull(),
+  role_code: text({ enum: ["SUPER_ADMIN"] }).default("SUPER_ADMIN").notNull().unique(),
 }, (t) => [
   check("platform_admins_role_check", sql`${t.role_code} = 'SUPER_ADMIN'`),
   check("platform_admins_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),
@@ -32,6 +32,7 @@ export type OrganizationDetails = {
   timezone: string;
   currency_code: string;
   currency_exponent: number;
+  business_description?: string;
 };
 
 export const vendors = pgTable("vendors", {
@@ -51,12 +52,20 @@ export const vendors = pgTable("vendors", {
   restore_status: vendorStatus(),
   purged_at: timestamp({ withTimezone: true }),
 }, (t) => [
-  check("vendors_database_name_check", sql`${t.database_name} in (
-    'bizly_vendor_' || ${t.organization_code},
-    'bizly_vendor_' || replace(${t.uuid}::text, '-', '')
+  check("vendors_database_name_check", sql`(
+    ${t.database_name} in ('bizly_vendor_' || ${t.organization_code}, 'bizly_vendor_' || replace(${t.uuid}::text, '-', ''))
+    or (
+      ${t.database_name} ~ '^[a-z][a-z0-9_]{2,47}$' and ${t.database_name} !~ '^(pg_|bizly_)'
+      and ${t.database_name} not in ('bizly', 'postgres', 'template0', 'template1', 'rdsadmin', 'supabase_admin')
+    )
   )`),
-  check("vendors_runtime_role_check", sql`${t.runtime_role} = 'bizly_app_' || ${t.organization_code}`),
-  check("vendors_code_check", sql`${t.organization_code} ~ '^[a-z][a-z0-9_]{2,23}$'`),
+  check("vendors_runtime_role_check", sql`${t.runtime_role} = 'bizly_app_' ||
+    case when ${t.database_name} ~ '^bizly_vendor_' then ${t.organization_code} else ${t.database_name} end`),
+  check("vendors_code_check", sql`case when ${t.database_name} ~ '^bizly_vendor_'
+    then ${t.organization_code} ~ '^[a-z][a-z0-9_]{2,23}$'
+    else ${t.organization_code} ~ '^[a-z][a-z0-9_]{7}$'
+      and ${t.organization_code} ~ '[0-9]' and position('_' in ${t.organization_code}) > 0
+    end`),
   check("vendors_organization_details_check", sql`(
     jsonb_typeof(${t.organization_details}) = 'object'
     and jsonb_typeof(${t.organization_details}->'country') = 'string'

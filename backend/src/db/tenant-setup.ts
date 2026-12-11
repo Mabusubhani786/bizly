@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { ClusterConnections, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
 import { createPlan, listVendors, provisionVendor, setupParent } from "./tenant-provisioning.ts";
@@ -8,12 +9,21 @@ const usage = `Bizly PostgreSQL database setup
   db:parent:setup
   db:vendor:list
   db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
-  db:vendor:provision -- --code coffee_shop --name "Coffee Shop" --plan starter \
+  db:vendor:provision -- --name "Coffee Shop" --plan starter \
     --owner-email owner@example.com --owner-name "Business Owner" --owner-phone "+919876543210" \
     --country IN --timezone Asia/Kolkata --currency INR --currency-exponent 2
 
 Set DATABASE_URL with a PostgreSQL role that has CREATEDB. Supabase shared pooler URLs use session mode for setup.
-Provisioning creates a dedicated bizly_app_<organization-code> login if it is missing.`;
+Provisioning generates an organization code and creates a dedicated bizly_app_<vendor-name> login.
+Pass --code with an existing organization code when upgrading an older vendor.
+Pipe an existing login password to --password-stdin to adopt it.`;
+
+function readDatabasePassword() {
+  if (process.stdin.isTTY) throw new DatabaseSetupError("Pipe the existing database password to --password-stdin.");
+  const password = readFileSync(0, "utf8").replace(/\r?\n$/, "");
+  if (!password) throw new DatabaseSetupError("No database password was provided on standard input.");
+  return password;
+}
 
 function required(value: string | undefined, label: string, maxLength = 200) {
   const cleaned = value?.trim() ?? "";
@@ -83,6 +93,8 @@ async function main() {
           "owner-email": { type: "string" }, "owner-name": { type: "string" }, "owner-phone": { type: "string" },
           country: { type: "string" }, timezone: { type: "string" }, currency: { type: "string" },
           "currency-exponent": { type: "string" }, upgrade: { type: "boolean" },
+          "password-stdin": { type: "boolean" },
+          "business-description": { type: "string" },
         },
       });
       const country = required(values.country, "country", 2).toUpperCase();
@@ -101,15 +113,19 @@ async function main() {
         throw new DatabaseSetupError("Use a valid IANA time zone.");
       }
       const vendor = await provisionVendor(connections, {
-        organization_code: validateVendorCode(required(values.code, "organization code", 24)),
         business_name: required(values.name, "business name"),
+        ...(values.code !== undefined ? { existingOrganizationCode: validateVendorCode(values.code) } : {}),
         planCode: required(values.plan, "plan code", 24),
         organization_details: {
           country, timezone, currency_code: currency,
           currency_exponent: integer(values["currency-exponent"] ?? "2", "currency exponent", 0, 4),
+          ...(values["business-description"] !== undefined
+            ? { business_description: required(values["business-description"], "business description", 500) }
+            : {}),
         },
         owner: { email: email(values["owner-email"]), name: required(values["owner-name"], "Owner name"), phone },
-      }, values.upgrade ?? false);
+        ...(values["password-stdin"] ? { existingDatabasePassword: readDatabasePassword() } : {}),
+      }, Boolean(values.upgrade || values["password-stdin"]));
       console.log(JSON.stringify({
         vendorCode: vendor.organization_code, organization_code: vendor.organization_code,
         vendor_name: vendor.database_name,

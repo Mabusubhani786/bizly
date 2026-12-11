@@ -3,10 +3,16 @@ import postgres, { type ReservedSql } from "postgres";
 export const PARENT_DATABASE = "bizly";
 
 const vendorCodePattern = /^[a-z][a-z0-9_]{2,23}$/;
-const vendorDatabasePattern = /^bizly_vendor_(?:[a-z][a-z0-9_]{2,23}|[0-9a-f]{32})$/;
+const legacyVendorDatabasePattern = /^bizly_vendor_(?:[a-z][a-z0-9_]{2,23}|[0-9a-f]{32})$/;
+const vendorNamePattern = /^[a-z][a-z0-9_]{2,47}$/;
+const reservedDatabases = new Set([PARENT_DATABASE, "postgres", "template0", "template1", "rdsadmin", "supabase_admin"]);
+
+function isNamedVendorDatabase(name: string) {
+  return vendorNamePattern.test(name) && !reservedDatabases.has(name) && !/^(?:pg_|bizly_)/.test(name);
+}
 
 export function isManagedDatabaseName(name: string) {
-  return name === PARENT_DATABASE || vendorDatabasePattern.test(name);
+  return name === PARENT_DATABASE || legacyVendorDatabasePattern.test(name) || isNamedVendorDatabase(name);
 }
 
 export class DatabaseSetupError extends Error {}
@@ -18,12 +24,18 @@ export function validateVendorCode(value: string) {
   return value;
 }
 
-export function vendorDatabaseName(organizationCode: string) {
-  return "bizly_vendor_" + validateVendorCode(organizationCode);
+export function vendorDatabaseName(businessName: string) {
+  const name = businessName.normalize("NFKD").replace(/\p{Mark}/gu, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!isNamedVendorDatabase(name)) {
+    throw new DatabaseSetupError("The business name must produce an available lowercase database name of 3–48 characters.");
+  }
+  return name;
 }
 
-export function vendorRuntimeRole(vendorCode: string) {
-  return "bizly_app_" + validateVendorCode(vendorCode);
+export function vendorRuntimeRole(database: string) {
+  if (!isNamedVendorDatabase(database)) throw new DatabaseSetupError("Invalid vendor database name.");
+  return "bizly_app_" + database;
 }
 
 function databaseEndpoint(connectionString: string) {
@@ -50,10 +62,7 @@ export function databaseName(connectionString: string) {
 export class ClusterConnections {
   private readonly endpoint: URL;
 
-  static fromEnv(env: { DATABASE_URL?: string; DATABASE_CLUSTER_URL?: string }) {
-    const override = env.DATABASE_CLUSTER_URL?.trim();
-    if (override) return new ClusterConnections(override);
-
+  static fromEnv(env: { DATABASE_URL?: string }) {
     const runtime = env.DATABASE_URL?.trim();
     if (!runtime) throw new DatabaseSetupError("Set DATABASE_URL in backend/.env.");
     const endpoint = databaseEndpoint(runtime);
@@ -80,7 +89,7 @@ export class ClusterConnections {
   }
 
   vendorUrl(database: string, role: string, password: string) {
-    if (!vendorDatabasePattern.test(database) || !/^bizly_app_[a-z][a-z0-9_]{2,23}$/.test(role)) {
+    if (database === PARENT_DATABASE || !isManagedDatabaseName(database) || !/^bizly_app_[a-z][a-z0-9_]{2,47}$/.test(role)) {
       throw new DatabaseSetupError("Invalid vendor database or login.");
     }
     const endpoint = new URL(this.endpoint);

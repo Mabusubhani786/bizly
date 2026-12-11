@@ -15,17 +15,16 @@ vendor_defaults AS (
     'currency_exponent', 2
   ) AS organization_details
 ),
-vendor_fixtures (organization_code, business_name, owner_email, owner_phone, previous_owner_name) AS (
+vendor_fixtures (business_name, business_description, owner_email, owner_phone) AS (
   VALUES
-    ('saravanaa_bhavan', 'Saravanaa Bhavan', 'saravanaa.bhavan@example.test', '+919876543211', 'Restaurant Test Owner'),
-    ('kailash_parbat', 'Kailash Parbat', 'kailash.parbat@example.test', '+919876543212', 'Chaat Shop Test Owner'),
-    ('reliance_smart_bazaar', 'Reliance SMART Bazaar', 'reliance.smart.bazaar@example.test', '+919876543213', 'General Store Test Owner')
+    ('Roastery Coffee House', 'A café serving specialty coffee, baked goods, and light meals.', 'roastery.coffee.house@example.test', '+919876543211'),
+    ('Chutneys', 'A restaurant serving South Indian breakfasts, meals, and a variety of house chutneys.', 'chutneys@example.test', '+919876543212'),
+    ('MSR Supermarket', 'A grocery store stocked with fresh produce, pantry staples, and everyday household essentials.', 'msr.supermarket@example.test', '+919876543213')
 ),
 vendor_seeds AS (
   SELECT
-    fixture.organization_code,
     fixture.business_name,
-    defaults.organization_details,
+    defaults.organization_details || jsonb_build_object('business_description', fixture.business_description) AS organization_details,
     jsonb_build_object(
       'email', fixture.owner_email,
       'name', fixture.business_name,
@@ -34,11 +33,10 @@ vendor_seeds AS (
     jsonb_build_object(
       'email', 'staff.' || fixture.owner_email,
       'name', fixture.business_name || ' Staff'
-    ) AS "seedStaff",
-    fixture.previous_owner_name AS "previousSeedOwnerName"
+    ) AS "seedStaff"
   FROM vendor_fixtures AS fixture
   CROSS JOIN vendor_defaults AS defaults
 )
 SELECT
   (SELECT to_jsonb(plan) FROM starter_plan AS plan) AS plan,
-  (SELECT jsonb_agg(seed ORDER BY seed.organization_code) FROM vendor_seeds AS seed) AS vendors;
+  (SELECT jsonb_agg(seed ORDER BY seed.business_name) FROM vendor_seeds AS seed) AS vendors;

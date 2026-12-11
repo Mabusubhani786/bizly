@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, eq, getTableName, is, isNull, notInArray, Table, sql as statement } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -23,12 +23,14 @@ type Plan = Pick<typeof plans.$inferInsert, "code" | "name" | "staff_limit" | "l
 
 export type VendorRegistration = Pick<
   typeof vendors.$inferInsert,
-  "organization_code" | "business_name" | "organization_details"
+  "business_name" | "organization_details"
 > & {
   planCode: string;
   owner: Pick<typeof vendorOwners.$inferInsert, "email" | "name" | "phone">;
   previousSeedOwnerName?: string;
   seedStaff?: { email: string; name: string };
+  existingDatabasePassword?: string;
+  existingOrganizationCode?: string;
 };
 
 const parentMigrations = new URL("../../drizzle/parent/migrations/", import.meta.url);
@@ -37,6 +39,17 @@ const tenantMigrations = new URL("../../drizzle/migrations/", import.meta.url);
 function openParent(connections: ClusterConnections) {
   const client = connections.connect(PARENT_DATABASE);
   return { client, db: drizzle(client, { schema: parentSchema }) };
+}
+
+function newOrganizationCode() {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const characters = letters + "0123456789_";
+  let code: string;
+  do {
+    code = letters[randomInt(letters.length)] +
+      Array.from({ length: 7 }, () => characters[randomInt(characters.length)]).join("");
+  } while (!/[0-9]/.test(code) || !code.includes("_"));
+  return code;
 }
 
 async function ensureDatabase(sql: ReservedSql, name: string) {
@@ -68,18 +81,20 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
       const [schema] = await client<{ unrelated: boolean }[]>`
         select exists (
           select 1 from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'
-            and not (table_name = any(${Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName)}))
+            and not (table_name = any(${["platform_admins", ...Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName)]}))
         ) as unrelated
       `;
       if (schema?.unrelated) throw new DatabaseSetupError("The bizly database contains unrelated application tables.");
       await migrate(db, { migrationsFolder: fileURLToPath(parentMigrations) });
       if (admin) {
-        const [existing] = await db.select({ id: platformAdmins.id }).from(platformAdmins)
-          .where(eq(platformAdmins.email, admin.email));
+        const [existing] = await db.select({ email: platformAdmins.email }).from(platformAdmins);
+        if (existing && existing.email !== admin.email) {
+          throw new DatabaseSetupError("The parent database already has a Super Admin with a different email.");
+        }
         if (!existing) {
           await db.insert(platformAdmins).values({
             email: admin.email, password_hash: await hashPassword(admin.password), role_code: ROLE_SUPER_ADMIN,
-          }).onConflictDoNothing({ target: platformAdmins.email });
+          }).onConflictDoNothing({ target: platformAdmins.role_code });
         }
       }
     } finally {
@@ -122,10 +137,16 @@ export async function listVendors(connections: ClusterConnections) {
   }
 }
 
-async function registerVendor(db: Parent["db"], input: VendorRegistration) {
-  const { planCode, owner, organization_code, business_name, organization_details, previousSeedOwnerName } = input;
+async function registerVendor(db: Parent["db"], input: VendorRegistration, database: string) {
+  const { planCode, owner, business_name, organization_details, previousSeedOwnerName, existingOrganizationCode } = input;
+  const { business_description, ...regionalDefaults } = organization_details;
+  if (business_description !== undefined &&
+      (typeof business_description !== "string" || !business_description.trim() || business_description.length > 500)) {
+    throw new DatabaseSetupError("Business description must contain between 1 and 500 characters.");
+  }
   return db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(vendors).where(eq(vendors.organization_code, organization_code));
+    const [existing] = await tx.select().from(vendors).where(existingOrganizationCode
+      ? eq(vendors.organization_code, existingOrganizationCode) : eq(vendors.database_name, database));
     if (existing) {
       const [registered] = await tx.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, existing.id));
       const [plan] = await tx.select({ code: plans.code }).from(plans).where(eq(plans.id, existing.plan_id));
@@ -133,28 +154,38 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration) {
           (registered.name !== owner.name && registered.name !== previousSeedOwnerName) ||
           registered.phone !== owner.phone || plan?.code !== planCode ||
           existing.business_name !== business_name ||
-          Object.entries(organization_details).some(([key, value]) =>
-            existing.organization_details[key as keyof typeof organization_details] !== value)) {
+          Object.entries(regionalDefaults).some(([key, value]) =>
+            existing.organization_details[key as keyof typeof regionalDefaults] !== value)) {
         throw new DatabaseSetupError("The vendor code is already registered with different details.");
       }
       if (existing.status !== "pending" && existing.status !== "active") {
         throw new DatabaseSetupError("A suspended or pending-deletion vendor cannot be provisioned.");
       }
+      let vendor = existing;
+      if (business_description && !existing.organization_details.business_description) {
+        const details = { ...existing.organization_details, business_description };
+        await tx.update(vendors).set({ organization_details: details }).where(eq(vendors.id, existing.id));
+        vendor = { ...existing, organization_details: details };
+      }
       if (registered.name !== owner.name) {
         await tx.update(vendorOwners).set({ name: owner.name }).where(eq(vendorOwners.id, registered.id));
-        return { vendor: existing, owner: { ...registered, name: owner.name } };
+        return { vendor, owner: { ...registered, name: owner.name } };
       }
-      return { vendor: existing, owner: registered };
+      return { vendor, owner: registered };
     }
 
+    if (existingOrganizationCode) throw new DatabaseSetupError("No vendor has the specified organization code.");
     const [plan] = await tx.select().from(plans).where(eq(plans.code, planCode));
     if (!plan?.is_active) throw new DatabaseSetupError("Register an active plan before creating its vendor.");
     const uuid = randomUUID();
-    const [vendor] = await tx.insert(vendors).values({
-      uuid, organization_code, business_name, organization_details, plan_id: plan.id,
-      database_name: vendorDatabaseName(organization_code), runtime_role: vendorRuntimeRole(organization_code),
-    }).returning();
-    if (!vendor) throw new DatabaseSetupError("Failed to record the vendor.");
+    let vendor: Vendor | undefined;
+    for (let attempt = 0; !vendor && attempt < 10; attempt++) {
+      [vendor] = await tx.insert(vendors).values({
+        uuid, organization_code: newOrganizationCode(), business_name, organization_details, plan_id: plan.id,
+        database_name: database, runtime_role: vendorRuntimeRole(database),
+      }).onConflictDoNothing({ target: vendors.organization_code }).returning();
+    }
+    if (!vendor) throw new DatabaseSetupError("Could not allocate a unique organization code. Retry provisioning.");
     const [registered] = await tx.insert(vendorOwners).values({ vendor_id: vendor.id, ...owner })
       .onConflictDoNothing({ target: vendorOwners.email }).returning();
     if (!registered) throw new DatabaseSetupError("This Owner email is already registered.");
@@ -162,7 +193,9 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration) {
   });
 }
 
-async function prepareRuntimeLogin(sql: ReservedSql, db: Parent["db"], vendor: Vendor, key: Buffer) {
+async function prepareRuntimeLogin(
+  sql: ReservedSql, db: Parent["db"], vendor: Vendor, key: Buffer, existingPassword?: string,
+) {
   const role = vendor.runtime_role;
   const [result] = await sql<{ usable: boolean }[]>`
     select rolcanlogin and not rolsuper and not rolcreatedb and not rolcreaterole
@@ -176,10 +209,11 @@ async function prepareRuntimeLogin(sql: ReservedSql, db: Parent["db"], vendor: V
     throw new DatabaseSetupError("The vendor login must allow sign-in and have no elevated privileges or shared role memberships.");
   }
   const [stored] = await db.select().from(vendorDatabaseCredentials).where(eq(vendorDatabaseCredentials.vendor_id, vendor.id));
-  const adoptionVariable = "VENDOR_DB_PASSWORD_" + vendor.organization_code.toUpperCase();
   const password = stored ? decryptVendorPassword(stored.password_encrypted, vendor.uuid, key)
-    : result ? process.env[adoptionVariable] : randomBytes(32).toString("base64url");
-  if (!password) throw new DatabaseSetupError("Set " + adoptionVariable + " to the existing vendor database password before adopting the login.");
+    : result ? existingPassword : randomBytes(32).toString("base64url");
+  if (!password) {
+    throw new DatabaseSetupError("Adopt the existing database login with db:vendor:provision --upgrade --password-stdin before retrying.");
+  }
   if (!result) {
     if (!stored) {
       await db.insert(vendorDatabaseCredentials).values({
@@ -219,7 +253,7 @@ async function migrateVendor(
   try {
     await migrate(db, { migrationsFolder: fileURLToPath(tenantMigrations) });
     const { business, users, locations } = tenantSchema;
-    const { country, timezone, currency_code, currency_exponent } = vendor.organization_details;
+    const { country, timezone, currency_code, currency_exponent, business_description } = vendor.organization_details;
     return await db.transaction(async (tx) => {
       const location = {
         id: randomUUID(), code: "LOC01", name: "Main",
@@ -228,11 +262,16 @@ async function migrateVendor(
       await tx.insert(business).values({
         organization_code: vendor.organization_code,
         name: vendor.business_name, country, timezone, currency_code, currency_exponent,
+        business_description,
         locations: [location],
         payment_methods: [{ label: "Cash", is_active: true }],
       }).onConflictDoNothing({ target: business.business_key });
       await tx.update(business).set({ organization_code: vendor.organization_code })
         .where(and(eq(business.business_key, "business"), isNull(business.organization_code)));
+      if (business_description) {
+        await tx.update(business).set({ business_description })
+          .where(and(eq(business.business_key, "business"), isNull(business.business_description)));
+      }
       const [profile] = await tx.select().from(business).where(eq(business.business_key, "business"));
       if (profile?.organization_code !== vendor.organization_code) {
         throw new DatabaseSetupError("The vendor business organization code does not match the parent registry.");
@@ -314,15 +353,24 @@ async function migrateVendor(
 }
 
 export async function provisionVendor(connections: ClusterConnections, input: VendorRegistration, upgrade = false) {
-  return withClusterLock(connections, "bizly:vendor:" + input.organization_code, async (cluster) => {
-    const { client, db } = openParent(connections);
-    try {
-      const { vendor, owner } = await registerVendor(db, input);
+  const { client, db } = openParent(connections);
+  try {
+    let database: string;
+    if (input.existingOrganizationCode) {
+      const [target] = await db.select({ name: vendors.database_name }).from(vendors)
+        .where(eq(vendors.organization_code, input.existingOrganizationCode));
+      if (!target) throw new DatabaseSetupError("No vendor has the specified organization code.");
+      database = target.name;
+    } else {
+      database = vendorDatabaseName(input.business_name);
+    }
+    return await withClusterLock(connections, "bizly:vendor:" + database, async (cluster) => {
+      const { vendor, owner } = await registerVendor(db, input, database);
       if (vendor.database_status === "ready" && !upgrade) return vendor;
       let provisioning = false;
       try {
         const key = vendorCredentialKey();
-        const login = await prepareRuntimeLogin(cluster, db, vendor, key);
+        const login = await prepareRuntimeLogin(cluster, db, vendor, key, input.existingDatabasePassword);
         await db.update(vendors).set({ database_status: "provisioning" }).where(eq(vendors.id, vendor.id));
         provisioning = true;
         await ensureDatabase(cluster, vendor.database_name);
@@ -357,9 +405,9 @@ export async function provisionVendor(connections: ClusterConnections, input: Ve
         }
         throw error;
       }
-    } finally {
-      await client.end({ timeout: 5 });
-    }
-  });
+    });
+  } finally {
+    await client.end({ timeout: 5 });
+  }
 }
 

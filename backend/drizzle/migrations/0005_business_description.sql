@@ -1,0 +1,1 @@
+ALTER TABLE "business" ADD COLUMN "business_description" varchar(500);

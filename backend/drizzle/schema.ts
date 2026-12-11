@@ -114,6 +114,7 @@ export const business = pgTable("business", {
   business_key: text().default("business").notNull().unique(),
   organization_code: varchar({ length: 24 }).unique(),
   name: varchar({ length: 200 }).default("Bizly").notNull(),
+  business_description: varchar({ length: 500 }),
   logo_url: text(),
   address: varchar({ length: 500 }),
   phone: varchar({ length: 32 }),

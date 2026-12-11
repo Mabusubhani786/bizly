@@ -6,7 +6,7 @@ import { vendorCredentialKey } from "./vendor-credentials.ts";
 
 type PostInstallConfig = {
   plan: Parameters<typeof createPlan>[1];
-  vendors: Omit<VendorRegistration, "planCode">[];
+  vendors: Omit<VendorRegistration, "planCode" | "existingDatabasePassword">[];
 };
 
 async function readPostInstallConfig(connections: ClusterConnections) {

@@ -6,7 +6,7 @@ import { db } from "../../drizzle/index.ts";
 import { business } from "../../drizzle/schema.ts";
 
 const editable = [
-  "name", "logo_url", "address", "phone", "email", "country", "timezone", "currency_code",
+  "name", "business_description", "logo_url", "address", "phone", "email", "country", "timezone", "currency_code",
   "currency_exponent", "tax_registration_number", "receipt_header", "receipt_footer",
   "week_starts_on", "negative_stock_policy", "return_window_days", "setup_completed",
 ] as const;
@@ -31,6 +31,9 @@ function settings(body: unknown) {
       throw new RequestError("Invalid " + key);
     }
     const trimmed = value.trim();
+    if (key === "business_description" && trimmed.length > 500) {
+      throw new RequestError("Business description must be at most 500 characters.");
+    }
     if (key === "logo_url" && trimmed && !/^https?:\/\/[^\s]+$/i.test(trimmed)) {
       throw new RequestError("Invalid logo URL");
     }

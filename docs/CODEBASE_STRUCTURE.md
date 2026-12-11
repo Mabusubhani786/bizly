@@ -305,12 +305,7 @@ References are application-level. Embedded `{ _id, name }` values are snapshots,
 
 ### 4.5 Bootstrap and seed
 
-`npm run db:post-install` (`src/db/post-install.ts`):
-
-- Upserts the `business` singleton with defaults.
-- Seeds one default location and the Cash payment label for a fresh business.
-- Creates the Super Admin from `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD`.
-- Creates the Owner from `OWNER_EMAIL` / `OWNER_PASSWORD`. The built-in credential fallback is tracked as B-15.
+`npm run db:post-install` runs the PostgreSQL cluster installer in `src/db/cluster-post-install.ts`. It bootstraps the Super Admin in `bizly` and creates vendor databases and invited accounts from the fixtures in `backend/drizzle/post-install.sql`.
 
 ### 4.6 Database commands
 

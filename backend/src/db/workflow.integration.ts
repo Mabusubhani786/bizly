@@ -23,8 +23,8 @@ const url = (name: string, role?: string) => {
 const parent = connectParent(url("bizly"));
 try {
   const db = parent.db;
-  const [vendor] = await db.select().from(vendors).where(eq(vendors.organization_code, "alpha"));
-  const [bravo] = await db.select().from(vendors).where(eq(vendors.organization_code, "bravo"));
+  const [vendor] = await db.select().from(vendors).where(eq(vendors.database_name, "alpha_coffee"));
+  const [bravo] = await db.select().from(vendors).where(eq(vendors.database_name, "bravo_coffee"));
   assert.ok(vendor && bravo && vendor.status === "pending");
   const [owner] = await db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, vendor.id));
   const [admin] = await db.select().from(platformAdmins).where(eq(platformAdmins.email, "admin@example.test"));
