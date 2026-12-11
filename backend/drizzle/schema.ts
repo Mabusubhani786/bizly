@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, serial, text,
+  bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text,
   timestamp, uniqueIndex, uuid, varchar,
 } from "drizzle-orm/pg-core";
+import { recordFields } from "./record-fields.ts";
 
 export type NamedRef = { id: string | number; name: string };
 type BusinessLocation = NamedRef & {
@@ -60,14 +61,6 @@ type ReturnEntry = {
 
 export const paymentStatus = pgEnum("order_payment_status", ["unpaid", "partial", "paid"]);
 
-const recordFields = () => ({
-  id: serial().primaryKey(),
-  uuid: uuid().defaultRandom().notNull().unique(),
-  created_time: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  updated_time: timestamp({ withTimezone: true }).defaultNow().notNull(),
-  created_by: text().default("system").notNull(),
-  updated_by: text().default("system").notNull(),
-});
 const money = () => bigint({ mode: "number" });
 export const orderType = pgEnum("order_type", ["dine_in", "take_away"]);
 export const orderStatus = pgEnum("order_status", [

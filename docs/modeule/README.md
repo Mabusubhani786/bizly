@@ -1,11 +1,25 @@
 # Bizly module worklists
 
-These worklists expand the [execution plan](../EXECUTION_PLAN.md) into layer-specific flows and pending checklists. They use the audited status in the [E2E review](../E2E_REVIEW.md) and the task IDs in the [pending tracker](../TASK_PENDING.md). Scope comes from the [product PRD](../../PRD/Bizly_Product_Requirements_Specification_v3.md), [architecture and E2E flow](../../PRD/Bizly_Architecture_and_E2E_Flow.md), and [security design](../../PRD/Bizly_Security_Design.md). Proposed controls and open product decisions keep that status.
+These worklists expand the [execution plan](../EXECUTION_PLAN.md) with current implementation evidence and pending checklists. The [pending tracker](../TASK_PENDING.md) supplies backlog IDs. Scope comes from the [product PRD](../../PRD/Bizly_Product_Requirements_Specification_v3.md), [architecture and E2E flow](../../PRD/Bizly_Architecture_and_E2E_Flow.md), and [security design](../../PRD/Bizly_Security_Design.md). Proposed controls and open product decisions keep that status.
 
 - [Backend](./BACKEND.md) covers routes, domain operations and workers.
 - [Frontend](./FRONTEND.md) covers screens, interactions, device readiness and offline states.
 - [Database](./DATABASE.md) covers Supabase Postgres, durable device records, migrations and retention.
 - [Security](./SECURITY.md) covers permissions, tenant isolation, sensitive data and defensive verification.
+
+## Review baseline
+
+- **2026-12-11 · `ed7c213`.** The backend TypeScript build, order-totals test and Drizzle schema generation passed. The current application source expects sequence-backed `id`, separate `uuid`, and the shared audit fields. [Schema](../../backend/drizzle/schema.ts) · [Migration](../../backend/drizzle/migrations/0002_record_identity_and_audit.sql).
+- **Runtime evidence.** Earlier PostgreSQL smoke covered the connected login, catalog, draft, confirmation, reversal and stock paths on the pre-`0002` schema. The hosted Supabase baseline was verified through `0001`. Migration `0002` is prepared and unapplied per instruction. This review ran no migrations or database-backed tests. The [earlier E2E review](../E2E_REVIEW.md) is historical evidence.
+- **Frontend gate.** The application TypeScript check still fails on the unused React import in `scroll-area.tsx`. Business UI and browser E2E must be verified after the relevant backend and frontend work. [Frontend backlog](./FRONTEND.md#m2-authentication-and-access-control).
+
+Of the seven architecture flows, E2E-1 through E2E-5 have partial implementation, while E2E-6 and E2E-7 are pending. Zero of seven meet full PRD acceptance. A stored field, a route, or an earlier smoke check represents progress in its own scope.
+
+## Next implementation sequence
+
+1. **Database and access gates.** Keep the prepared migration unapplied. Record the future PostgreSQL verification under Database and settle `BLOCK-01` and `FOUND-01` for tenant, role and location access. Restore the frontend type-check in parallel. [Database worklist](./DATABASE.md#cross-module-pending-work) · [Security access work](./SECURITY.md#m2-authentication-and-access-control).
+2. **First sale and offline proof.** Match PRD §18’s first-build scope, F-12, F-15, F-24 and F-26. Finish authoritative price and stock handling, then prove device-first sale, retry and reconciliation. Exercise the connected and disconnected flows, including the two-device shortage case. [Orders](./BACKEND.md#m7-orders-and-payment-recording) · [Offline work](./BACKEND.md#m15-offline-working-and-reconciliation).
+3. **Trading completion.** Close setup, staff, payment, refund, audit, notifications, reports and day-close gaps with their UI and database work. Keep F-10, F-22 and F-23 as movable MVP scope only with the client approval specified in the PRD. [MVP scope](../../PRD/Bizly_Product_Requirements_Specification_v3.md#18-mvp-and-feature-prioritization).
 
 ## PRD flow coverage
 

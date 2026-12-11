@@ -1,6 +1,8 @@
 # Bizly PostgreSQL schema
 
-The backend schema is defined in [Drizzle](backend/drizzle/schema.ts) and deployed with the [SQL migrations](backend/drizzle/migrations/). Supabase connection and bootstrap instructions are in the [database setup](backend/drizzle/README.md).
+The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores platform Super Admin accounts, plans, vendor metadata and database routing and readiness, and the globally unique vendor Owner email directory. It contains no catalog, order, or stock tables.
+
+Each vendor database uses the [trading schema](backend/drizzle/schema.ts) and its [SQL migrations](backend/drizzle/migrations/). Vendor Owners and Staff use their vendor's database. See the [database setup](backend/drizzle/README.md) for the provisioning flow and connection details.
 
 | Table | Purpose |
 |---|---|
