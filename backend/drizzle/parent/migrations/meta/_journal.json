@@ -15,6 +15,34 @@
       "when": 1796972524512,
       "tag": "0001_platform_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796979588693,
+      "tag": "0002_organization_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796980000018,
+      "tag": "0003_compact_organization_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796980587716,
+      "tag": "0004_vendor_sites",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796980980696,
+      "tag": "0005_vendor_database_credentials",
+      "breakpoints": true
     }
   ]
 }

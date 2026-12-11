@@ -3,8 +3,7 @@ import postgres, { type ReservedSql } from "postgres";
 export const PARENT_DATABASE = "bizly";
 
 const vendorCodePattern = /^[a-z][a-z0-9_]{2,23}$/;
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const vendorDatabasePattern = /^bizly_vendor_[0-9a-f]{32}$/;
+const vendorDatabasePattern = /^bizly_vendor_(?:[a-z][a-z0-9_]{2,23}|[0-9a-f]{32})$/;
 
 export function isManagedDatabaseName(name: string) {
   return name === PARENT_DATABASE || vendorDatabasePattern.test(name);
@@ -19,9 +18,8 @@ export function validateVendorCode(value: string) {
   return value;
 }
 
-export function vendorDatabaseName(uuid: string) {
-  if (!uuidPattern.test(uuid)) throw new DatabaseSetupError("Invalid vendor UUID.");
-  return "bizly_vendor_" + uuid.replaceAll("-", "");
+export function vendorDatabaseName(organizationCode: string) {
+  return "bizly_vendor_" + validateVendorCode(organizationCode);
 }
 
 export function vendorRuntimeRole(vendorCode: string) {
@@ -79,6 +77,18 @@ export class ClusterConnections {
     const url = new URL(this.endpoint);
     url.pathname = "/" + database;
     return postgres(url.toString(), { max: 1, prepare: false, connect_timeout: 10 });
+  }
+
+  vendorUrl(database: string, role: string, password: string) {
+    if (!vendorDatabasePattern.test(database) || !/^bizly_app_[a-z][a-z0-9_]{2,23}$/.test(role)) {
+      throw new DatabaseSetupError("Invalid vendor database or login.");
+    }
+    const endpoint = new URL(this.endpoint);
+    const project = endpoint.hostname.endsWith(".pooler.supabase.com") ? endpoint.username.split(".")[1] : undefined;
+    endpoint.username = project ? role + "." + project : role;
+    endpoint.password = encodeURIComponent(password);
+    endpoint.pathname = "/" + database;
+    return endpoint.toString();
   }
 
   get address() {

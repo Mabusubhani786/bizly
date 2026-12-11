@@ -27,17 +27,21 @@ export const plans = pgTable("plans", {
   check("plans_location_limit_check", sql`${t.location_limit} >= 1`),
 ]).enableRLS();
 
+export type OrganizationDetails = {
+  country: string;
+  timezone: string;
+  currency_code: string;
+  currency_exponent: number;
+};
+
 export const vendors = pgTable("vendors", {
   ...recordFields(),
-  code: varchar({ length: 24 }).notNull().unique(),
+  organization_code: varchar({ length: 24 }).notNull().unique("vendors_code_unique"),
   business_name: varchar({ length: 200 }).notNull(),
   plan_id: integer().notNull().references(() => plans.id),
-  country: varchar({ length: 2 }).notNull(),
-  timezone: varchar({ length: 64 }).notNull(),
-  currency_code: varchar({ length: 3 }).notNull(),
-  currency_exponent: integer().notNull(),
+  organization_details: jsonb().$type<OrganizationDetails>().notNull(),
   status: vendorStatus().default("pending").notNull(),
-  database_name: varchar({ length: 63 }).notNull().unique(),
+  database_name: varchar("vendor_name", { length: 63 }).notNull().unique("vendors_database_name_unique"),
   runtime_role: varchar({ length: 63 }).notNull().unique(),
   database_status: databaseStatus().default("pending").notNull(),
   plan_expires_at: timestamp({ withTimezone: true }),
@@ -47,11 +51,30 @@ export const vendors = pgTable("vendors", {
   restore_status: vendorStatus(),
   purged_at: timestamp({ withTimezone: true }),
 }, (t) => [
-  check("vendors_database_name_check", sql`${t.database_name} = 'bizly_vendor_' || replace(${t.uuid}::text, '-', '')`),
-  check("vendors_runtime_role_check", sql`${t.runtime_role} = 'bizly_app_' || ${t.code}`),
-  check("vendors_code_check", sql`${t.code} ~ '^[a-z][a-z0-9_]{2,23}$'`),
-  check("vendors_currency_exponent_check", sql`${t.currency_exponent} between 0 and 4`),
+  check("vendors_database_name_check", sql`${t.database_name} in (
+    'bizly_vendor_' || ${t.organization_code},
+    'bizly_vendor_' || replace(${t.uuid}::text, '-', '')
+  )`),
+  check("vendors_runtime_role_check", sql`${t.runtime_role} = 'bizly_app_' || ${t.organization_code}`),
+  check("vendors_code_check", sql`${t.organization_code} ~ '^[a-z][a-z0-9_]{2,23}$'`),
+  check("vendors_organization_details_check", sql`(
+    jsonb_typeof(${t.organization_details}) = 'object'
+    and jsonb_typeof(${t.organization_details}->'country') = 'string'
+    and length(${t.organization_details}->>'country') <= 2
+    and jsonb_typeof(${t.organization_details}->'timezone') = 'string'
+    and length(${t.organization_details}->>'timezone') <= 64
+    and jsonb_typeof(${t.organization_details}->'currency_code') = 'string'
+    and length(${t.organization_details}->>'currency_code') <= 3
+    and jsonb_typeof(${t.organization_details}->'currency_exponent') = 'number'
+    and (${t.organization_details}->>'currency_exponent') ~ '^[0-4]$'
+  ) is true`),
 ]).enableRLS();
+
+export const vendorDatabaseCredentials = pgTable("vendor_database_credentials", {
+  ...recordFields(),
+  vendor_id: integer().notNull().unique().references(() => vendors.id),
+  password_encrypted: text().notNull(),
+}).enableRLS();
 
 export const vendorOwners = pgTable("vendor_owners", {
   ...recordFields(),
@@ -61,6 +84,18 @@ export const vendorOwners = pgTable("vendor_owners", {
   phone: varchar({ length: 32 }).notNull(),
 }, (t) => [
   check("vendor_owners_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),
+]).enableRLS();
+
+export const vendorSites = pgTable("vendor_sites", {
+  ...recordFields(),
+  vendor_id: integer().notNull().references(() => vendorOwners.vendor_id),
+  location_uuid: uuid().notNull(),
+  code: varchar({ length: 32 }).notNull(),
+  name: varchar({ length: 200 }).notNull(),
+  is_default: boolean().notNull(),
+  is_active: boolean().notNull(),
+}, (t) => [
+  uniqueIndex("vendor_sites_location_key").on(t.vendor_id, t.location_uuid),
 ]).enableRLS();
 
 export const ownerActivations = pgTable("owner_activations", {

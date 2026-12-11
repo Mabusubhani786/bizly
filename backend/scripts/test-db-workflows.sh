@@ -14,6 +14,7 @@ export DATABASE_URL="postgresql://bizly_operator@127.0.0.1:$port/postgres"
 # Exercise the single-URL setup even when backend/.env contains an override.
 export DATABASE_CLUSTER_URL=""
 export SUPER_ADMIN_EMAIL=admin@example.test SUPER_ADMIN_PASSWORD='LocalParentAdmin!2026' BCRYPT_SALT_ROUNDS=5
+export VENDOR_DB_ENCRYPTION_KEY="$(openssl rand -hex 32)" VENDOR_DB_PASSWORD_ALPHA='LocalAlphaFixture!2026'
 query() { "$pg/psql" "$1" -XAt -v ON_ERROR_STOP=1 -c "$2"; }
 parent="postgresql://bizly_operator@127.0.0.1:$port/bizly"
 npm run db:parent:setup
@@ -27,21 +28,33 @@ vendor() {
   npm run db:vendor:provision -- --code "$1" --name "$2" --plan starter --owner-email "$3" \
     --owner-name 'Sample Owner' --owner-phone '+919876543210' --country IN --timezone Asia/Kolkata --currency INR "${@:4}"
 }
-if vendor alpha 'Alpha Coffee' alpha@example.test; then echo "Expected missing runtime role failure"; exit 1; fi
-test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
-query "$DATABASE_URL" "create role bizly_app_alpha login; create role bizly_app_bravo login"
+query "$DATABASE_URL" "create role bizly_app_alpha nologin"
+if vendor alpha 'Alpha Coffee' alpha@example.test; then echo "Expected unusable runtime role failure"; exit 1; fi
+test "$(query "$parent" "select database_status from vendors where organization_code='alpha'")" = failed
+query "$DATABASE_URL" "alter role bizly_app_alpha login password 'LocalAlphaFixture!2026'"
 vendor alpha 'Alpha Coffee' alpha@example.test
 vendor alpha 'Alpha Coffee' alpha@example.test
 vendor alpha 'Alpha Coffee' alpha@example.test --upgrade
 vendor bravo 'Bravo Coffee' bravo@example.test
 test "$(query "$parent" "select count(*) from vendors where database_status='ready' and status='pending'")" = 2
-alpha_db=$(query "$parent" "select database_name from vendors where code='alpha'")
-bravo_db=$(query "$parent" "select database_name from vendors where code='bravo'")
+test "$(query "$parent" "select count(*) from vendors where organization_details = '{\"country\":\"IN\",\"timezone\":\"Asia/Kolkata\",\"currency_code\":\"INR\",\"currency_exponent\":2}'::jsonb")" = 2
+alpha_db=$(query "$parent" "select vendor_name from vendors where organization_code='alpha'")
+bravo_db=$(query "$parent" "select vendor_name from vendors where organization_code='bravo'")
+test "$alpha_db" = bizly_vendor_alpha
+test "$bravo_db" = bizly_vendor_bravo
+test "$(query "$parent" "select count(*) from vendor_database_credentials where password_encrypted <> 'LocalAlphaFixture!2026'")" = 2
 test "$alpha_db" != "$bravo_db"
 alpha="postgresql://bizly_app_alpha@127.0.0.1:$port/$alpha_db"
 bravo="postgresql://bizly_app_bravo@127.0.0.1:$port/$bravo_db"
 test "$(query "$alpha" "select name from business")" = 'Alpha Coffee'
 test "$(query "$bravo" "select name from business")" = 'Bravo Coffee'
+test "$(query "$bravo" "select to_regclass('public.platform_admins') is null and to_regclass('public.vendors') is null")" = t
+test "$(query "$alpha" "select organization_code from business")" = alpha
+test "$(query "$bravo" "select organization_code from business")" = bravo
+test "$(query "$parent" "select count(*) from vendor_sites join vendor_owners using (vendor_id) where is_default and is_active")" = 2
+test "$(query "$parent" "select location_uuid from vendor_sites join vendors on vendors.id=vendor_sites.vendor_id where organization_code='alpha'")" = "$(query "$alpha" "select uuid from locations where is_default")"
+if query "$alpha" "update business set organization_code='bravo'" > "$scratch/denied" 2>&1; then exit 1; fi
+grep -q 'bizly_vendor_organization_code' "$scratch/denied"
 test "$(query "$alpha" "select uuid from users where email='alpha@example.test' and status='invited' and password is null")" = "$(query "$parent" "select uuid from vendor_owners where email='alpha@example.test'")"
 if query "postgresql://bizly_app_alpha@127.0.0.1:$port/$bravo_db" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'permission denied for database' "$scratch/denied"
@@ -52,13 +65,15 @@ grep -q 'bizly_vendor_user_role' "$scratch/denied"
 test "$(query "$alpha" "insert into categories (name) values ('Coffee') returning name" | head -1)" = Coffee
 test "$(query "$bravo" "select count(*) from categories")" = 0
 if vendor charlie 'Duplicate Owner' alpha@example.test; then exit 1; fi
-test "$(query "$parent" "select count(*) from vendors where code='charlie'")" = 0
+test "$(query "$parent" "select count(*) from vendors where organization_code='charlie'")" = 0
 echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
 
 BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" node --import tsx src/db/workflow.integration.ts
 
 DATABASE_MIGRATION_URL="$DATABASE_URL" npm run db:setup
 test "$(query "$DATABASE_URL" "select count(*) from locations where is_default and is_active")" = 1
+test "$(query "$DATABASE_URL" "select organization_code is null from business")" = t
+test "$(query "$DATABASE_URL" "select count(*) from users where role_code='SUPER_ADMIN'")" = 0
 JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
 
 maintenance() { npm run "$@"; }
@@ -79,7 +94,7 @@ test "$(query "$alpha" "select count(*) from orders")" = 0
 test "$(query "$alpha" "insert into categories (name) values ('After clear') returning id" | head -1)" = 1
 test "$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")" = "$migrations"
 test "$(query "$alpha_operator" "select id from unrelated")" = 42
-test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
+test "$(query "$parent" "select database_status from vendors where organization_code='alpha'")" = failed
 maintenance db:drop -- --database "$alpha_db" --confirm "$alpha_db"
 test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname='$alpha_db'")" = 0
 test "$(query "$bravo" "select count(*) from business")" = 1

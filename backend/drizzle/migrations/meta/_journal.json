@@ -29,6 +29,13 @@
       "when": 1796972526148,
       "tag": "0003_tenant_workflows",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796979800895,
+      "tag": "0004_vendor_organization_code",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,12 @@
 # Bizly PostgreSQL schema
 
-The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores Super Admins, plans, vendors, the unique Owner email directory, hashed activation links, lifecycle events, subscription payments, templates and content-free purge receipts. It contains no catalog, order, or stock tables.
+The [parent schema](backend/drizzle/parent/schema.ts) belongs in `bizly`. It stores Super Admins, plans, vendors, the unique Owner email directory, hashed activation links, lifecycle events, subscription payments, templates and content-free purge receipts. Each vendor registry row has a unique `organization_code` alongside its numeric ID and UUID. The registry maps the code to the vendor's database name and runtime role. Trading records live in the vendor databases.
+
+The parent registry groups country, time zone, currency code, and currency exponent in `organization_details`. Provisioning uses these values to seed the vendor's `business` profile. The vendor profile stores its operating settings, contact information, tax details, receipt settings, payment labels, and locations.
+
+The parent `vendor_sites` directory links each site to the vendor's Owner record and identifies it by the UUID of the matching tenant location. Provisioning and upgrades refresh the site's code, name, and active/default status. Vendor users and detailed site records live in the vendor databases.
+
+`vendors.vendor_name` stores the physical PostgreSQL database name. New names use `bizly_vendor_<organization_code>`. The parent stores the corresponding PostgreSQL login password encrypted in `vendor_database_credentials`. The Owner's application password hash stays in the tenant's `users` table.
 
 Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [workflow schema](backend/drizzle/workflow-schema.ts) and their [SQL migrations](backend/drizzle/migrations/). Vendor Owners and Staff use their vendor's database. See the [database setup](backend/drizzle/README.md) for the provisioning flow and connection details.
 
@@ -8,7 +14,7 @@ Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [
 |---|---|
 | `users` | Application accounts, role and location grants. JWT sessions continue using the account UUID. |
 | `user_auth_tokens` | Hashed refresh tokens, expiry, revocation, and rotation history, linked to the account UUID. |
-| `business` | Singleton trading profile, with location and manual payment labels. |
+| `business` | Singleton trading profile with location and manual payment labels. Managed vendor databases store the same `organization_code` as the parent registry. |
 | `categories` | Display order, activation and soft deletion. Live names are unique. |
 | `products` | Prices in minor units, stock balance and category references. Live SKUs are unique. |
 | `menus` | Menu items, price overrides and publishing metadata. |

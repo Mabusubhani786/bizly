@@ -112,6 +112,7 @@ export const userAuthTokens = pgTable("user_auth_tokens", {
 export const business = pgTable("business", {
   ...recordFields(),
   business_key: text().default("business").notNull().unique(),
+  organization_code: varchar({ length: 24 }).unique(),
   name: varchar({ length: 200 }).default("Bizly").notNull(),
   logo_url: text(),
   address: varchar({ length: 500 }),
@@ -132,6 +133,7 @@ export const business = pgTable("business", {
   locations: jsonb().$type<BusinessLocation[]>().default([]).notNull(),
 }, (t) => [
   check("business_singleton_check", sql`${t.business_key} = 'business'`),
+  check("business_organization_code_check", sql`${t.organization_code} ~ '^[a-z][a-z0-9_]{2,23}$'`),
   check("business_currency_exponent_check", sql`${t.currency_exponent} between 0 and 4`),
   check("business_week_starts_on_check", sql`${t.week_starts_on} in (0, 1)`),
   check("business_return_window_check", sql`${t.return_window_days} >= 0`),

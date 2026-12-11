@@ -1,18 +1,19 @@
 import "dotenv/config";
 import { parseArgs } from "node:util";
 import { ClusterConnections, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
-import { createPlan, provisionVendor, setupParent } from "./tenant-provisioning.ts";
+import { createPlan, listVendors, provisionVendor, setupParent } from "./tenant-provisioning.ts";
 
 const usage = `Bizly PostgreSQL database setup
 
   db:parent:setup
+  db:vendor:list
   db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
   db:vendor:provision -- --code coffee_shop --name "Coffee Shop" --plan starter \
     --owner-email owner@example.com --owner-name "Business Owner" --owner-phone "+919876543210" \
     --country IN --timezone Asia/Kolkata --currency INR --currency-exponent 2
 
 Set DATABASE_URL with a PostgreSQL role that has CREATEDB. Supabase shared pooler URLs use session mode for setup.
-Create a dedicated login named bizly_app_<vendor-code> before provisioning.`;
+Provisioning creates a dedicated bizly_app_<organization-code> login if it is missing.`;
 
 function required(value: string | undefined, label: string, maxLength = 200) {
   const cleaned = value?.trim() ?? "";
@@ -43,6 +44,11 @@ async function main() {
 
   const connections = ClusterConnections.fromEnv(process.env);
   switch (command) {
+    case "list-vendors": {
+      parseArgs({ args });
+      console.table(await listVendors(connections));
+      return;
+    }
     case "parent": {
       parseArgs({ args });
       const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim();
@@ -95,15 +101,19 @@ async function main() {
         throw new DatabaseSetupError("Use a valid IANA time zone.");
       }
       const vendor = await provisionVendor(connections, {
-        code: validateVendorCode(required(values.code, "vendor code", 24)),
+        organization_code: validateVendorCode(required(values.code, "organization code", 24)),
         business_name: required(values.name, "business name"),
         planCode: required(values.plan, "plan code", 24),
-        country, timezone, currency_code: currency,
-        currency_exponent: integer(values["currency-exponent"] ?? "2", "currency exponent", 0, 4),
+        organization_details: {
+          country, timezone, currency_code: currency,
+          currency_exponent: integer(values["currency-exponent"] ?? "2", "currency exponent", 0, 4),
+        },
         owner: { email: email(values["owner-email"]), name: required(values["owner-name"], "Owner name"), phone },
       }, values.upgrade ?? false);
       console.log(JSON.stringify({
-        vendorCode: vendor.code, database: vendor.database_name, runtimeRole: vendor.runtime_role,
+        vendorCode: vendor.organization_code, organization_code: vendor.organization_code,
+        vendor_name: vendor.database_name,
+        database: vendor.database_name, runtimeRole: vendor.runtime_role,
         databaseStatus: vendor.database_status, vendorStatus: vendor.status,
       }));
       return;

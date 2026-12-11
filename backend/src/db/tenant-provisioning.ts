@@ -1,29 +1,34 @@
-import { randomUUID } from "node:crypto";
-import { eq, getTableName, is, Table, sql as statement } from "drizzle-orm";
+import { randomBytes, randomUUID } from "node:crypto";
+import { and, eq, getTableName, is, isNull, notInArray, Table, sql as statement } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
+import postgres from "postgres";
 import type { ReservedSql } from "postgres";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import * as coreSchema from "../../drizzle/schema.ts";
 import * as workflowSchema from "../../drizzle/workflow-schema.ts";
 const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
+import { getRoleDefinition, ROLE_SUPER_ADMIN, ROLE_VENDOR_OWNER, ROLE_VENDOR_STAFF } from "../modules/role.definitions.ts";
 import {
-  ClusterConnections, DatabaseSetupError, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
+  ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
 } from "./database-address.ts";
+import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, vendorCredentialKey } from "./vendor-credentials.ts";
 
-const { platformAdmins, plans, vendors, vendorOwners } = parentSchema;
+const { platformAdmins, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials } = parentSchema;
 type Parent = ReturnType<typeof openParent>;
 type Vendor = typeof vendors.$inferSelect;
 type Plan = Pick<typeof plans.$inferInsert, "code" | "name" | "staff_limit" | "location_limit">;
 
 export type VendorRegistration = Pick<
   typeof vendors.$inferInsert,
-  "code" | "business_name" | "country" | "timezone" | "currency_code" | "currency_exponent"
+  "organization_code" | "business_name" | "organization_details"
 > & {
   planCode: string;
   owner: Pick<typeof vendorOwners.$inferInsert, "email" | "name" | "phone">;
+  previousSeedOwnerName?: string;
+  seedStaff?: { email: string; name: string };
 };
 
 const parentMigrations = new URL("../../drizzle/parent/migrations/", import.meta.url);
@@ -35,6 +40,7 @@ function openParent(connections: ClusterConnections) {
 }
 
 async function ensureDatabase(sql: ReservedSql, name: string) {
+  if (!isManagedDatabaseName(name)) throw new DatabaseSetupError("Invalid provisioning database name.");
   const marker = "bizly-managed:" + name;
   const [database] = await sql<{ owned: boolean; marker: string | null }[]>`
     select pg_catalog.pg_get_userbyid(datdba) = current_user as owned,
@@ -43,10 +49,6 @@ async function ensureDatabase(sql: ReservedSql, name: string) {
   `;
   if (!database) {
     await sql`create database ${sql(name)} with template template0 allow_connections false`;
-    // COMMENT accepts a SQL literal. Restrict both possible database name formats.
-    if (name !== PARENT_DATABASE && !/^bizly_vendor_[0-9a-f]{32}$/.test(name)) {
-      throw new DatabaseSetupError("Invalid provisioning database name.");
-    }
     const [comment] = await sql<{ command: string }[]>`
       select format('comment on database %I is %L', ${name}::text, ${marker}::text) as command
     `;
@@ -76,7 +78,7 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
           .where(eq(platformAdmins.email, admin.email));
         if (!existing) {
           await db.insert(platformAdmins).values({
-            email: admin.email, password_hash: await hashPassword(admin.password),
+            email: admin.email, password_hash: await hashPassword(admin.password), role_code: ROLE_SUPER_ADMIN,
           }).onConflictDoNothing({ target: platformAdmins.email });
         }
       }
@@ -102,20 +104,45 @@ export async function createPlan(connections: ClusterConnections, plan: Plan) {
   }
 }
 
+export async function listVendors(connections: ClusterConnections) {
+  const { client, db } = openParent(connections);
+  try {
+    return await db.select({
+      id: vendors.id,
+      organization_code: vendors.organization_code,
+      business_name: vendors.business_name,
+      vendor_name: vendors.database_name,
+      owner_name: vendorOwners.name,
+      email: vendorOwners.email,
+      runtime_role: vendors.runtime_role,
+      database_status: vendors.database_status,
+    }).from(vendors).leftJoin(vendorOwners, eq(vendorOwners.vendor_id, vendors.id)).orderBy(vendors.organization_code);
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+}
+
 async function registerVendor(db: Parent["db"], input: VendorRegistration) {
-  const { planCode, owner, ...details } = input;
+  const { planCode, owner, organization_code, business_name, organization_details, previousSeedOwnerName } = input;
   return db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(vendors).where(eq(vendors.code, input.code));
+    const [existing] = await tx.select().from(vendors).where(eq(vendors.organization_code, organization_code));
     if (existing) {
       const [registered] = await tx.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, existing.id));
       const [plan] = await tx.select({ code: plans.code }).from(plans).where(eq(plans.id, existing.plan_id));
-      if (!registered || registered.email !== owner.email || registered.name !== owner.name ||
+      if (!registered || registered.email !== owner.email ||
+          (registered.name !== owner.name && registered.name !== previousSeedOwnerName) ||
           registered.phone !== owner.phone || plan?.code !== planCode ||
-          Object.entries(details).some(([key, value]) => existing[key as keyof typeof details] !== value)) {
+          existing.business_name !== business_name ||
+          Object.entries(organization_details).some(([key, value]) =>
+            existing.organization_details[key as keyof typeof organization_details] !== value)) {
         throw new DatabaseSetupError("The vendor code is already registered with different details.");
       }
       if (existing.status !== "pending" && existing.status !== "active") {
         throw new DatabaseSetupError("A suspended or pending-deletion vendor cannot be provisioned.");
+      }
+      if (registered.name !== owner.name) {
+        await tx.update(vendorOwners).set({ name: owner.name }).where(eq(vendorOwners.id, registered.id));
+        return { vendor: existing, owner: { ...registered, name: owner.name } };
       }
       return { vendor: existing, owner: registered };
     }
@@ -124,8 +151,8 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration) {
     if (!plan?.is_active) throw new DatabaseSetupError("Register an active plan before creating its vendor.");
     const uuid = randomUUID();
     const [vendor] = await tx.insert(vendors).values({
-      uuid, ...details, plan_id: plan.id,
-      database_name: vendorDatabaseName(uuid), runtime_role: vendorRuntimeRole(input.code),
+      uuid, organization_code, business_name, organization_details, plan_id: plan.id,
+      database_name: vendorDatabaseName(organization_code), runtime_role: vendorRuntimeRole(organization_code),
     }).returning();
     if (!vendor) throw new DatabaseSetupError("Failed to record the vendor.");
     const [registered] = await tx.insert(vendorOwners).values({ vendor_id: vendor.id, ...owner })
@@ -135,7 +162,8 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration) {
   });
 }
 
-async function validateRuntimeRole(sql: ReservedSql, role: string) {
+async function prepareRuntimeLogin(sql: ReservedSql, db: Parent["db"], vendor: Vendor, key: Buffer) {
+  const role = vendor.runtime_role;
   const [result] = await sql<{ usable: boolean }[]>`
     select rolcanlogin and not rolsuper and not rolcreatedb and not rolcreaterole
       and not rolreplication and not rolbypassrls and rolname <> current_user
@@ -144,40 +172,115 @@ async function validateRuntimeRole(sql: ReservedSql, role: string) {
       as usable
     from pg_catalog.pg_roles r where rolname = ${role}
   `;
-  if (!result?.usable) throw new DatabaseSetupError("Create the dedicated vendor login without elevated privileges or shared role memberships before provisioning.");
+  if (result && !result.usable) {
+    throw new DatabaseSetupError("The vendor login must allow sign-in and have no elevated privileges or shared role memberships.");
+  }
+  const [stored] = await db.select().from(vendorDatabaseCredentials).where(eq(vendorDatabaseCredentials.vendor_id, vendor.id));
+  const adoptionVariable = "VENDOR_DB_PASSWORD_" + vendor.organization_code.toUpperCase();
+  const password = stored ? decryptVendorPassword(stored.password_encrypted, vendor.uuid, key)
+    : result ? process.env[adoptionVariable] : randomBytes(32).toString("base64url");
+  if (!password) throw new DatabaseSetupError("Set " + adoptionVariable + " to the existing vendor database password before adopting the login.");
+  if (!result) {
+    if (!stored) {
+      await db.insert(vendorDatabaseCredentials).values({
+        vendor_id: vendor.id, password_encrypted: encryptVendorPassword(password, vendor.uuid, key),
+      });
+    }
+    const [ddl] = await sql<{ command: string }[]>`
+      select format('create role %I login password %L', ${role}::text, ${postgresPasswordVerifier(password)}::text) as command
+    `;
+    await sql.unsafe(ddl!.command);
+  }
+  return { password, adopt: Boolean(result && !stored) };
 }
 
-async function migrateVendor(connections: ClusterConnections, vendor: Vendor, owner: typeof vendorOwners.$inferSelect) {
+async function verifyRuntimeLogin(connections: ClusterConnections, vendor: Vendor, password: string) {
+  const runtime = postgres(connections.vendorUrl(vendor.database_name, vendor.runtime_role, password), {
+    max: 1, prepare: false, connect_timeout: 10,
+  });
+  try {
+    const [current] = await runtime<{ database_name: string; role_name: string }[]>`
+      select current_database() as database_name, current_user as role_name
+    `;
+    if (current?.database_name !== vendor.database_name || current.role_name !== vendor.runtime_role) {
+      throw new DatabaseSetupError("The vendor credential connected to an unexpected database or role.");
+    }
+  } finally {
+    await runtime.end({ timeout: 5 });
+  }
+}
+
+async function migrateVendor(
+  connections: ClusterConnections, vendor: Vendor, owner: typeof vendorOwners.$inferSelect, previousSeedOwnerName?: string,
+  seedStaff?: VendorRegistration["seedStaff"],
+) {
   const sql = connections.connect(vendor.database_name);
   const db = drizzle(sql, { schema: tenantSchema });
   try {
     await migrate(db, { migrationsFolder: fileURLToPath(tenantMigrations) });
     const { business, users, locations } = tenantSchema;
-    await db.transaction(async (tx) => {
+    const { country, timezone, currency_code, currency_exponent } = vendor.organization_details;
+    return await db.transaction(async (tx) => {
       const location = {
         id: randomUUID(), code: "LOC01", name: "Main",
         is_default: true, is_active: true, is_deleted: false,
       };
       await tx.insert(business).values({
-        name: vendor.business_name, country: vendor.country, timezone: vendor.timezone,
-        currency_code: vendor.currency_code, currency_exponent: vendor.currency_exponent,
+        organization_code: vendor.organization_code,
+        name: vendor.business_name, country, timezone, currency_code, currency_exponent,
         locations: [location],
         payment_methods: [{ label: "Cash", is_active: true }],
       }).onConflictDoNothing({ target: business.business_key });
+      await tx.update(business).set({ organization_code: vendor.organization_code })
+        .where(and(eq(business.business_key, "business"), isNull(business.organization_code)));
       const [profile] = await tx.select().from(business).where(eq(business.business_key, "business"));
-      const defaultLocation = profile?.locations.find((entry) => entry.is_default);
-      if (!profile || !defaultLocation || typeof defaultLocation.id !== "string") {
-        throw new DatabaseSetupError("The vendor business needs a default location with a stable UUID.");
+      if (profile?.organization_code !== vendor.organization_code) {
+        throw new DatabaseSetupError("The vendor business organization code does not match the parent registry.");
       }
-      await tx.insert(locations).values({
-        uuid: defaultLocation.id, business_id: profile.uuid, name: defaultLocation.name,
-        code: defaultLocation.code, is_default: true, is_active: defaultLocation.is_active,
-      }).onConflictDoNothing({ target: locations.uuid });
+      let [primarySite] = await tx.select().from(locations)
+        .where(and(eq(locations.business_id, profile.uuid), eq(locations.is_default, true)));
+      if (!primarySite) {
+        const defaultLocation = profile.locations.find((entry) => entry.is_default && entry.is_active && !entry.is_deleted);
+        if (!defaultLocation || typeof defaultLocation.id !== "string") {
+          throw new DatabaseSetupError("The vendor business needs an active default location with a stable UUID.");
+        }
+        [primarySite] = await tx.insert(locations).values({
+          uuid: defaultLocation.id, business_id: profile.uuid, name: defaultLocation.name,
+          code: defaultLocation.code, is_default: true, is_active: true,
+        }).onConflictDoUpdate({
+          target: locations.uuid, set: { is_default: true, is_active: true },
+        }).returning();
+      }
+      if (!primarySite) throw new DatabaseSetupError("The vendor default location could not be created.");
+      const siteGrant = [{ id: primarySite.uuid, name: primarySite.name }];
       await tx.insert(users).values({
         uuid: owner.uuid, name: owner.name, email: owner.email, phone: owner.phone,
-        role_code: "VENDOR_OWNER", status: "invited",
+        role_code: ROLE_VENDOR_OWNER, status: "invited", locations: siteGrant,
+        permissions: [...getRoleDefinition(ROLE_VENDOR_OWNER).permissions], revenue_visible: true,
       }).onConflictDoNothing({ target: users.uuid });
+      await tx.update(users).set({ locations: siteGrant }).where(and(
+        eq(users.uuid, owner.uuid), eq(users.role_code, ROLE_VENDOR_OWNER),
+        statement`jsonb_array_length(${users.locations}) = 0`,
+      ));
+      if (seedStaff) {
+        await tx.insert(users).values({
+          ...seedStaff, role_code: ROLE_VENDOR_STAFF, status: "invited", locations: siteGrant,
+        }).onConflictDoNothing({ target: users.email });
+      }
+      if (previousSeedOwnerName) {
+        await tx.update(users).set({ name: owner.name }).where(and(
+          eq(users.uuid, owner.uuid), eq(users.role_code, "VENDOR_OWNER"), eq(users.name, previousSeedOwnerName),
+        ));
+      }
 
+      await tx.execute(statement`alter table public.business drop constraint if exists bizly_vendor_organization_code`);
+      const [identityConstraint] = await tx.execute<{ command: string }>(statement`
+        select format(
+          'alter table public.business add constraint bizly_vendor_organization_code check (organization_code is not null and organization_code = %L)',
+          ${vendor.organization_code}::text
+        ) as command
+      `);
+      await tx.execute(statement.raw(identityConstraint!.command));
       await tx.execute(statement`alter table public.users drop constraint if exists bizly_vendor_user_role`);
       await tx.execute(statement`alter table public.users add constraint bizly_vendor_user_role
         check (role_code in ('VENDOR_OWNER', 'VENDOR_STAFF'))`);
@@ -200,6 +303,10 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
         }
         if (table === "orders") await tx.execute(statement`grant delete on table public.${target} to ${role}`);
       }
+      return tx.select({
+        location_uuid: locations.uuid, code: locations.code, name: locations.name,
+        is_default: locations.is_default, is_active: locations.is_active,
+      }).from(locations).where(eq(locations.business_id, profile.uuid));
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -207,23 +314,47 @@ async function migrateVendor(connections: ClusterConnections, vendor: Vendor, ow
 }
 
 export async function provisionVendor(connections: ClusterConnections, input: VendorRegistration, upgrade = false) {
-  return withClusterLock(connections, "bizly:vendor:" + input.code, async (cluster) => {
+  return withClusterLock(connections, "bizly:vendor:" + input.organization_code, async (cluster) => {
     const { client, db } = openParent(connections);
     try {
       const { vendor, owner } = await registerVendor(db, input);
       if (vendor.database_status === "ready" && !upgrade) return vendor;
+      let provisioning = false;
       try {
-        await validateRuntimeRole(cluster, vendor.runtime_role);
+        const key = vendorCredentialKey();
+        const login = await prepareRuntimeLogin(cluster, db, vendor, key);
         await db.update(vendors).set({ database_status: "provisioning" }).where(eq(vendors.id, vendor.id));
+        provisioning = true;
         await ensureDatabase(cluster, vendor.database_name);
-        await migrateVendor(connections, vendor, owner);
+        const sites = await migrateVendor(connections, vendor, owner, input.previousSeedOwnerName, input.seedStaff);
         await cluster`grant connect on database ${cluster(vendor.database_name)} to ${cluster(vendor.runtime_role)}`;
-        const [ready] = await db.update(vendors).set({ database_status: "ready" })
-          .where(eq(vendors.id, vendor.id)).returning();
+        await verifyRuntimeLogin(connections, vendor, login.password);
+        const [ready] = await db.transaction(async (tx) => {
+          if (login.adopt) {
+            await tx.insert(vendorDatabaseCredentials).values({
+              vendor_id: vendor.id, password_encrypted: encryptVendorPassword(login.password, vendor.uuid, key),
+            });
+          }
+          await tx.delete(vendorSites).where(and(
+            eq(vendorSites.vendor_id, vendor.id),
+            notInArray(vendorSites.location_uuid, sites.map((site) => site.location_uuid)),
+          ));
+          await tx.insert(vendorSites).values(sites.map((site) => ({ ...site, vendor_id: vendor.id })))
+            .onConflictDoUpdate({
+              target: [vendorSites.vendor_id, vendorSites.location_uuid],
+              set: {
+                code: statement`excluded.code`, name: statement`excluded.name`,
+                is_default: statement`excluded.is_default`, is_active: statement`excluded.is_active`,
+              },
+            });
+          return tx.update(vendors).set({ database_status: "ready" }).where(eq(vendors.id, vendor.id)).returning();
+        });
         if (!ready) throw new DatabaseSetupError("The vendor registry entry disappeared during provisioning.");
         return ready;
       } catch (error) {
-        await db.update(vendors).set({ database_status: "failed" }).where(eq(vendors.id, vendor.id)).catch(() => {});
+        if (provisioning || vendor.database_status !== "ready") {
+          await db.update(vendors).set({ database_status: "failed" }).where(eq(vendors.id, vendor.id)).catch(() => {});
+        }
         throw error;
       }
     } finally {
