@@ -52,6 +52,19 @@ export function databaseName(connectionString: string) {
 export class ClusterConnections {
   private readonly endpoint: URL;
 
+  static fromEnv(env: { DATABASE_URL?: string; DATABASE_CLUSTER_URL?: string }) {
+    const override = env.DATABASE_CLUSTER_URL?.trim();
+    if (override) return new ClusterConnections(override);
+
+    const runtime = env.DATABASE_URL?.trim();
+    if (!runtime) throw new DatabaseSetupError("Set DATABASE_URL in backend/.env.");
+    const endpoint = databaseEndpoint(runtime);
+    if (endpoint.port === "6543" && endpoint.hostname.endsWith(".pooler.supabase.com")) {
+      endpoint.port = "5432";
+    }
+    return new ClusterConnections(endpoint.toString());
+  }
+
   constructor(connectionString: string) {
     this.endpoint = databaseEndpoint(connectionString);
     if (this.endpoint.port === "6543") {

@@ -11,7 +11,7 @@ The Owner and Staff of one vendor share its database. The parent directory store
 
 ## Parent and vendor provisioning
 
-Configure `DATABASE_CLUSTER_URL` in the operator environment with the cluster's `postgres` database and a role with `CREATEDB`. Use a direct connection or the Supavisor session pooler. The normal API connection must use the dedicated vendor role and the vendor database name. Store its password outside the parent registry.
+The setup commands use `DATABASE_URL` and switch Supabase shared transaction pooler URLs to session port `5432` internally. The setup role needs `CREATEDB`. If setup uses different credentials from the API, set the optional `DATABASE_CLUSTER_URL` to the operator's direct or session-pooler URL. Store dedicated vendor credentials outside the parent registry.
 
 Run the parent setup and register an explicit plan from `backend/`. Optional `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` bootstrap the platform account.
 
@@ -65,7 +65,7 @@ The [schema reference](../../SCHEMA.md) lists the application tables. The existi
 
 ## Drop or clear Bizly databases
 
-Run these commands from `backend/` with the owner connection in `DATABASE_CLUSTER_URL`. Stop the application and disconnect clients before confirming. For a preview, omit `--confirm`. The preview prints the server address and target database names.
+Run these commands from `backend/`. They use `DATABASE_URL` with the same session-mode selection as provisioning. The connected role must own the targets. Stop the application and disconnect clients before confirming. For a preview, omit `--confirm`. The preview prints the server address and target database names.
 
 ```sh
 # Replace this example with the exact target name.
@@ -81,7 +81,9 @@ npm run db:drop -- --database "$database" --confirm "$database"
 npm run db:drop:all -- --confirm all
 ```
 
-Find the exact vendor database name in the vendor provisioning output or in `bizly.public.vendors.database_name`. All commands require the Bizly provisioner's ownership marker. The parent `bizly` database can be dropped or cleared individually after all managed vendor databases are removed. The PostgreSQL `postgres` and template databases are outside the scope of these commands.
+Find the exact vendor database name in the vendor provisioning output or in `bizly.public.vendors.database_name`. Drop commands require the Bizly provisioner's ownership marker and exclude PostgreSQL's default and template databases. The parent `bizly` database can be dropped or cleared individually after all managed vendor databases are removed.
+
+If Bizly was installed in the default `postgres` database, run `npm run db:clear -- --database postgres` to preview the application tables. Append `--confirm postgres` to clear their rows and reset IDs. The command checks for the Bizly trading schema and preserves the database, unrelated tables, and Supabase-managed schemas.
 
 Clearing keeps tables, grants and Drizzle migration history. It removes application rows, including accounts and trading history in a vendor, or Super Admins and plans in the parent. A vendor reset marks the parent registry entry as failed so the backend stops routing new requests there. Keep the registry and database paired when restoring service. Database drops leave cluster login roles and backups in place. Each drop commits separately, so if a drop-all stops partway, preview the remaining targets before retrying.
 

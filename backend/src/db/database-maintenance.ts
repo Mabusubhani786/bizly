@@ -13,9 +13,10 @@ function isMarked(database: Database) {
   return isManagedDatabaseName(database.name) && database.marker === "bizly-managed:" + database.name;
 }
 
-async function clearDatabase(connections: ClusterConnections, name: string) {
+async function clearDatabase(connections: ClusterConnections, name: string, preview = false) {
   const client = connections.connect(name);
   try {
+    const legacy = name === "postgres";
     const schema = name === PARENT_DATABASE ? parentSchema : { ...tradingSchema, ...workflowSchema };
     const names = Object.values(schema).filter((value) => is(value, Table)).map(getTableName);
     await drizzle(client).transaction(async (tx) => {
@@ -28,6 +29,23 @@ async function clearDatabase(connections: ClusterConnections, name: string) {
         order by c.relname
       `);
       if (!tables.length) throw new DatabaseSetupError("No Bizly application tables exist in " + name + ".");
+      if (legacy) {
+        const coreTables = Object.values(tradingSchema).filter((value) => is(value, Table)).map(getTableName);
+        const found = new Set(tables.map((table) => table.name));
+        const [signature] = await tx.execute<{ matches: number }>(sql`
+          select count(*)::int as matches from information_schema.columns
+          where table_schema = 'public' and (table_name, column_name) in (
+            ('business', 'locations'), ('business', 'payment_methods'),
+            ('orders', 'bill_code'), ('users', 'role_code')
+          )
+        `);
+        if (signature?.matches !== 4 || !coreTables.every((table) => found.has(table))) {
+          throw new DatabaseSetupError("The default database does not contain the expected Bizly trading schema.");
+        }
+        console.log((preview ? "Preview clear" : "Executing clear") + " on " + connections.address + "/postgres");
+        for (const table of tables) console.log("  public." + table.name);
+        if (preview) return;
+      }
       const targets = tables.map((table) => sql`only public.${sql.identifier(table.name)}`);
       await tx.execute(sql`truncate table ${sql.join(targets, sql`, `)} restart identity restrict`);
     });
@@ -67,18 +85,22 @@ async function main() {
 
   const name = values.database;
   const all = action === "drop-all";
-  if (all ? name !== undefined : !name || !isManagedDatabaseName(name)) {
-    throw new DatabaseSetupError(all ? "Drop-all does not take --database." : "Set --database to an exact Bizly-managed database name.");
+  const legacyClear = action === "clear" && name === "postgres";
+  if (all ? name !== undefined : !name || (!legacyClear && !isManagedDatabaseName(name))) {
+    throw new DatabaseSetupError(all ? "Drop-all does not take --database." : "Set --database to an exact Bizly-managed name, or use db:clear with postgres.");
   }
   const confirmation = all ? "all" : name!;
   if (values.confirm !== undefined && values.confirm !== confirmation) {
     throw new DatabaseSetupError("Confirmation must match " + confirmation + ".");
   }
-  const endpoint = process.env.DATABASE_CLUSTER_URL?.trim();
-  if (!endpoint) throw new DatabaseSetupError("Set DATABASE_CLUSTER_URL to the provisioning connection.");
-  const connections = new ClusterConnections(endpoint);
+  const connections = ClusterConnections.fromEnv(process.env);
 
   await withClusterLock(connections, null, async (cluster) => {
+    if (legacyClear) {
+      await clearDatabase(connections, "postgres", !values.confirm);
+      if (values.confirm) console.log("Cleared Bizly application data in postgres.");
+      return;
+    }
     const databases = await cluster<Database[]>`
       select datname as name, pg_catalog.pg_get_userbyid(datdba) = current_user as owned,
         shobj_description(oid, 'pg_database') as marker

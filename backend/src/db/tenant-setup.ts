@@ -11,7 +11,7 @@ const usage = `Bizly PostgreSQL database setup
     --owner-email owner@example.com --owner-name "Business Owner" --owner-phone "+919876543210" \
     --country IN --timezone Asia/Kolkata --currency INR --currency-exponent 2
 
-Set DATABASE_CLUSTER_URL to a PostgreSQL role with CREATEDB via a direct or session connection.
+Set DATABASE_URL with a PostgreSQL role that has CREATEDB. Supabase shared pooler URLs use session mode for setup.
 Create a dedicated login named bizly_app_<vendor-code> before provisioning.`;
 
 function required(value: string | undefined, label: string, maxLength = 200) {
@@ -41,7 +41,7 @@ async function main() {
     return;
   }
 
-  const connections = new ClusterConnections(required(process.env.DATABASE_CLUSTER_URL, "DATABASE_CLUSTER_URL", 4096));
+  const connections = ClusterConnections.fromEnv(process.env);
   switch (command) {
     case "parent": {
       parseArgs({ args });

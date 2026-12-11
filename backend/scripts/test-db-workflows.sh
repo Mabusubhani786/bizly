@@ -10,7 +10,9 @@ esac
 "$pg/initdb" -D "$scratch/data" --username=bizly_operator --auth=trust --no-locale > "$scratch/init.log" 2>&1
 "$pg/pg_ctl" -D "$scratch/data" -l "$scratch/postgres.log" -o "-h 127.0.0.1 -k /tmp -p $port" -w start
 trap '"$pg/pg_ctl" -D "$scratch/data" -m fast -w stop; echo "Disposable cluster files: $scratch"' EXIT
-export DATABASE_CLUSTER_URL="postgresql://bizly_operator@127.0.0.1:$port/postgres"
+export DATABASE_URL="postgresql://bizly_operator@127.0.0.1:$port/postgres"
+# Exercise the single-URL setup even when backend/.env contains an override.
+export DATABASE_CLUSTER_URL=""
 export SUPER_ADMIN_EMAIL=admin@example.test SUPER_ADMIN_PASSWORD='LocalParentAdmin!2026' BCRYPT_SALT_ROUNDS=5
 query() { "$pg/psql" "$1" -XAt -v ON_ERROR_STOP=1 -c "$2"; }
 parent="postgresql://bizly_operator@127.0.0.1:$port/bizly"
@@ -27,7 +29,7 @@ vendor() {
 }
 if vendor alpha 'Alpha Coffee' alpha@example.test; then echo "Expected missing runtime role failure"; exit 1; fi
 test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
-query "$DATABASE_CLUSTER_URL" "create role bizly_app_alpha login; create role bizly_app_bravo login"
+query "$DATABASE_URL" "create role bizly_app_alpha login; create role bizly_app_bravo login"
 vendor alpha 'Alpha Coffee' alpha@example.test
 vendor alpha 'Alpha Coffee' alpha@example.test
 vendor alpha 'Alpha Coffee' alpha@example.test --upgrade
@@ -53,15 +55,15 @@ if vendor charlie 'Duplicate Owner' alpha@example.test; then exit 1; fi
 test "$(query "$parent" "select count(*) from vendors where code='charlie'")" = 0
 echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
 
-BIZLY_TEST_CLUSTER_URL="$DATABASE_CLUSTER_URL" node --import tsx src/db/workflow.integration.ts
+BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" node --import tsx src/db/workflow.integration.ts
 
-DATABASE_URL="$DATABASE_CLUSTER_URL" DATABASE_MIGRATION_URL="$DATABASE_CLUSTER_URL" npm run db:setup
-test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from locations where is_default and is_active")" = 1
-DATABASE_URL="$DATABASE_CLUSTER_URL" JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
+DATABASE_MIGRATION_URL="$DATABASE_URL" npm run db:setup
+test "$(query "$DATABASE_URL" "select count(*) from locations where is_default and is_active")" = 1
+JWT_SECRET="disposable-db-workflow-fixture" npm run verify:auth
 
 maintenance() { npm run "$@"; }
 unmanaged=bizly_vendor_ffffffffffffffffffffffffffffffff
-query "$DATABASE_CLUSTER_URL" "create database $unmanaged"
+query "$DATABASE_URL" "create database $unmanaged"
 maintenance db:drop:all
 test "$(query "$parent" "select count(*) from vendors")" = 2
 if maintenance db:drop -- --database "$unmanaged" --confirm "$unmanaged"; then exit 1; fi
@@ -69,7 +71,7 @@ if maintenance db:drop -- --database "$alpha_db" --confirm "$bravo_db"; then exi
 if maintenance db:clear -- --database bizly --confirm bizly; then exit 1; fi
 maintenance db:clear -- --database "$alpha_db"
 test "$(query "$alpha" "select count(*) from orders")" -gt 0
-alpha_operator="${DATABASE_CLUSTER_URL%/*}/$alpha_db"
+alpha_operator="${DATABASE_URL%/*}/$alpha_db"
 migrations=$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migrations")
 query "$alpha_operator" "create table unrelated (id integer); insert into unrelated values (42)"
 maintenance db:clear -- --database "$alpha_db" --confirm "$alpha_db"
@@ -79,11 +81,23 @@ test "$(query "$alpha_operator" "select count(*) from drizzle.__drizzle_migratio
 test "$(query "$alpha_operator" "select id from unrelated")" = 42
 test "$(query "$parent" "select database_status from vendors where code='alpha'")" = failed
 maintenance db:drop -- --database "$alpha_db" --confirm "$alpha_db"
-test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname='$alpha_db'")" = 0
+test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname='$alpha_db'")" = 0
 test "$(query "$bravo" "select count(*) from business")" = 1
 maintenance db:drop:all -- --confirm all
-test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname in ('bizly', '$bravo_db')")" = 0
-test "$(query "$DATABASE_CLUSTER_URL" "select count(*) from pg_database where datname in ('postgres', 'template0', 'template1', '$unmanaged')")" = 4
+test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname in ('bizly', '$bravo_db')")" = 0
+test "$(query "$DATABASE_URL" "select count(*) from pg_database where datname in ('postgres', 'template0', 'template1', '$unmanaged')")" = 4
+if maintenance db:drop -- --database postgres --confirm postgres; then exit 1; fi
+maintenance db:clear -- --database postgres
+test "$(query "$DATABASE_URL" "select count(*) from business")" = 1
+query "$DATABASE_URL" "create table unrelated (id integer); insert into unrelated values (42)"
+query "$DATABASE_URL" "create schema auth; create table auth.fixture (id integer); insert into auth.fixture values (42)"
+default_migrations=$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")
+maintenance db:clear -- --database postgres --confirm postgres
+test "$(query "$DATABASE_URL" "select count(*) from business")" = 0
+test "$(query "$DATABASE_URL" "select count(*) from locations")" = 0
+test "$(query "$DATABASE_URL" "select id from public.unrelated")" = 42
+test "$(query "$DATABASE_URL" "select id from auth.fixture")" = 42
+test "$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")" = "$default_migrations"
 npm run db:parent:setup
 maintenance db:clear -- --database bizly --confirm bizly
 test "$(query "$parent" "select count(*) from platform_admins")" = 0
