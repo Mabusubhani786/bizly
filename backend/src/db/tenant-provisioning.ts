@@ -202,7 +202,7 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration, datab
       }).onConflictDoNothing({ target: vendors.organization_code }).returning();
     }
     if (!vendor) throw new DatabaseSetupError("Could not allocate a unique organization code. Retry provisioning.");
-    const [registered] = await tx.insert(vendorOwners).values({ vendor_id: vendor.id, ...owner })
+    const [registered] = await tx.insert(vendorOwners).values({ vendor_id: vendor.id, user_name: database + "_owner", ...owner })
       .onConflictDoNothing({ target: vendorOwners.email }).returning();
     if (!registered) throw new DatabaseSetupError("This Owner email is already registered.");
     return { vendor, owner: registered };
@@ -309,7 +309,7 @@ async function migrateVendor(
       if (!primarySite) throw new DatabaseSetupError("The vendor default location could not be created.");
       const siteGrant = [{ id: primarySite.uuid, name: primarySite.name }];
       await tx.insert(users).values({
-        uuid: owner.uuid, name: owner.name, email: owner.email, phone: owner.phone,
+        uuid: owner.uuid, name: owner.name, user_name: owner.user_name, email: owner.email, phone: owner.phone,
         role_code: ROLE_VENDOR_OWNER, status: "invited", locations: siteGrant,
         permissions: [...getRoleDefinition(ROLE_VENDOR_OWNER).permissions], revenue_visible: true,
       }).onConflictDoNothing({ target: users.uuid });
@@ -319,7 +319,8 @@ async function migrateVendor(
       ));
       if (seedStaff) {
         await tx.insert(users).values({
-          ...seedStaff, role_code: ROLE_VENDOR_STAFF, status: "invited", locations: siteGrant,
+          ...seedStaff, user_name: vendor.database_name + "_staff", role_code: ROLE_VENDOR_STAFF,
+          status: "invited", locations: siteGrant,
         }).onConflictDoNothing({ target: users.email });
       }
       if (previousSeedOwnerName) {

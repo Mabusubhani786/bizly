@@ -17,6 +17,7 @@ export const platformSite = pgTable("site", {
 
 export const platformAdmins = pgTable("user", {
   id: recordId(),
+  user_name: text().default("super_admin").notNull().unique(),
   email: varchar({ length: 320 }).notNull().unique(),
   password: text().notNull(),
   role_code: text({ enum: ["SUPER_ADMIN"] }).default("SUPER_ADMIN").notNull().unique(),
@@ -105,6 +106,7 @@ export const vendorDatabaseCredentials = pgTable("vendor_database_credential", {
 export const vendorOwners = pgTable("vendor_owner", {
   id: recordId(),
   vendor_id: integer().notNull().unique().references(() => vendors.id),
+  user_name: text().default(sql`gen_random_uuid()::text`).notNull().unique(),
   email: varchar({ length: 320 }).notNull().unique(),
   name: varchar({ length: 200 }).notNull(),
   phone: varchar({ length: 32 }).notNull(),

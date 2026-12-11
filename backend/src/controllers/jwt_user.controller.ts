@@ -21,11 +21,7 @@ import {
 } from "@/helper/response-formatter.ts";
 
 export interface JwtUserTokenRequestBody {
-  /**
-   * The login handle — the email (SCHEMA.md §3.2). `email` is kept as an alias so
-   * an existing client sending `{ email, password }` keeps working; `identifier`
-   * wins when both are sent.
-   */
+  user_name?: string;
   identifier?: string;
   email?: string;
   password: string;
@@ -96,21 +92,20 @@ class JwtUserController {
   ) => {
     try {
       const body = request.body;
-      // One field accepts either handle name; both resolve to the same email
-      // lookup. Lowercased because `user.email` is stored lowercased.
-      const identifier = trimmed(body?.identifier ?? body?.email).toLowerCase();
+      const identifier = trimmed(body?.user_name ?? body?.identifier ?? body?.email).toLowerCase();
       const password = body?.password;
 
       if (!identifier || typeof password !== "string" || !password) {
         return reply.code(400).send(
           formatFailResponse({
-            message: "email and password are required",
+            message: "Username or email and password are required",
           })
         );
       }
 
+      const loginColumn = body?.user_name === undefined && identifier.includes("@") ? users.email : users.user_name;
       const [user] = await getTradingDatabase().select().from(users)
-        .where(and(eq(users.status, "active"), eq(users.email, identifier))).limit(1);
+        .where(and(eq(users.status, "active"), eq(loginColumn, identifier))).limit(1);
 
       if (!user || !user.email || typeof user.password !== "string") {
         return reply.code(401).send(

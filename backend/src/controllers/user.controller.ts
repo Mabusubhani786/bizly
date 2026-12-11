@@ -10,9 +10,9 @@ export function publicUser(row: typeof users.$inferSelect) {
 
 export default new RestController(users, {
   resource: "users",
-  searchable: ["name", "email", "phone"],
+  searchable: ["name", "user_name", "email", "phone"],
   order: ["created_time"],
-  writable: ["name", "email", "password", "phone", "role_code", "status", "must_change_password",
+  writable: ["name", "user_name", "email", "password", "phone", "role_code", "status", "must_change_password",
     "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
   present: publicUser,
   async prepare(values, operation) {
@@ -20,6 +20,11 @@ export default new RestController(users, {
       throw new RequestError("Name, email, password and role are required");
     }
     if ("name" in values && !values.name?.trim()) throw new RequestError("Name is required");
+    if ("user_name" in values) {
+      const username = typeof values.user_name === "string" ? values.user_name.trim().toLowerCase() : "";
+      if (!/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(username)) throw new RequestError("Invalid username");
+      values.user_name = username;
+    }
     if ("email" in values) {
       if (!values.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) throw new RequestError("Invalid email");
       values.email = values.email.toLowerCase();

@@ -77,6 +77,7 @@ export const roleCode = pgEnum("role_code", ["SUPER_ADMIN", "VENDOR_OWNER", "VEN
 export const users = pgTable("user", {
   id: recordId(),
   name: text("full_name"),
+  user_name: text().default(sql`gen_random_uuid()::text`).notNull().unique(),
   phone: varchar("phone", { length: 256 }),
   email: varchar({ length: 320 }).unique(),
   password: text(),

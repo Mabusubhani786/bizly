@@ -1,8 +1,19 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { and, eq, ne } from "drizzle-orm";
+import { platformAdmins, vendorOwners } from "../../drizzle/parent/schema.ts";
+import { users } from "../../drizzle/schema.ts";
+import { hashPassword, verifyPassword } from "../helper/password.helper.ts";
+import { hashToken } from "../helper/token.helper.ts";
 import { ClusterConnections, DatabaseSetupError, validateVendorCode, vendorDatabaseName } from "./database-address.ts";
 import { createPlan, provisionVendor, setupParent, type VendorRegistration } from "./tenant-provisioning.ts";
-import { vendorCredentialKey } from "./vendor-credentials.ts";
+import { storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
+import { activateVendorOwner, issueOwnerActivation } from "./vendor-lifecycle.ts";
+import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
+
+const localDemoPassword = "Bizly_786!";
 
 function configObject(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -99,23 +110,73 @@ async function readPostInstallConfig() {
 }
 
 async function main() {
+  const { values: { "local-demo": localDemo } } = parseArgs({ options: { "local-demo": { type: "boolean" } } });
   const email = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
-  const password = process.env.SUPER_ADMIN_PASSWORD;
+  const password = localDemo ? localDemoPassword : process.env.SUPER_ADMIN_PASSWORD;
   if (!email || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !password || password.length < 8) {
     throw new DatabaseSetupError("Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD (at least eight characters).");
   }
 
   vendorCredentialKey();
   const connections = ClusterConnections.fromEnv(process.env);
+  const parentUrl = connections.urlFor("bizly");
+  if (localDemo && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(parentUrl).hostname)) {
+    throw new DatabaseSetupError("The --local-demo option requires a loopback PostgreSQL host.");
+  }
   const { plan, vendors } = await readPostInstallConfig();
 
   await setupParent(connections, { email, password });
   await createPlan(connections, plan);
   console.log("Parent database bizly and Super Admin are ready.");
 
-  for (const vendor of vendors) {
-    const result = await provisionVendor(connections, vendor, true);
-    console.log(result.organization_code + ": " + result.database_name + " (" + result.runtime_role + ")");
+  const parent = localDemo ? connectParent(parentUrl) : undefined;
+  try {
+    const [admin] = parent ? await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, email)) : [];
+    if (parent && admin && !await verifyPassword(password, admin.password)) {
+      await parent.db.update(platformAdmins).set({ password: await hashPassword(password) })
+        .where(eq(platformAdmins.uuid, admin.uuid));
+    }
+
+    for (const vendor of vendors) {
+      const result = await provisionVendor(connections, vendor, true);
+      if (parent && admin) {
+        const [owner] = await parent.db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, result.id));
+        if (!owner) throw new DatabaseSetupError("The local demo Owner is unavailable.");
+        const credentials = storedVendorConnection(parent.db, connections);
+        if (result.status === "pending") {
+          const token = randomUUID();
+          await issueOwnerActivation(parent.db, admin.uuid, owner.uuid, hashToken(token));
+          await activateVendorOwner(parent.db, token, await hashPassword(password), credentials);
+        }
+        const ownerName = result.database_name + "_owner";
+        await withVendorDatabase(parent.db, result.uuid, credentials, async (trading) => {
+          await trading.transaction(async (tx) => {
+            const accounts = await tx.select().from(users).where(and(
+              ne(users.status, "deactivated"),
+              // Match only the accounts created by this installer.
+              // The Owner is keyed by the UUID shared with the parent registry.
+              eq(users.uuid, owner.uuid),
+            ));
+            const staffEmail = vendor.seedStaff?.email;
+            const [staff] = staffEmail ? await tx.select().from(users).where(and(
+              eq(users.email, staffEmail), eq(users.role_code, "VENDOR_STAFF"), ne(users.status, "deactivated"),
+            )) : [];
+            if (staff) accounts.push(staff);
+            for (const account of accounts) {
+              const user_name = account.uuid === owner.uuid ? ownerName : result.database_name + "_staff";
+              const hash = account.password && await verifyPassword(password, account.password)
+                ? account.password : await hashPassword(password);
+              await tx.update(users).set({ user_name, password: hash, status: "active", must_change_password: false })
+                .where(eq(users.uuid, account.uuid));
+            }
+          });
+        });
+        await parent.db.update(vendorOwners).set({ user_name: ownerName }).where(eq(vendorOwners.uuid, owner.uuid));
+      }
+      console.log(result.organization_code + ": " + result.database_name + " (" + result.runtime_role + ")");
+    }
+  } finally {
+    await parent?.close();
   }
 }
 

@@ -104,6 +104,13 @@ try {
     assert.equal(alphaLogin.statusCode, 200, alphaLogin.body);
     assert.equal(bravoLogin.statusCode, 200, bravoLogin.body);
     assert.equal((await signIn(bravo.organization_code, owner.email)).statusCode, 401);
+    const signInWithUsername = (organizationCode: string) => api.inject({
+      method: "POST", url: "/api/v1/auth/sign-in",
+      payload: { organization_code: organizationCode, user_name: owner.user_name.toUpperCase(), password: "local-fixture-only" },
+    });
+    const usernameLogin = await signInWithUsername(vendor.organization_code);
+    assert.equal(usernameLogin.statusCode, 200, usernameLogin.body);
+    assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
     const [alphaSession] = alphaLogin.json().data;
     const [bravoSession] = bravoLogin.json().data;
     const profile = (token: string, hint?: string) => api.inject({
