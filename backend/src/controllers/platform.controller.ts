@@ -19,7 +19,7 @@ import { formatSuccessResponse } from "../helper/response-formatter.ts";
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { platformMe, platformSignOut, requirePlatformAdmin, type PlatformRequest } from "./platform-auth.controller.ts";
 import { businessTypes, parseVendorProfile } from "../db/vendor-profile.ts";
-import { imageBodyLimit } from "../db/vendor-images.ts";
+import { imageBodyLimit, readVendorLogoUpload } from "../db/vendor-images.ts";
 import { readPlatformVendorImages, signPlatformVendorImage, updatePlatformVendorProfile, uploadPlatformVendorImage } from "./vendor-media.controller.ts";
 
 const platformStatuses = ["pending", "active", "suspended", "pending_deletion", "purged"] as const satisfies readonly (typeof vendors.$inferSelect)["status"][];
@@ -135,13 +135,14 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
         limit: integer(query.limit ?? 25, "limit", 1, 100),
       });
     }));
-    platform.post("/vendors", api((db, request) => {
+    platform.post("/vendors", { bodyLimit: imageBodyLimit }, api((db, request) => {
       const input = body(request);
       if (!isUuid(input.request_id)) throw new RequestError("A request UUID is required.");
-      return reservePlatformVendor(db, request.platformActor, vendorInput(input), input.request_id);
+      return reservePlatformVendor(db, request.platformActor, vendorInput(input), input.request_id, readVendorLogoUpload(input));
     }, 202));
     platform.get("/vendors/:id", api((db, request) => platformVendorDetail(db, vendorUuid(request))));
-    platform.patch("/vendors/:id/profile", api((db, request) => updatePlatformVendorProfile(db, vendorUuid(request), request, request.platformActor)));
+    platform.patch("/vendors/:id/profile", { bodyLimit: imageBodyLimit },
+      api((db, request) => updatePlatformVendorProfile(db, vendorUuid(request), request, request.platformActor)));
     platform.get("/vendors/:id/images", api((db, request) => readPlatformVendorImages(db, vendorUuid(request))));
     platform.get("/vendors/:id/images/:imageId/url", api((db, request) => signPlatformVendorImage(db, vendorUuid(request), request)));
     platform.post("/vendors/:id/images", { bodyLimit: imageBodyLimit },

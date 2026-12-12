@@ -4,7 +4,7 @@ import { vendors } from "../../drizzle/parent/schema.ts";
 import { currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
 import { products, users } from "../../drizzle/schema.ts";
 import { ClusterConnections } from "../db/database-address.ts";
-import { imageKind, listVendorImages, profileImageFields, signVendorImage, storeVendorImage } from "../db/vendor-images.ts";
+import { imageKind, listVendorImages, profileImageFields, readVendorLogoUpload, signVendorImage, storeVendorImage } from "../db/vendor-images.ts";
 import { publishVendorProfile, saveTenantProfile, vendorProfile } from "../db/vendor-profile.ts";
 import { storedVendorConnection } from "../db/vendor-credentials.ts";
 import { lockVendorMutation } from "../db/vendor-policy.ts";
@@ -36,6 +36,11 @@ async function findMediaVendor(db: Pick<ParentDb, "select">, identity: { uuid: s
 }
 
 async function updateProfile(db: ParentAccess, vendor: Vendor, trading: Trading, input: Record<string, unknown>, actor: string) {
+  const logoUpload = readVendorLogoUpload(input);
+  if (logoUpload) {
+    const { image } = await storeVendorImage(db, vendor, trading, logoUpload, actor);
+    input = { ...input, logo_url: image.url };
+  }
   const profile = await saveTenantProfile(trading, input, actor);
   await publishVendorProfile(db, vendor, profile);
   return vendorProfile(profile);

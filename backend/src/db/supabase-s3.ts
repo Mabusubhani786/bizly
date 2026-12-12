@@ -1,6 +1,9 @@
-import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import {
+  CreateBucketCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand,
+  S3Client, S3ServiceException, type S3ClientConfig,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { RequestError } from "../helper/rest.controller.ts";
+import { RequestError } from "../helper/request-error.ts";
 
 export function supabaseS3Config(env: NodeJS.ProcessEnv = process.env): S3ClientConfig | undefined {
   const accessKeyId = env.SUPABASE_S3_ACCESS_KEY_ID?.trim();
@@ -46,6 +49,22 @@ export function supabaseS3(config: S3ClientConfig) {
   }
 
   return {
+    ensureBucket: (bucket: string) => run(async client => {
+      const options = { abortSignal: AbortSignal.timeout(20000) };
+      try {
+        await client.send(new HeadBucketCommand({ Bucket: bucket }), options);
+        return;
+      } catch (error) {
+        if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 404) throw error;
+      }
+      try {
+        await client.send(new CreateBucketCommand({ Bucket: bucket }), options);
+      } catch (error) {
+        if (!(error instanceof S3ServiceException) || !["BucketAlreadyOwnedByYou", "BucketAlreadyExists"].includes(error.name)) {
+          throw error;
+        }
+      }
+    }),
     put: (bucket: string, path: string, bytes: Uint8Array, contentType: string) => run(client =>
       client.send(new PutObjectCommand({ Bucket: bucket, Key: path, Body: bytes, ContentType: contentType }),
         { abortSignal: AbortSignal.timeout(20000) })),

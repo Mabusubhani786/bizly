@@ -17,6 +17,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ApiError, platformRequest } from "@/lib/api"
 import { businessTypeLabel, platformDate, readableStatus, type PlatformPlan, type PlatformVendor, type VendorDetail, type VendorImage } from "@/lib/platform-types"
+import { vendorProfilePayload } from "@/lib/vendor-media"
 
 const statuses = ["pending", "active", "suspended", "pending_deletion", "purged"] as const
 
@@ -103,11 +104,12 @@ function Vendors() {
     if (detail) await loadVendor(detail.uuid)
   }
 
-  const action = (path: string, fields?: Record<string, unknown>, message = "Vendor updated.", method: "POST" | "PATCH" = "POST") => {
+  const action = (path: string, fields?: Record<string, unknown> | FormData, message = "Vendor updated.", method: "POST" | "PATCH" = "POST") => {
     if (!detail) return
     const id = detail.uuid
     void run(async () => {
-      await platformRequest(detailPath(id) + path, { method, ...(fields ? { body: fields } : {}) })
+      const body = fields instanceof FormData ? await vendorProfilePayload(fields) : fields
+      await platformRequest(detailPath(id) + path, { method, ...(body ? { body } : {}) })
       await router.invalidate()
       await loadVendor(id)
     }, message)
@@ -115,8 +117,9 @@ function Vendors() {
 
   function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const form = new FormData(event.currentTarget)
     void run(async () => {
+      const values = await vendorProfilePayload(form)
       const vendor = await platformRequest<VendorDetail>("/vendors", { method: "POST", body: { ...values, request_id: createKey } })
       setCreateKey("")
       setViewId(vendor.uuid)
@@ -264,7 +267,7 @@ function Vendors() {
   )
 }
 
-type VendorAction = (path: string, fields?: Record<string, unknown>, message?: string, method?: "POST" | "PATCH") => void
+type VendorAction = (path: string, fields?: Record<string, unknown> | FormData, message?: string, method?: "POST" | "PATCH") => void
 
 function VendorPanel({ vendor, plans, busy, action, reload }: {
   vendor: VendorDetail; plans: PlatformPlan[]; busy: boolean; action: VendorAction; reload: () => void
@@ -282,9 +285,13 @@ function VendorPanel({ vendor, plans, busy, action, reload }: {
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const data = Object.fromEntries(new FormData(event.currentTarget))
-    if (mode === "profile") action("/profile", data, "Business profile updated.", "PATCH")
-    else if (mode === "plan") action("/plan", { plan_id: data.plan_id })
+    const form = new FormData(event.currentTarget)
+    if (mode === "profile") {
+      action("/profile", form, "Business profile updated.", "PATCH")
+      return
+    }
+    const data = Object.fromEntries(form)
+    if (mode === "plan") action("/plan", { plan_id: data.plan_id })
     else if (mode === "payment") action("/payments", {
       ...data, recorded_at: new Date(String(data.recorded_at)).toISOString(), expires_at: new Date(String(data.expires_at)).toISOString(),
     }, "Subscription payment recorded.")
@@ -328,7 +335,7 @@ function VendorPanel({ vendor, plans, busy, action, reload }: {
         onUploaded={reload} />}
       {mode === "profile" && canEdit && <form className="max-w-md" onSubmit={submit}>
         <FieldGroup className="gap-3">
-          <VendorProfileFields profile={vendor.organization_details} />
+          <VendorProfileFields key={vendor.organization_details.logo_url ?? ""} profile={vendor.organization_details} />
           <Button type="submit" disabled={busy}>Save business profile</Button>
         </FieldGroup>
       </form>}

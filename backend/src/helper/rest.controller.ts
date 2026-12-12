@@ -4,17 +4,13 @@ import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { databaseErrorCode } from "../db/database-address.ts";
 import type { AuthedRequest } from "./auth.guard.ts";
+import { RequestError } from "./request-error.ts";
 import {
   buildPagination, errorMessage, formatFailResponse, formatSuccessResponse,
   omitPageParams, parsePage, successMessage,
 } from "./response-formatter.ts";
 
-export class RequestError extends Error {
-  constructor(message: string, readonly statusCode = 400) {
-    super(message);
-  }
-}
-
+export { RequestError } from "./request-error.ts";
 export { databaseErrorCode } from "../db/database-address.ts";
 
 export const isUuid = (value: unknown): value is string =>

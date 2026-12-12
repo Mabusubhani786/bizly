@@ -44,6 +44,8 @@ To set up the parent and three sample vendors together, set `SUPER_ADMIN_EMAIL`,
 npm run db:post-install
 ```
 
+Post-installation also creates and verifies the private `bizly` bucket when Supabase Storage is configured. Database-only installs skip bucket setup. Run `npm run storage:setup` from `backend/` to set up just the bucket.
+
 For a local demo, set `DATABASE_URL` to a loopback PostgreSQL server and set `SUPER_ADMIN_EMAIL` and `VENDOR_DB_ENCRYPTION_KEY`. Run `npm run db:post-install -- --local-demo`. The installer activates the sample vendors and configures the Super Admin and sample Owner and Staff accounts with the shared password `Bizly_786!`, stored as bcrypt hashes. Vendor sign-in takes the organization code and a username such as `roastery_coffee_house_owner` or `roastery_coffee_house_staff`. The parent account's database username is `super_admin`.
 
 For an existing demo cluster, run `npm run db:passwords:demo` from `backend/`. It sets the same demo password for every `public."user"` row in the `bizly` parent and registered vendor databases reached through `DATABASE_URL`, and verifies the stored bcrypt hashes. Account and vendor statuses are preserved, so an invited user still needs activation.
@@ -68,19 +70,21 @@ The post-install file includes a description for each demo vendor. For an indivi
 
 ### Vendor images
 
-Set `SUPABASE_URL` and `SUPABASE_STORAGE_SECRET_KEY` in the backend environment for both the API and the platform worker. Use a Supabase secret key or the legacy service-role key. The browser uses Bizly's API and its existing session. Apply the parent migration and upgrade existing vendor databases before using the new profile and image routes.
+Set `SUPABASE_URL` in the backend environment for both the API and the platform worker. For REST-only storage, set `SUPABASE_STORAGE_SECRET_KEY` to a Supabase secret key or legacy service-role key. The browser uses Bizly's API and its existing session. Apply the parent migration and upgrade existing vendor databases before using the new profile and image routes.
 
-To enable S3 for uploads, signed previews, and purge, enable the S3 protocol under Storage → Configuration in Supabase and set `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` from an S3 access key pair. The endpoint and region are set in [the environment example](../.env.example). The Storage URL Signing Keys page manages keys for Storage's signed URLs. S3 uses AWS Signature Version 4 with the Storage S3 access key pair. The REST secret still creates and verifies private buckets. When both S3 credentials are blank, the app uses the Storage REST API for object operations. [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication), [Storage URL signing keys](https://supabase.com/docs/guides/storage/security/signing-keys)
+To enable S3 for uploads, signed previews, and purge, enable the S3 protocol under Storage → Configuration in Supabase and set `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` from an S3 access key pair. The endpoint and region are set in [the environment example](../.env.example). With S3 configured, the REST secret is optional. When both S3 credentials are blank, Bizly uses the Storage REST API. [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)
 
 The parent `images` table records each upload's bucket, object path, stable URL, image type, and associated entity UUID. Profile and product records keep the selected image's URL. The application verifies the vendor before issuing a short-lived signed preview URL.
 
-| Image | Private bucket | Path |
-| --- | --- | --- |
-| Logo, owner photo, background | `bizly` | `<vendor_name>/profile_images/<logo\|owner\|background>/<file>` |
-| Staff photo | `vendor-<vendor-name>` | `<vendor_name>/profile_images/staff/<staff_uuid>/<file>` |
-| Product image | `vendor-<vendor-name>` | `<vendor_name>/menu_items/<category_uuid>/<product_uuid>/<file>` |
+All new uploads use the private `bizly` bucket. Post-installation and `npm run storage:setup` create it if needed and reject an existing public bucket. Uploads also verify that the bucket is private before writing a file. Bizly accepts JPEG, PNG, and WebP files up to 5 MiB. A Storage REST key lets the setup commands enforce those restrictions at the bucket level and preserve stricter existing limits. With S3 credentials alone, Bizly enforces the limits in its upload API. [Supabase bucket limits](https://supabase.com/docs/guides/storage/uploads/file-limits)
 
-The storage prefix uses the stable database name, and the bucket name replaces underscores with hyphens. Uncategorized products use `uncategorized` as the category folder. Missing buckets are created as private. An existing public bucket must be made private or migrated before these uploads can use it.
+| Image | Path inside `bizly` |
+| --- | --- |
+| Logo, owner photo, background | `parent/<vendor_name>/profile_images/<logo\|owner\|background>/<file>` |
+| Staff photo | `child/<vendor_name>/profile_images/staff/<staff_uuid>/<file>` |
+| Product image | `child/<vendor_name>/menu_items/<category_uuid>/<product_uuid>/<file>` |
+
+The vendor folder uses the stable database name. Uncategorized products use `uncategorized` as the category folder. Existing images keep their recorded bucket and path for previews and purge.
 
 Run the parent setup and register an explicit plan from `backend/`. Optional `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` bootstrap the platform account.
 

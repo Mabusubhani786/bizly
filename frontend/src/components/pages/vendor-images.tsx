@@ -7,18 +7,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"
 import type { VendorImage, VendorImageKind, VendorImageTargets } from "@/lib/platform-types"
+import { encodeImage } from "@/lib/vendor-media"
 
 const labels: Record<VendorImageKind, string> = {
   logo: "Vendor logo", owner: "Owner photo", background: "Background image", staff: "Staff photo", product: "Product image",
-}
-
-function encodeImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result.split(",")[1] ?? "") : reject()
-    reader.onerror = () => reject()
-    reader.readAsDataURL(file)
-  })
 }
 
 export function VendorImages({ load, upload, sign, targets, onUploaded }: {
@@ -52,7 +44,7 @@ export function VendorImages({ load, upload, sign, targets, onUploaded }: {
     const form = event.currentTarget
     const fields = new FormData(form)
     const file = fields.get("file")
-    if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) {
+    if (!(file instanceof File)) {
       setError("Choose a JPEG, PNG, or WebP image of up to 5 MB.")
       return
     }

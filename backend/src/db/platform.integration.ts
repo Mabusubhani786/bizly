@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -21,6 +22,7 @@ import { platformLifecycle } from "./platform-operations.ts";
 import { processPlatformJob, refreshPlatformHealth, schedulePlatformJobs } from "./platform-worker.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { storedVendorConnection } from "./vendor-credentials.ts";
+import { ensureVendorImageBucket, maxImageBytes } from "./vendor-storage.ts";
 import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
 
 const fixture = process.env.BIZLY_TEST_CLUSTER_URL;
@@ -76,9 +78,10 @@ const worker = { db: parent.db, connections, frontendOrigin: "http://127.0.0.1:4
 } };
 const adminPassword = process.env.SUPER_ADMIN_PASSWORD;
 const ownerPassword = "FixtureOwner!2026";
+const logoContent = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=";
 const vendorInput = { request_id: randomUUID(), business_name: "Platform Fixture", owner_name: "Fixture Owner",
   owner_email: "owner-platform@example.test", owner_phone: "+919876543210", country: "IN", timezone: "Asia/Kolkata", currency_code: "INR",
-  business_description: "Independent café", business_type: "cafe", logo_url: "https://example.test/logo.png" };
+  business_description: "Independent café", business_type: "cafe", logo_upload: logoContent };
 const planInput = { code: "fixture", name: "Fixture plan", staff_limit: 2, location_limit: 1, is_active: true,
   price_minor: 2500, price_currency: "INR", billing_period: "monthly" };
 const browser = process.env.BIZLY_PLATFORM_BROWSER === "1";
@@ -89,20 +92,55 @@ process.env.SUPABASE_S3_ACCESS_KEY_ID = "";
 process.env.SUPABASE_S3_SECRET_ACCESS_KEY = "";
 const buckets = new Set<string>();
 const objects = new Set<string>();
+let publicBucket = true;
+let restBucketSettings: { public: boolean; file_size_limit: number | null; allowed_mime_types: string[] | null } = {
+  public: false, file_size_limit: null, allowed_mime_types: null,
+};
+let restBucketUpdates = 0;
+const s3Fixture = createHttpServer((request, reply) => {
+  assert.match(request.headers.authorization ?? "", /^AWS4-HMAC-SHA256 /);
+  const path = new URL(request.url!, "http://127.0.0.1").pathname;
+  const bucketPath = "/storage/v1/s3/bizly/";
+  if (path === bucketPath && request.method === "HEAD") {
+    reply.writeHead(buckets.has("bizly") ? 200 : 404).end();
+  } else if (path === bucketPath && request.method === "PUT") {
+    buckets.add("bizly");
+    reply.writeHead(200).end();
+  } else if (path.startsWith(bucketPath) && buckets.has("bizly") && request.method === "PUT") {
+    assert.equal(request.headers["content-type"], "image/png");
+    request.resume();
+    request.once("end", () => {
+      objects.add(path.slice("/storage/v1/s3/".length));
+      reply.writeHead(200).end();
+    });
+  } else {
+    reply.writeHead(500).end();
+  }
+});
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, options) => {
   if (typeof input !== "string" || !input.startsWith(storageOrigin + "/storage/v1/")) return realFetch(input, options);
   const path = new URL(input).pathname.slice("/storage/v1/".length);
   const method = options?.method ?? "GET";
   const data = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
+  if (method === "GET" && path.startsWith("object/info/public/bizly/")) {
+    const error = publicBucket ? "Object not found" : "Bucket not found";
+    return Response.json({ error, message: error }, { status: 400 });
+  }
   assert.ok((options?.headers as Record<string, string>).apikey);
   if (method === "GET" && path.startsWith("bucket/")) {
-    return Response.json({ public: false }, { status: buckets.has(path.slice(7)) ? 200 : 404 });
+    return Response.json(restBucketSettings, { status: buckets.has(path.slice(7)) ? 200 : 404 });
   }
   if (method === "POST" && path === "bucket") {
     assert.equal(data.public, false);
     buckets.add(data.id);
     return Response.json({ name: data.id });
+  }
+  if (method === "PUT" && path === "bucket/bizly") {
+    assert.equal(data.public, false);
+    restBucketSettings = data;
+    restBucketUpdates++;
+    return Response.json({ message: "Bucket updated." });
   }
   if (method === "POST" && path.startsWith("object/sign/")) {
     const key = path.slice("object/sign/".length);
@@ -168,6 +206,19 @@ try {
   const plan = await check(201, "POST", "/platform/plans", planInput, admin.access_token);
   const request = { ...vendorInput, plan_id: plan.id };
   await check(409, "POST", "/platform/vendors", { ...request, plan_id: 2147483647 }, admin.access_token);
+  s3Fixture.listen(0, "127.0.0.1");
+  await once(s3Fixture, "listening");
+  const s3Address = s3Fixture.address();
+  assert.ok(s3Address && typeof s3Address !== "string");
+  process.env.SUPABASE_S3_ENDPOINT = `http://127.0.0.1:${s3Address.port}/storage/v1/s3`;
+  process.env.SUPABASE_S3_REGION = "local";
+  process.env.SUPABASE_S3_ACCESS_KEY_ID = "fixture-s3-key";
+  process.env.SUPABASE_S3_SECRET_ACCESS_KEY = "disposable-fixture-s3-secret";
+  process.env.SUPABASE_STORAGE_SECRET_KEY = "";
+  await check(503, "POST", "/platform/vendors", request, admin.access_token);
+  assert.equal(objects.size, 0);
+  assert.equal(await parent.db.$count(vendors), 0);
+  publicBucket = false;
   const [vendor, duplicate] = await Promise.all([
     check(202, "POST", "/platform/vendors", request, admin.access_token),
     check(202, "POST", "/platform/vendors", request, admin.access_token),
@@ -176,6 +227,24 @@ try {
   assert.equal(duplicate.uuid, vendor.uuid);
   assert.equal(vendor.jobs.filter((job: { kind: string }) => job.kind === "activation").length, 1);
   assert.equal((await check(202, "POST", "/platform/vendors", request, admin.access_token)).uuid, vendor.uuid);
+  assert.equal(objects.size, 1);
+  assert.match(vendor.organization_details.logo_url, /\/bizly\/parent\/platform_fixture\/profile_images\/logo\//);
+  process.env.SUPABASE_S3_ACCESS_KEY_ID = "";
+  process.env.SUPABASE_S3_SECRET_ACCESS_KEY = "";
+  process.env.SUPABASE_STORAGE_SECRET_KEY = "sb_secret_disposable_fixture";
+  restBucketSettings.public = true;
+  await assert.rejects(ensureVendorImageBucket(true), /private Supabase bucket/);
+  assert.equal(restBucketUpdates, 0);
+  restBucketSettings = { public: false, file_size_limit: 1024, allowed_mime_types: null };
+  await ensureVendorImageBucket(true);
+  assert.deepEqual(restBucketSettings, {
+    public: false, file_size_limit: 1024, allowed_mime_types: ["image/jpeg", "image/png", "image/webp"],
+  });
+  restBucketSettings = { ...restBucketSettings, file_size_limit: null };
+  await ensureVendorImageBucket(true);
+  assert.equal(restBucketSettings.file_size_limit, maxImageBytes);
+  await ensureVendorImageBucket(true);
+  assert.equal(restBucketUpdates, 2);
   await check(409, "POST", "/platform/vendors", { ...request, business_name: "Duplicate Fixture", request_id: randomUUID() }, admin.access_token);
   assert.equal(await parent.db.$count(vendors), 1);
   const [stored] = await parent.db.select().from(vendors).where(eq(vendors.uuid, vendor.uuid));
@@ -210,7 +279,7 @@ try {
   const tenantProfile = await check(200, "GET", "/business", undefined, owner.access_token);
   assert.equal(tenantProfile.business_description, "Independent café");
   assert.equal(tenantProfile.business_type, "cafe");
-  assert.equal(tenantProfile.logo_url, vendorInput.logo_url);
+  assert.equal(tenantProfile.logo_url, vendor.organization_details.logo_url);
   await check(400, "PATCH", vendorPath + "/profile", { logo_url: "javascript:alert(1)" }, admin.access_token);
   await check(400, "PATCH", vendorPath + "/profile", { business_type: "other" }, admin.access_token);
   await check(200, "PATCH", vendorPath + "/profile", { business_type: "other", business_type_label: "Coffee roaster" }, admin.access_token);
@@ -220,9 +289,9 @@ try {
   await check(200, "PATCH", "/vendor/profile", { business_description: "Small-batch coffee roaster" }, owner.access_token);
   assert.equal((await check(200, "GET", vendorPath, undefined, admin.access_token)).organization_details.business_description, "Small-batch coffee roaster");
   const upload = { request_id: randomUUID(), kind: "logo",
-    content: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=" };
+    content: logoContent };
   const logo = await check(201, "POST", vendorPath + "/images", upload, admin.access_token);
-  assert.match(logo.url, /\/bizly\/platform_fixture\/profile_images\/logo\//);
+  assert.match(logo.url, /\/bizly\/parent\/platform_fixture\/profile_images\/logo\//);
   assert.equal((await check(201, "POST", vendorPath + "/images", upload, admin.access_token)).uuid, logo.uuid);
   assert.equal((await check(200, "GET", "/business", undefined, owner.access_token)).logo_url, logo.url);
   await check(200, "PATCH", "/business", { business_description: "Small-batch coffee profile" }, owner.access_token);
@@ -263,15 +332,32 @@ try {
   const productImage = await check(201, "POST", "/vendor/images", {
     ...upload, kind: "product", entity_uuid: mediaTargets.product, category_id: mediaTargets.category,
   }, owner.access_token);
-  assert.ok(productImage.url.includes(`/vendor-platform-fixture/platform_fixture/menu_items/${mediaTargets.category}/`));
+  assert.ok(productImage.url.includes(`/bizly/child/platform_fixture/menu_items/${mediaTargets.category}/${mediaTargets.product}/`));
   const staffImage = await check(201, "POST", "/vendor/images", {
     ...upload, kind: "staff", entity_uuid: mediaTargets.staff,
   }, owner.access_token);
-  assert.ok(staffImage.url.includes(`/vendor-platform-fixture/platform_fixture/profile_images/staff/${mediaTargets.staff}/`));
+  assert.ok(staffImage.url.includes(`/bizly/child/platform_fixture/profile_images/staff/${mediaTargets.staff}/`));
   for (const kind of ["owner", "background"]) {
     const image = await check(201, "POST", "/vendor/images", { ...upload, kind }, owner.access_token);
-    assert.ok(image.url.includes(`/bizly/platform_fixture/profile_images/${kind}/`));
+    assert.ok(image.url.includes(`/bizly/parent/platform_fixture/profile_images/${kind}/`));
   }
+  assert.deepEqual([...buckets], ["bizly"]);
+  const previousRequest = randomUUID();
+  const previousBucket = "vendor-platform-fixture";
+  const previousChecksum = createHash("sha256").update(Buffer.from(logoContent, "base64")).digest("hex");
+  const previousPath = `platform_fixture/profile_images/staff/${mediaTargets.staff}/${previousRequest}-${previousChecksum}.png`;
+  const [previousImage] = await parent.db.insert(images).values({
+    vendor_id: stored!.id, entity_uuid: mediaTargets.staff, kind: "staff", bucket: previousBucket,
+    object_path: previousPath, content_type: "image/png",
+    url: storageOrigin + "/storage/v1/object/authenticated/" + previousBucket + "/" + previousPath,
+  }).returning();
+  objects.add(previousBucket + "/" + previousPath);
+  const retriedImage = await check(201, "POST", "/vendor/images", {
+    ...upload, kind: "staff", request_id: previousRequest, entity_uuid: mediaTargets.staff,
+  }, owner.access_token);
+  assert.equal(retriedImage.uuid, previousImage!.uuid);
+  const previousPreview = await check(200, "GET", `/vendor/images/${previousImage!.uuid}/url`, undefined, owner.access_token);
+  assert.ok(previousPreview.url.includes("/object/sign/" + previousBucket + "/" + previousPath));
   const small = await check(201, "POST", "/platform/plans", { ...planInput, code: "tiny", name: "Tiny fixture", staff_limit: 0 }, admin.access_token);
   await check(409, "POST", `/platform/vendors/${vendor.uuid}/plan`, { plan_id: small.id }, admin.access_token);
   const payments = `/platform/vendors/${vendor.uuid}/payments`;
@@ -350,6 +436,7 @@ try {
 } finally {
   transport.close();
   smtp.close();
+  s3Fixture.close();
   await api.close();
   await managed.close();
   await client.end({ timeout: 5 });

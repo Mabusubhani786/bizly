@@ -7,6 +7,7 @@
     "test:platform": "bash scripts/test-platform.sh",
     "build": "tsc -p tsconfig.json",
     "db:post-install": "node --import tsx src/db/cluster-post-install.ts",
+    "storage:setup": "node --import tsx src/db/setup-vendor-storage.ts",
     "db:passwords:demo": "node --import tsx src/db/reset-demo-user-passwords.ts",
     "platform:worker": "node --import tsx src/db/platform-worker.ts",
     "test": "node --import tsx src/helper/order-totals.test.ts",

@@ -13,6 +13,7 @@ import { storedVendorConnection } from "./vendor-credentials.ts";
 import { changeVendorStatus } from "./vendor-lifecycle.ts";
 import { lockVendorMutation } from "./vendor-policy.ts";
 import { withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
+import { storeVendorImage, type readVendorLogoUpload } from "./vendor-images.ts";
 
 type Vendor = typeof vendors.$inferSelect;
 type Plan = typeof plans.$inferSelect;
@@ -76,9 +77,11 @@ export async function platformVendorDetail(db: ParentDb, uuid: string) {
   return { ...vendor, activation: activation ?? null, jobs, payments, history, deletion_request: deletion_request ?? null };
 }
 
-export async function reservePlatformVendor(db: ParentDb, actor: string, input: VendorInput, requestKey: string) {
+export async function reservePlatformVendor(
+  db: ParentDb, actor: string, input: VendorInput, requestKey: string, logo?: NonNullable<ReturnType<typeof readVendorLogoUpload>>,
+) {
   const key = "provision:" + requestKey;
-  const fingerprint = hashToken(JSON.stringify(input));
+  const fingerprint = hashToken(JSON.stringify(logo ? { ...input, logo: hashToken(logo.content) } : input));
   const database = vendorDatabaseName(input.business_name);
   const uuid = await db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
@@ -101,6 +104,11 @@ export async function reservePlatformVendor(db: ParentDb, actor: string, input: 
       user_name: database + "_owner", created_by: actor,
     }).onConflictDoNothing({ target: vendorOwners.email }).returning({ id: vendorOwners.id });
     if (!owner) throw new RequestError("Owner email is already registered.", 409);
+    if (logo) {
+      const { image } = await storeVendorImage(tx, vendor, undefined, logo, actor);
+      await tx.update(vendors).set({ organization_details: { ...vendor.organization_details, logo_url: image.url } })
+        .where(eq(vendors.id, vendor.id));
+    }
     await enqueuePlatformJob(tx, { key, kind: "provision", vendor_id: vendor.id, payload: { fingerprint }, created_by: actor });
     await enqueuePlatformJob(tx, {
       key: "activation:initial:" + vendor.uuid, kind: "activation", vendor_id: vendor.id, run_after: new Date("9999-01-01T00:00:00Z"), created_by: actor,

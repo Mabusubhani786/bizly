@@ -1,59 +1,35 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { imageKinds, images, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
 import { categories, products, users } from "../../drizzle/schema.ts";
 import { isUuid, RequestError } from "../helper/rest.controller.ts";
 import type { ParentDb, TradingDb } from "./workflow-connections.ts";
 import { supabaseS3, supabaseS3Config } from "./supabase-s3.ts";
+import { ensureVendorImageBucket, imageBucket, json, maxImageBytes, objectKey, storage } from "./vendor-storage.ts";
 
 type Vendor = typeof vendors.$inferSelect;
 type Image = typeof images.$inferSelect;
 type ImageKind = typeof imageKinds[number];
-const maxBytes = 5 * 1024 * 1024;
-export const imageBodyLimit = Math.ceil(maxBytes / 3) * 4 + 4096;
+export const imageBodyLimit = Math.ceil(maxImageBytes / 3) * 4 + 4096;
 export const profileImageFields = {
   logo: "logo_url", owner: "owner_image_url", background: "background_image_url",
 } as const;
 
-function storage() {
-  const origin = process.env.SUPABASE_URL?.replace(/\/+$/, "");
-  const key = process.env.SUPABASE_STORAGE_SECRET_KEY;
-  if (!origin || !key) throw new RequestError("Image storage is unavailable.", 503);
-  const base = origin + "/storage/v1";
-  return {
-    base,
-    request: (path: string, options: RequestInit = {}) => fetch(base + path, {
-      ...options,
-      headers: { apikey: key, ...(key.startsWith("sb_secret_") ? {} : { Authorization: `Bearer ${key}` }), ...options.headers },
-      signal: AbortSignal.timeout(20000),
-      redirect: "error",
-    }).catch(() => { throw new RequestError("Image storage is temporarily unavailable.", 503); }),
-  };
-}
-
-const objectKey = (bucket: string, path: string) => [bucket, ...path.split("/")].map(encodeURIComponent).join("/");
-const json = (value: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
-
-async function ensurePrivateBucket(client: ReturnType<typeof storage>, bucket: string) {
-  const path = "/bucket/" + encodeURIComponent(bucket);
-  let result = await client.request(path);
-  const legacyStatus = result.status === 400 ? (await result.clone().json().catch(() => null))?.statusCode : undefined;
-  if (result.status === 404 || Number(legacyStatus) === 404) {
-    await client.request("/bucket", json({ id: bucket, name: bucket, public: false, file_size_limit: maxBytes,
-      allowed_mime_types: ["image/jpeg", "image/png", "image/webp"] }));
-    result = await client.request(path);
+export function readVendorLogoUpload(values: Record<string, unknown>) {
+  if (!Object.hasOwn(values, "logo_upload")) return undefined;
+  if (typeof values.logo_upload !== "string" || !isUuid(values.request_id)) {
+    throw new RequestError("Invalid vendor logo upload.");
   }
-  if (!result.ok || (await result.json()).public !== false) {
-    throw new RequestError("An available private Supabase bucket is required for these images.", 503);
-  }
+  if (values.logo_url) throw new RequestError("Choose one source for the vendor logo.");
+  return { kind: "logo", request_id: values.request_id, content: values.logo_upload };
 }
 
 function imageBytes(value: unknown) {
-  if (typeof value !== "string" || value.length > Math.ceil(maxBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+  if (typeof value !== "string" || value.length > Math.ceil(maxImageBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
     throw new RequestError("Choose an image of up to 5 MB.");
   }
   const bytes = Buffer.from(value, "base64");
-  if (bytes.length > maxBytes || bytes.toString("base64") !== value) throw new RequestError("Invalid image upload.");
+  if (bytes.length > maxImageBytes || bytes.toString("base64") !== value) throw new RequestError("Invalid image upload.");
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { bytes, type: "image/png", extension: "png" };
   if (bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return { bytes, type: "image/jpeg", extension: "jpg" };
   if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
@@ -129,20 +105,23 @@ export async function storeVendorImage(
       folder = `menu_items/${categoryFolder}/${entity}`;
     }
   }
-  const bucket = kind === "staff" || kind === "product" ? `vendor-${vendor.database_name.replaceAll("_", "-")}` : "bizly";
+  const childImage = kind === "staff" || kind === "product";
   const checksum = createHash("sha256").update(file.bytes).digest("hex");
-  const path = `${vendor.database_name}/${folder}/${requestId}-${checksum}.${file.extension}`;
-  const [existing] = await db.select().from(images).where(and(eq(images.bucket, bucket), eq(images.object_path, path)));
+  const previousPath = `${vendor.database_name}/${folder}/${requestId}-${checksum}.${file.extension}`;
+  const path = `${childImage ? "child" : "parent"}/${previousPath}`;
+  const previousBucket = childImage ? `vendor-${vendor.database_name.replaceAll("_", "-")}` : imageBucket;
+  const [existing] = await db.select().from(images).where(and(eq(images.vendor_id, vendor.id), or(
+    and(eq(images.bucket, imageBucket), eq(images.object_path, path)),
+    and(eq(images.bucket, previousBucket), eq(images.object_path, previousPath)),
+  )));
   if (existing) return { image: existing, created: false };
 
-  const s3 = supabaseS3Config();
-  const client = storage();
-  await ensurePrivateBucket(client, bucket);
-  const key = objectKey(bucket, path);
+  const { base, s3, rest } = await ensureVendorImageBucket();
+  const key = objectKey(imageBucket, path);
   if (s3) {
-    await supabaseS3(s3).put(bucket, path, file.bytes, file.type);
+    await s3.put(imageBucket, path, file.bytes, file.type);
   } else {
-    const uploaded = await client.request("/object/" + key, {
+    const uploaded = await rest.request("/object/" + key, {
       method: "POST",
       headers: { "Content-Type": file.type, "x-upsert": "true" },
       body: new Uint8Array(file.bytes),
@@ -150,8 +129,8 @@ export async function storeVendorImage(
     if (!uploaded.ok) throw new RequestError("The image could not be uploaded.", 503);
   }
   const [image] = await db.insert(images).values({
-    vendor_id: vendor.id, entity_uuid: entity, kind, bucket, object_path: path, content_type: file.type,
-    url: client.base + "/object/authenticated/" + key, created_by: actor,
+    vendor_id: vendor.id, entity_uuid: entity, kind, bucket: imageBucket, object_path: path, content_type: file.type,
+    url: base + "/object/authenticated/" + key, created_by: actor,
   }).returning();
   return { image: image!, created: true };
 }

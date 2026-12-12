@@ -155,7 +155,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.get(route("/business"), businessController.getById);
     api.put(route("/business"), businessController.update);
     api.patch(route("/business"), businessController.update);
-    api.patch(route("/vendor/profile"), updateOwnerVendorProfile);
+    api.patch(route("/vendor/profile"), { bodyLimit: imageBodyLimit }, updateOwnerVendorProfile);
     api.get(route("/vendor/images"), readOwnerVendorImages);
     api.get(route("/vendor/images/targets"), readVendorImageTargets);
     api.get(route("/vendor/images/:imageId/url"), signOwnerVendorImage);

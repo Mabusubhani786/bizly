@@ -16,6 +16,7 @@ import {
   requestVendorDeletion, retryVendorUpload, updateVendorProfile, uploadVendorImage,
 } from "@/lib/api"
 import type { VendorImageTargets, VendorProfile } from "@/lib/platform-types"
+import { vendorProfilePayload } from "@/lib/vendor-media"
 import { readSession } from "@/lib/session"
 
 export const Route = createFileRoute("/__mainLayout/settings/")({
@@ -55,9 +56,9 @@ function Settings() {
 
   function submitProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    const form = new FormData(event.currentTarget)
     void run(async () => {
-      setProfile(await updateVendorProfile(fields))
+      setProfile(await updateVendorProfile(await vendorProfilePayload(form)))
       setMessage("Business profile saved.")
     })
   }
@@ -122,7 +123,7 @@ function Settings() {
             <WorkspaceDrawer
               title={{ profile: "Business profile", images: "Vendor images", uploads: "Held uploads", deletion: "Request account deletion" }[panel]}
               description={{
-                profile: "Update your business description, type, and logo URL.",
+                profile: "Update your business description, type, and logo.",
                 images: "Upload or preview images for this vendor.",
                 uploads: "Review uploads that need owner action.",
                 deletion: "Submit a reason for the platform administrator to review.",
@@ -137,7 +138,7 @@ function Settings() {
                 {panel === "profile" ? profile ? (
                   <form id="vendor-profile-form" onSubmit={submitProfile}>
                     <FieldGroup>
-                      <VendorProfileFields profile={profile} />
+                      <VendorProfileFields key={profile.logo_url ?? ""} profile={profile} />
                       <Button type="submit" disabled={busy}>Save business profile</Button>
                     </FieldGroup>
                   </form>

@@ -7,11 +7,13 @@ import { platformAdmins, vendorOwners } from "../../drizzle/parent/schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import { hashPassword, verifyPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
+import { RequestError } from "../helper/request-error.ts";
 import { ClusterConnections, DatabaseSetupError, validateVendorCode, vendorDatabaseName } from "./database-address.ts";
 import { demoUserPassword } from "./demo-user-password.ts";
 import { createPlan, provisionVendor, setupParent, type VendorRegistration } from "./tenant-provisioning.ts";
 import { storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
 import { activateVendorOwner, issueOwnerActivation } from "./vendor-lifecycle.ts";
+import { ensureVendorImageBucket, imageBucket, isVendorStorageConfigured } from "./vendor-storage.ts";
 import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
 
 function configObject(value: unknown, path: string): Record<string, unknown> {
@@ -124,6 +126,13 @@ async function main() {
   }
   const { plan, vendors } = await readPostInstallConfig();
 
+  if (isVendorStorageConfigured()) {
+    await ensureVendorImageBucket(true);
+    console.log(`Private Supabase bucket ${imageBucket} is ready.`);
+  } else {
+    console.log("Supabase Storage is unconfigured. Bucket setup skipped.");
+  }
+
   await setupParent(connections, { email, password });
   await createPlan(connections, plan);
   console.log("Parent database bizly and Super Admin are ready.");
@@ -182,6 +191,7 @@ async function main() {
 main().catch((error) => {
   const code = (error as { code?: unknown })?.code;
   const suffix = typeof code === "string" && /^[A-Z\d_]+$/.test(code) ? " (" + code + ")" : "";
-  console.error(error instanceof DatabaseSetupError ? error.message : "Cluster post-install failed" + suffix + ".");
+  console.error(error instanceof DatabaseSetupError || error instanceof RequestError
+    ? error.message : "Cluster post-install failed" + suffix + ".");
   process.exitCode = 1;
 });

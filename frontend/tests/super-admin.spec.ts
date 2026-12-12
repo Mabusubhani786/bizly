@@ -10,6 +10,10 @@ test("platform admin provisions a vendor and its owner activates the account", a
   const business = "Browser Vendor"
   const email = "browser-owner@example.test"
   const password = "BrowserOwner!2026"
+  const logo = {
+    name: "vendor-logo.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=", "base64"),
+  }
 
   await page.goto(frontend + "/platform")
   await page.getByLabel("Email or username").fill(process.env.SUPER_ADMIN_EMAIL!)
@@ -72,7 +76,11 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await form.getByLabel("Business type", { exact: true }).selectOption("other")
   await form.getByLabel("Custom business type").fill("Coffee roaster")
   await form.getByLabel("Business description").fill("Roasts specialty coffee.")
+  await expect(form.getByRole("tab", { name: "Logo URL" })).toHaveAttribute("aria-selected", "true")
   await form.getByLabel("Vendor logo URL").fill("https://example.test/browser-logo.png")
+  await form.getByRole("tab", { name: "Upload image" }).click()
+  await expect(form.getByLabel("Vendor logo URL")).toBeHidden()
+  await form.getByLabel("Vendor logo image").setInputFiles(logo)
   await form.getByLabel("Owner name").fill("Browser Owner")
   await form.getByLabel("Owner email").fill(email)
   await form.getByLabel("Owner phone").fill("+919876543210")
@@ -81,7 +89,8 @@ test("platform admin provisions a vendor and its owner activates the account", a
   const vendorDrawer = page.getByRole("dialog", { name: business })
   await expect(vendorDrawer.getByRole("region", { name: "Vendor details" })).toBeVisible()
   await expect(vendorDrawer.getByText("Coffee roaster", { exact: true })).toBeVisible()
-  await expect(vendorDrawer.getByText("https://example.test/browser-logo.png", { exact: true })).toBeVisible()
+  const uploadedLogoPath = /\/bizly\/parent\/browser_vendor\/profile_images\/logo\//
+  await expect(vendorDrawer.getByText(uploadedLogoPath)).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(vendorDrawer).toBeHidden()
   await page.setViewportSize(desktop)
@@ -111,7 +120,9 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByRole("button", { name: "Edit business profile" }).click()
     const profile = ownerPage.getByRole("dialog", { name: "Business profile" })
     await expect(profile.getByLabel("Business description")).toHaveValue("Roasts specialty coffee.")
+    await expect(profile.getByLabel("Vendor logo URL")).toHaveValue(uploadedLogoPath)
     await profile.getByLabel("Business description").fill("Roasts and serves specialty coffee.")
+    await profile.getByLabel("Vendor logo URL").fill("https://example.test/browser-logo.png")
     await profile.getByRole("button", { name: "Save business profile" }).click()
     await expect(profile.getByText("Business profile saved.")).toBeVisible()
     await profile.getByRole("button", { name: "Close" }).click()
@@ -136,13 +147,15 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await expect(detail.getByText(/Active · Database ready/i)).toBeVisible()
   await expect(detail.getByText(/Browser owner deletion request/)).toBeVisible()
   await expect(detail.getByText("Roasts and serves specialty coffee.")).toBeVisible()
+  await expect(detail.getByText("https://example.test/browser-logo.png", { exact: true })).toBeVisible()
+  await detail.getByRole("button", { name: "Edit business profile" }).click()
+  await detail.getByRole("tab", { name: "Upload image" }).click()
+  await detail.getByLabel("Vendor logo image").setInputFiles(logo)
+  await detail.getByRole("button", { name: "Save business profile" }).click()
+  await expect(detail.getByText(uploadedLogoPath)).toBeVisible()
+  await expect(detail.getByLabel("Vendor logo URL")).toHaveValue(uploadedLogoPath)
   await detail.getByRole("button", { name: "Manage images" }).click()
-  await detail.getByLabel("Image file").setInputFiles({
-    name: "vendor-logo.png", mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=", "base64"),
-  })
-  await detail.getByRole("button", { name: "Upload image" }).click()
-  await expect(detail.getByRole("button", { name: /^Vendor logo ·/ })).toBeVisible()
+  await expect(detail.getByRole("button", { name: /^Vendor logo ·/ })).toHaveCount(2)
   await detail.getByRole("button", { name: "Record payment" }).click()
   await detail.getByLabel("Payment reference").fill("browser-payment")
   await detail.getByLabel("Amount in INR minor units").fill("1250")
