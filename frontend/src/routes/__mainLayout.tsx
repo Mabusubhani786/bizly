@@ -87,11 +87,11 @@ function AppSidebar() {
   // are swallowed on purpose: a sidebar is not worth an error boundary, and the
   // footer falls back to the token's own claims.
   useEffect(() => {
-    const userId = session?.user_id
-    if (!userId) return
+    const userUuid = session?.user_uuid
+    if (!userUuid) return
 
     let cancelled = false
-    getUserById(userId)
+    getUserById(userUuid)
       .then((record) => {
         if (!cancelled) setUser(record)
       })
@@ -104,23 +104,23 @@ function AppSidebar() {
     }
     // Re-fetch when the id changes, not on every render — `session` is captured
     // once above, so this runs once per mount.
-  }, [session?.user_id])
+  }, [session?.user_uuid])
 
   // Prefer the fetched record; fall back to the token's own claims so the footer
   // shows the right person immediately rather than "User" for a few hundred ms.
-  const claims = (session?.decode_token.user_data ?? {}) as Partial<User>
+  const claims = session?.user_data
   const name =
     user?.name ||
-    claims.name ||
+    claims?.name ||
     [user?.first_name, user?.last_name].filter(Boolean).join(" ") ||
-    [claims.first_name, claims.last_name].filter(Boolean).join(" ") ||
+    [claims?.first_name, claims?.last_name].filter(Boolean).join(" ") ||
     user?.user_name ||
-    claims.user_name ||
+    claims?.user_name ||
     "User"
-  const email = user?.email ?? claims.email ?? ""
+  const email = user?.email ?? claims?.email ?? ""
   // `role_name` is the label joined from `role_id`; older users have no role_id,
   // so fall back to the raw code rather than showing nothing.
-  const role = user?.role_name ?? claims.role_name ?? user?.role_code ?? claims.role_code ?? ""
+  const role = user?.role_name ?? claims?.role_name ?? user?.role_code ?? claims?.role_code ?? ""
   const initial = name.trim().charAt(0).toUpperCase() || "U"
 
   const onLogout = async () => {

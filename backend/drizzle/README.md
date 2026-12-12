@@ -46,6 +46,8 @@ npm run db:post-install
 
 For a local demo, set `DATABASE_URL` to a loopback PostgreSQL server and set `SUPER_ADMIN_EMAIL` and `VENDOR_DB_ENCRYPTION_KEY`. Run `npm run db:post-install -- --local-demo`. The installer activates the sample vendors and configures the Super Admin and sample Owner and Staff accounts with the shared password `Bizly_786!`, stored as bcrypt hashes. Vendor sign-in takes the organization code and a username such as `roastery_coffee_house_owner` or `roastery_coffee_house_staff`. The parent account's database username is `super_admin`.
 
+For an existing demo cluster, run `npm run db:passwords:demo` from `backend/`. It sets the same demo password for every `public."user"` row in the `bizly` parent and registered vendor databases reached through `DATABASE_URL`, and verifies the stored bcrypt hashes. Account and vendor statuses are preserved, so an invited user still needs activation.
+
 In registry mode, verify a vendor code with `POST /api/v1/auth/verify-customer-code` and a `customer_code` field. On success, send that code with `password` and either `user_name` or `email` to `POST /api/v1/auth/sign-in`. The JWT pair carries the resolved vendor code in `organization_code`, and refresh uses that signed claim. The browser verifies the code before showing the vendor credentials form at `/<customer_code>/sign-in`.
 
 The Super Admin signs in at `/platform` in the browser or posts `password` and either `user_name` or `email` to `/api/v1/platform/auth/sign-in`. This endpoint rejects customer and organization codes and issues a platform JWT without a vendor claim. Use the token with `GET /api/v1/platform/auth/me`. Sign in again after it expires.

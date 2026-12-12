@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "db:post-install": "node --import tsx src/db/cluster-post-install.ts",
+    "db:passwords:demo": "node --import tsx src/db/reset-demo-user-passwords.ts",
     "test": "node --import tsx src/helper/order-totals.test.ts",
     "test:db:workflows": "bash scripts/test-db-workflows.sh",
     "verify:auth": "node --import tsx src/helper/auth.guard.verify.ts",

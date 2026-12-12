@@ -1,355 +1,287 @@
-/**
- * The session store: one localStorage key per field, unprefixed.
- *
- * ## Write order matters
- *
- * Thirteen separate `setItem` calls are not atomic, so a crash or quota error
- * mid-write can leave a torn session. The dangerous direction is "new access
- * token + old refresh token" — rotation means the old refresh token is already
- * revoked server-side, so that pair is dead and the user is silently signed out.
- * The reverse is harmless: a still-valid access token alongside a new refresh
- * token just triggers a refresh on the next request.
- *
- * So `refresh_token` is written first and `access_token` last. A torn write then
- * always leaves a recoverable session rather than a dead one.
- *
- * ## Why the raw token is kept even though the claims are stored
- *
- * `decode_token` holds the access token's payload, but the `Authorization` header
- * needs the signed original. Decoding is one-way, so both are required; the
- * stored claims only save re-parsing.
- *
- * ## There is no `user` field
- *
- * The user record is inside `decode_token.user_data` — the backend stopped
- * sending it separately. Unpack it from there.
- *
- * ## Security
- *
- * ponytail: localStorage. Readable by any script on the page, so one XSS
- * exfiltrates the session and the user record inside it. Moving to an httpOnly
- * cookie (plus CSRF protection) needs a server that can set it — backend work,
- * not more code here.
- *
- * ## Trust
- *
- * Decoding a JWT is NOT verifying it: there is no signature check in the
- * browser, and a user can hand-edit what is stored. Everything read from here is
- * safe for *display and UI affordances only*. Authorisation is the server's call
- * on every request — never treat `decode_token.user_data.role_code` as a
- * permission check.
- */
+import type { AccountUser, PlatformUser, User } from "./types"
 
-/** Every stored field has its own namespaced key. */
-const KEYS = {
-  access_token: "access_token",
-  decode_token: "decode_token",
-  refresh_token: "refresh_token",
-  user_id: "user_id",
-  customer_code: "customer_code",
-  logged_in_at: "logged_in_at",
-  access_expires_in: "access_expires_in",
-  access_expires_at: "access_expires_at",
-  refresh_at: "refresh_at",
-  refresh_expires_in: "refresh_expires_in",
-  refresh_expires_at: "refresh_expires_at",
-  refresh_when_less_than: "refresh_when_less_than",
-  time_zone: "time_zone",
-} as const
+const legacyVendorSessionKey = "bizly.vendor_session"
+const legacyPlatformSessionKey = "bizly.platform_session"
+const legacyPlatformTokenKey = "bizly.platform_access_token"
+const legacyPlatformPrefix = "bizly.platform."
+const legacyUserId = "user_id"
+const platformAudience = "bizly-platform"
 
-/**
- * The previous `bizly.`-prefixed layout, removed on every read/write so it cannot
- * linger and be mistaken for live session state. Listed literally rather than
- * generated from `KEYS`: this list is frozen history and must not grow a new
- * entry every time a field is added.
- */
-const LEGACY_KEYS = [
-  "bizly.session",
-  "bizly.access_token",
-  "bizly.decode_token",
-  "bizly.refresh_token",
-  "bizly.customer_code",
-  "bizly.logged_in_at",
-  "bizly.access_expires_in",
-  "bizly.access_expires_at",
-  "bizly.refresh_at",
-  "bizly.refresh_expires_in",
-  "bizly.refresh_expires_at",
-  "bizly.refresh_when_less_than",
-  "bizly.time_zone",
+const platformFields = [
+  "decode_token", "user_data", "user_uuid", "logged_in_at", "access_expires_in", "access_expires_at", "access_token",
 ] as const
 
-/** The decoded payload of an access or refresh token. */
-export interface TokenClaims {
-  sub?: string
-  iat?: number
-  exp?: number
-  jti?: string
-  type?: string
-  organization_code?: string
-  user_data?: Record<string, unknown>
+const vendorFields = [
+  "refresh_token", "refresh_when_less_than", "customer_code", "refresh_at",
+  "refresh_expires_in", "refresh_expires_at", "time_zone", ...platformFields,
+] as const
+
+type SessionScope = "platform" | "vendor"
+const fieldKey = (scope: SessionScope, field: string) => scope === "platform" ? field : `bizly.vendor.${field}`
+
+const readField = (scope: SessionScope, field: string) => sessionStorage.getItem(fieldKey(scope, field))
+
+function saveFields<T extends object>(scope: SessionScope, session: T, fields: readonly (keyof T & string)[]) {
+  for (const field of fields) {
+    const key = fieldKey(scope, field)
+    const value = session[field]
+    if (value == null) {
+      sessionStorage.removeItem(key)
+    } else if (typeof value === "number" && (field === "logged_in_at" || field === "access_expires_at")) {
+      sessionStorage.setItem(key, new Date(value).toISOString())
+    } else {
+      sessionStorage.setItem(key, typeof value === "object" ? JSON.stringify(value) : String(value))
+    }
+  }
 }
 
-/** Every instant is epoch milliseconds. See the note in `buildSession`. */
-export interface Session {
-  /** The signed original — this is what goes in the Authorization header. */
+function clearFields(scope: SessionScope, fields: readonly string[]) {
+  for (const field of fields) sessionStorage.removeItem(fieldKey(scope, field))
+}
+
+interface AccessClaims<T extends AccountUser> {
+  sub: string
+  iat: number
+  exp: number
+  type: "access"
+  aud?: string
+  organization_code?: string
+  user_data: T
+}
+
+interface AccessSession<T extends AccountUser> {
   access_token: string
-  /** Its decoded payload. Display/UI only — unverified. */
-  decode_token: TokenClaims
-  refresh_token: string
-  /**
-   * The signed-in user's UUID, taken from the access token's `sub` — the same
-   * value the server authorises the request against, so the two cannot disagree.
-   *
-   * Stored on its own so the sidebar can `GET /users/:id` without re-decoding the
-   * token. It is display plumbing, not a permission: the server re-reads the user
-   * on every request and is what decides access.
-   */
-  user_id: string | null
-  /**
-   * The organization from the access token. Standalone sessions use the
-   * submitted code for sign-in navigation.
-   */
-  customer_code: string | null
-  /** From the access token's `iat`. */
+  decode_token: AccessClaims<T>
+  user_data: T
+  user_uuid: string
   logged_in_at: number
-  /**
-   * Token lifetimes in seconds, measured from `logged_in_at`.
-   *
-   * Derived from the claims rather than copied from the response's
-   * `*_expires_in`, so a slow or retried response cannot drift them. These are
-   * the *full* lifetime, not a countdown — they never tick down. For time
-   * remaining, read `describeInstant(...).remaining_in` at render.
-   */
   access_expires_in: number
-  /** Access token's `exp`. */
   access_expires_at: number
-  /** Refresh proactively once this little life is left: `access_expires_at` − window. */
+}
+
+export interface Session extends AccessSession<User> {
+  refresh_token: string
+  customer_code: string | null
   refresh_at: number
-  /** Refresh token lifetime in seconds from `logged_in_at`. */
   refresh_expires_in: number
-  /** Refresh token's `exp`. */
   refresh_expires_at: number
-  /** Seconds, straight from the server — the client must not hardcode 300. */
   refresh_when_less_than: number
-  /** IANA zone, e.g. `Asia/Kolkata`. For display only; see `buildSession`. */
   time_zone: string
 }
 
-/**
- * Decode a JWT payload. Returns null on anything malformed rather than throwing,
- * so one corrupt token cannot take down a render.
- *
- * No signature verification — see the trust note at the top of this file.
- */
-const decodeClaims = (token: string): TokenClaims | null => {
-  const segment = token.split(".")[1]
-  if (!segment) return null
+export type PlatformSession = AccessSession<PlatformUser>
 
+const record = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
+
+const parseRecord = (value: string | null) => {
   try {
-    // base64url -> base64, then restore the padding `atob` insists on.
-    const base64 = segment.replace(/-/g, "+").replace(/_/g, "/")
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=")
-    return JSON.parse(atob(padded)) as TokenClaims
+    return value ? record(JSON.parse(value)) : null
   } catch {
     return null
   }
 }
 
-const browserTimeZone = (): string => {
+// Decoded claims serve the UI. API requests use the original signed token.
+function decodeClaims(token: unknown) {
+  if (typeof token !== "string") return null
+  const parts = token.split(".")
+  if (parts.length !== 3 || parts.some((part) => !part)) return null
+
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+    const segment = parts[1].replace(/-/g, "+").replace(/_/g, "/")
+    const padded = segment.padEnd(Math.ceil(segment.length / 4) * 4, "=")
+    const bytes = Uint8Array.from(atob(padded), (value) => value.charCodeAt(0))
+    return parseRecord(new TextDecoder().decode(bytes))
   } catch {
-    return "UTC"
+    return null
   }
 }
 
-/**
- * Prefer an explicitly supplied zone (the tenant's `Customer.timezone`), else the
- * browser's.
- *
- * A supplied zone is validated because an unrecognised one makes
- * `Intl.DateTimeFormat` throw a RangeError — and a bad value in the database
- * should degrade to the browser zone, not break every date rendered afterwards.
- *
- * Note the browser may report a legacy alias (`Asia/Calcutta` where the tenant
- * record says `Asia/Kolkata`). Same zone, different string, so compare resolved
- * offsets rather than the strings if you ever need to compare them.
- */
-const resolveTimeZone = (preferred?: string | null): string => {
-  const zone = preferred?.trim()
+const validTimestamp = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 8_640_000_000_000
+
+const loginInstant = (value: unknown, issuedAt: number): number => {
+  const instant = typeof value === "string" ? (/^\d+$/.test(value) ? Number(value) : Date.parse(value)) : value
+  return typeof instant === "number" && Number.isSafeInteger(instant) && instant > 0 && instant < issuedAt + 1000
+    ? instant : issuedAt
+}
+
+function buildAccessSession<T extends AccountUser>(token: unknown, audience?: string, loggedInAt?: unknown): AccessSession<T> | null {
+  if (typeof token !== "string") return null
+  const claims = decodeClaims(token)
+  if (!claims || claims.type !== "access" || claims.aud !== audience ||
+      typeof claims.sub !== "string" || !claims.sub || !validTimestamp(claims.iat) ||
+      !validTimestamp(claims.exp) || claims.exp <= claims.iat) return null
+
+  const user = record(claims.user_data)
+  if (!user || user.uuid !== claims.sub || typeof user.user_name !== "string" ||
+      typeof user.role_code !== "string" || (user.email !== null && typeof user.email !== "string")) return null
+
+  const decode_token = claims as unknown as AccessClaims<T>
+  return {
+    access_token: token,
+    decode_token,
+    user_data: decode_token.user_data,
+    user_uuid: claims.sub,
+    logged_in_at: loginInstant(loggedInAt, claims.iat * 1000),
+    access_expires_in: claims.exp - claims.iat,
+    access_expires_at: claims.exp * 1000,
+  }
+}
+
+const resolveTimeZone = (preferred: unknown): string => {
+  const zone = typeof preferred === "string" ? preferred.trim() : ""
   if (zone) {
     try {
       new Intl.DateTimeFormat(undefined, { timeZone: zone })
       return zone
     } catch {
-      // Unknown zone — fall through to the browser's.
+      // Use the browser zone if the stored zone is invalid.
     }
   }
-  return browserTimeZone()
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 }
 
-/**
- * Turn a sign-in or refresh response into a storable session.
- *
- * ## Instants are absolute, and the time zone does not move them
- *
- * `exp` is a Unix timestamp — an absolute point on the timeline. `exp * 1000` is
- * the correct expiry regardless of where the viewer or the tenant happens to be,
- * and a client clock skewed by minutes cannot shift it. Adding or subtracting a
- * zone offset here would be the bug, not the fix: it would make a session expire
- * an hour early for half the planet.
- *
- * `time_zone` is therefore stored purely so the UI can *render* these instants
- * ("session expires at 18:11") on a familiar clock. It never enters the
- * arithmetic.
- *
- * Returns null if either token is unreadable or missing `exp`/`iat` — the caller
- * must treat that as a failed sign-in rather than store a half-built session.
- */
-export const buildSession = (
-  tokens: {
-    access_token: string
-    refresh_token: string
-    refresh_when_less_than: number
-  },
-  options: { timeZone?: string | null; customerCode?: string | null } = {},
-): Session | null => {
-  const access = decodeClaims(tokens.access_token)
-  const refresh = decodeClaims(tokens.refresh_token)
+export function buildSession(
+  tokens: { access_token?: unknown; logged_in_at?: unknown; refresh_token?: unknown; refresh_when_less_than?: unknown },
+  options: { timeZone?: unknown; customerCode?: unknown; loggedInAt?: number } = {},
+): Session | null {
+  const access = buildAccessSession<User>(tokens.access_token, undefined, tokens.logged_in_at ?? options.loggedInAt)
+  const refreshToken = tokens.refresh_token
+  const refreshWindow = tokens.refresh_when_less_than
+  const refresh = decodeClaims(refreshToken)
+  if (!access || typeof refreshToken !== "string" || refresh?.type !== "refresh" ||
+      refresh.aud !== undefined || refresh.sub !== access.user_uuid || !validTimestamp(refresh.iat) ||
+      !validTimestamp(refresh.exp) || refresh.exp <= refresh.iat ||
+      typeof refreshWindow !== "number" || !Number.isSafeInteger(refreshWindow) || refreshWindow < 0) return null
 
-  if (!access?.exp || !access.iat || !refresh?.exp || !access.sub ||
-      access.type !== "access" || refresh.type !== "refresh" || refresh.sub !== access.sub ||
-      access.organization_code !== refresh.organization_code ||
-      (access.organization_code && options.customerCode && access.organization_code !== options.customerCode)) {
-    return null
-  }
+  const organization = access.decode_token.organization_code
+  if ((organization !== undefined && typeof organization !== "string") ||
+      organization !== refresh.organization_code ||
+      (organization && options.customerCode && organization !== options.customerCode)) return null
 
-  const loggedInAt = access.iat * 1000
-  const accessExpiresAt = access.exp * 1000
   const refreshExpiresAt = refresh.exp * 1000
-
   return {
-    access_token: tokens.access_token,
-    decode_token: access,
-    refresh_token: tokens.refresh_token,
-    // `sub`, not `user_data.id`: `sub` is what the server authorises against.
-    user_id: access.sub?.trim() || null,
-    customer_code: access.organization_code || options.customerCode?.trim() || null,
-    logged_in_at: loggedInAt,
-    // Lifetimes, both measured from the same origin, so they stay consistent
-    // with the absolute instants beside them.
-    access_expires_in: (accessExpiresAt - loggedInAt) / 1000,
-    access_expires_at: accessExpiresAt,
-    // The one place that mixes units, so it lives here and nowhere else.
-    refresh_at: accessExpiresAt - tokens.refresh_when_less_than * 1000,
-    refresh_expires_in: (refreshExpiresAt - loggedInAt) / 1000,
+    ...access,
+    refresh_token: refreshToken,
+    customer_code: organization || (typeof options.customerCode === "string" ? options.customerCode.trim() : "") || null,
+    refresh_at: access.access_expires_at - refreshWindow * 1000,
+    refresh_expires_in: refresh.exp - refresh.iat,
     refresh_expires_at: refreshExpiresAt,
-    refresh_when_less_than: tokens.refresh_when_less_than,
+    refresh_when_less_than: refreshWindow,
     time_zone: resolveTimeZone(options.timeZone),
   }
 }
 
-const purgeLegacy = (): void => {
-  for (const key of LEGACY_KEYS) localStorage.removeItem(key)
+const clearLegacyVendorStorage = () => {
+  for (const field of [...vendorFields, legacyUserId]) {
+    localStorage.removeItem(field)
+    localStorage.removeItem("bizly." + field)
+  }
+  localStorage.removeItem("bizly.session")
+  sessionStorage.removeItem(fieldKey("vendor", legacyUserId))
 }
 
-const readNumber = (key: string): number => Number(localStorage.getItem(key))
-
-/** Parse a stored JSON value, falling back rather than throwing. */
-const readJson = <T>(key: string): T | null => {
-  const raw = localStorage.getItem(key)
-  if (!raw) return null
-  try {
-    return JSON.parse(raw) as T
-  } catch {
-    return null
+function syncAccessMetadata<T extends AccessSession<AccountUser>>(scope: SessionScope, session: T | null): T | null {
+  if (session) {
+    const fields = {
+      user_uuid: session.user_uuid,
+      logged_in_at: new Date(session.logged_in_at).toISOString(),
+      access_expires_at: new Date(session.access_expires_at).toISOString(),
+    }
+    for (const [field, value] of Object.entries(fields)) {
+      if (readField(scope, field) !== value) sessionStorage.setItem(fieldKey(scope, field), value)
+    }
   }
+  sessionStorage.removeItem(fieldKey(scope, legacyUserId))
+  return session
 }
 
-/**
- * The current session, or null.
- *
- * A missing token or an unparseable instant means signed-out, not a partial
- * session — the whole point of splitting the fields is that any one of them can
- * be absent, so this is the normal path after a torn write or a manual clear.
- */
-export const readSession = (): Session | null => {
-  const accessToken = localStorage.getItem(KEYS.access_token)
-  const refreshToken = localStorage.getItem(KEYS.refresh_token)
-  purgeLegacy()
-
-  if (!accessToken || !refreshToken) return null
-
-  const accessExpiresAt = readNumber(KEYS.access_expires_at)
-  const refreshExpiresAt = readNumber(KEYS.refresh_expires_at)
-
-  if (!Number.isFinite(accessExpiresAt) || !Number.isFinite(refreshExpiresAt)) {
-    return null
-  }
-
-  // Prefer the stored claims, but re-decode from the token if that key is missing
-  // or corrupt — the token is right there, so there is no reason to lose the user
-  // record or the `sub` over a bad JSON blob.
-  const claims = readJson<TokenClaims>(KEYS.decode_token) ?? decodeClaims(accessToken) ?? {}
-
-  return {
-    access_token: accessToken,
-    decode_token: claims,
-    refresh_token: refreshToken,
-    // Same fallback idea: `sub` survives a lost or stale `user_id` key, so the
-    // sidebar can always recover the id from the token it already has.
-    user_id: localStorage.getItem(KEYS.user_id) || claims.sub || null,
-    customer_code: claims.organization_code ?? localStorage.getItem(KEYS.customer_code),
-    logged_in_at: readNumber(KEYS.logged_in_at),
-    access_expires_in: readNumber(KEYS.access_expires_in),
-    access_expires_at: accessExpiresAt,
-    refresh_at: readNumber(KEYS.refresh_at),
-    refresh_expires_in: readNumber(KEYS.refresh_expires_in),
-    refresh_expires_at: refreshExpiresAt,
-    refresh_when_less_than: readNumber(KEYS.refresh_when_less_than),
-    time_zone: localStorage.getItem(KEYS.time_zone) || "UTC",
-  }
-}
-
-/**
- * Write every field. See the write-order note at the top of this file: the
- * refresh token goes down first and the access token last, so an interrupted
- * write leaves a recoverable session rather than a dead one.
- */
 export const saveSession = (session: Session): void => {
-  localStorage.setItem(KEYS.refresh_token, session.refresh_token)
-  localStorage.setItem(KEYS.refresh_when_less_than, String(session.refresh_when_less_than))
-  localStorage.setItem(KEYS.refresh_expires_in, String(session.refresh_expires_in))
-  localStorage.setItem(KEYS.refresh_expires_at, String(session.refresh_expires_at))
-  localStorage.setItem(KEYS.logged_in_at, String(session.logged_in_at))
-  localStorage.setItem(KEYS.access_expires_in, String(session.access_expires_in))
-  localStorage.setItem(KEYS.access_expires_at, String(session.access_expires_at))
-  localStorage.setItem(KEYS.refresh_at, String(session.refresh_at))
-  localStorage.setItem(KEYS.time_zone, session.time_zone)
-  localStorage.setItem(KEYS.decode_token, JSON.stringify(session.decode_token))
-  // Absent only if the token carried no `sub`, which would be a server bug. Same
-  // reason as customer_code below: setItem would store "null" and read back truthy.
-  if (session.user_id) {
-    localStorage.setItem(KEYS.user_id, session.user_id)
-  } else {
-    localStorage.removeItem(KEYS.user_id)
+  // Write the rotating refresh token first and publish the access token last.
+  saveFields("vendor", session, vendorFields)
+  sessionStorage.removeItem(legacyVendorSessionKey)
+  clearLegacyVendorStorage()
+}
+
+export const readSession = (): Session | null => {
+  const accessToken = readField("vendor", "access_token")
+  if (accessToken) {
+    const session = buildSession({
+      access_token: accessToken,
+      logged_in_at: readField("vendor", "logged_in_at"),
+      refresh_token: readField("vendor", "refresh_token"),
+      refresh_when_less_than: Number(readField("vendor", "refresh_when_less_than") ?? 0),
+    }, { timeZone: readField("vendor", "time_zone"), customerCode: readField("vendor", "customer_code") })
+    return syncAccessMetadata("vendor", session)
   }
-  // Absent on the plain sign-in, which has no tenant in the URL. setItem would
-  // store the literal string "null" and read back as truthy.
-  if (session.customer_code) {
-    localStorage.setItem(KEYS.customer_code, session.customer_code)
-  } else {
-    localStorage.removeItem(KEYS.customer_code)
+
+  const stored = parseRecord(sessionStorage.getItem(legacyVendorSessionKey))
+  if (stored) {
+    const session = buildSession(stored, { timeZone: stored.time_zone, customerCode: stored.customer_code })
+    if (session) {
+      saveSession(session)
+      return session
+    }
   }
-  // Last: the access token is the one field whose staleness is unrecoverable.
-  localStorage.setItem(KEYS.access_token, session.access_token)
-  purgeLegacy()
+  sessionStorage.removeItem(legacyVendorSessionKey)
+
+  const legacy = (key: typeof vendorFields[number]) =>
+    localStorage.getItem(key) ?? localStorage.getItem("bizly." + key)
+  const legacyAccessToken = legacy("access_token")
+  if (!legacyAccessToken) return null
+  const migrated = buildSession({
+    access_token: legacyAccessToken,
+    logged_in_at: legacy("logged_in_at"),
+    refresh_token: legacy("refresh_token"),
+    refresh_when_less_than: Number(legacy("refresh_when_less_than") ?? 0),
+  }, { customerCode: legacy("customer_code"), timeZone: legacy("time_zone") })
+  if (migrated) saveSession(migrated)
+  return migrated
 }
 
 export const clearSession = (): void => {
-  for (const key of Object.values(KEYS)) localStorage.removeItem(key)
-  purgeLegacy()
+  clearFields("vendor", vendorFields)
+  sessionStorage.removeItem(legacyVendorSessionKey)
+  clearLegacyVendorStorage()
+}
+
+export const buildPlatformSession = (token: unknown, loggedInAt?: unknown): PlatformSession | null => {
+  const session = buildAccessSession<PlatformUser>(token, platformAudience, loggedInAt)
+  return session && session.access_expires_at > Date.now() &&
+    session.decode_token.organization_code === undefined && session.user_data.role_code === "SUPER_ADMIN" ? session : null
+}
+
+const clearLegacyPlatformStorage = () => {
+  for (const field of [...platformFields, legacyUserId]) sessionStorage.removeItem(legacyPlatformPrefix + field)
+  sessionStorage.removeItem(legacyUserId)
+  sessionStorage.removeItem(legacyPlatformSessionKey)
+  sessionStorage.removeItem(legacyPlatformTokenKey)
+}
+
+export const savePlatformSession = (session: PlatformSession): void => {
+  saveFields("platform", session, platformFields)
+  clearLegacyPlatformStorage()
+}
+
+export const clearPlatformSession = (): void => {
+  clearFields("platform", platformFields)
+  clearLegacyPlatformStorage()
+}
+
+export const readPlatformSession = (): PlatformSession | null => {
+  const accessToken = readField("platform", "access_token")
+  const legacy = accessToken ? null : parseRecord(sessionStorage.getItem(legacyPlatformSessionKey))
+  const token = accessToken ?? sessionStorage.getItem(legacyPlatformPrefix + "access_token") ??
+    legacy?.access_token ??
+    sessionStorage.getItem(legacyPlatformTokenKey)
+  const loggedInAt = readField("platform", "logged_in_at") ??
+    sessionStorage.getItem(legacyPlatformPrefix + "logged_in_at") ?? legacy?.logged_in_at
+  const session = buildPlatformSession(token, loggedInAt)
+  if (!session) clearPlatformSession()
+  else if (!accessToken) savePlatformSession(session)
+  return syncAccessMetadata("platform", session)
 }
 
 /** True once inside the server's refresh window. Owns the seconds→ms conversion. */
@@ -365,12 +297,12 @@ export const formatInSessionZone = (instant: number, session: Session): string =
   new Intl.DateTimeFormat(undefined, {
     timeZone: session.time_zone,
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle: "medium",
   }).format(new Date(instant))
 
 /** A stored instant, broken out for display. */
 export interface DescribedInstant {
-  /** The absolute value that is stored. Do arithmetic on this one. */
+  /** The absolute value used for calculations. */
   epoch_ms: number
   /** `toISOString` is always UTC, which is why it carries a trailing `Z`. */
   iso_utc: string
@@ -385,11 +317,7 @@ export interface DescribedInstant {
 /**
  * The whole timestamp in the user's zone, in one object.
  *
- * Built on read rather than stored, which is the point. A pre-rendered string
- * would be a lie twice over: it goes stale the moment the device changes zone or
- * the person travels, and it would sit next to `epoch_ms` as a second source of
- * truth that can silently disagree with it. `epoch_ms` is what gets stored; the
- * zone-aware forms are derived from it and the session's `time_zone` every time.
+ * Derived from the UTC instant whenever it is displayed.
  */
 export const describeInstant = (
   instant: number,

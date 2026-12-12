@@ -127,17 +127,24 @@ try {
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/platform/auth/sign-in", payload: {
       user_name: "Bizly", password: process.env.SUPER_ADMIN_PASSWORD, customer_code: vendor.organization_code,
     } })).statusCode, 400);
-    const adminAccess = adminByUsername.json().data[0].access_token;
+    const [adminSession] = adminByUsername.json().data;
+    const adminAccess = adminSession.access_token;
     const { verifyJwt } = await import("../helper/jwtTokenGenerater.ts");
     const platformClaims = verifyJwt(adminAccess, "access", "bizly-platform");
     assert.equal(platformClaims?.sub, admin.uuid);
     assert.equal(platformClaims?.organization_code, undefined);
+    assert.equal(Math.floor(Date.parse(adminSession.logged_in_at) / 1000), platformClaims?.iat);
+    assert.equal(Date.parse(adminSession.access_expires_at) / 1000, platformClaims?.exp);
     const platformProfile = (token: string) => api.inject({
       url: "/api/v1/platform/auth/me", headers: { authorization: `Bearer ${token}` },
     });
     const adminProfile = await platformProfile(adminAccess);
     assert.equal(adminProfile.statusCode, 200, adminProfile.body);
-    assert.equal(adminProfile.json().data[0].user.uuid, admin.uuid);
+    const adminUser = adminProfile.json().data[0].user;
+    assert.equal(adminUser.uuid, admin.uuid);
+    assert.equal(adminUser.site_id, admin.site_id);
+    assert.deepEqual(platformClaims?.user_data, adminUser);
+    assert.equal(Object.hasOwn(adminUser, "password"), false);
     assert.equal((await platformProfile(alphaLogin.json().data[0].access_token)).statusCode, 401);
     assert.equal((await signIn(bravo.organization_code, owner.email)).statusCode, 401);
     const signInWithUsername = (organizationCode: string) => api.inject({
@@ -147,8 +154,15 @@ try {
     const usernameLogin = await signInWithUsername(vendor.organization_code);
     assert.equal(usernameLogin.statusCode, 200, usernameLogin.body);
     const [usernameTokens] = usernameLogin.json().data;
-    assert.equal(verifyJwt(usernameTokens.access_token, "access")?.organization_code, vendor.organization_code);
-    assert.equal(verifyJwt(usernameTokens.refresh_token, "refresh")?.organization_code, vendor.organization_code);
+    const vendorClaims = verifyJwt(usernameTokens.access_token, "access");
+    assert.equal(vendorClaims?.organization_code, vendor.organization_code);
+    assert.equal(vendorClaims?.user_data?.uuid, owner.uuid);
+    assert.equal(vendorClaims?.user_data?.role_code, "VENDOR_OWNER");
+    assert.equal(vendorClaims?.user_data?.password, undefined);
+    assert.equal(vendorClaims?.user_data?.one_time_token, undefined);
+    const refreshClaims = verifyJwt(usernameTokens.refresh_token, "refresh");
+    assert.equal(refreshClaims?.organization_code, vendor.organization_code);
+    assert.equal(refreshClaims?.user_data, undefined);
     assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/sign-in", payload: {
       customer_code: vendor.organization_code, organization_code: bravo.organization_code,
@@ -175,7 +189,10 @@ try {
     assert.equal((await profile(alphaSession.access_token, bravo.organization_code)).statusCode, 403);
     const rotated = await api.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refresh_token: bravoSession.refresh_token } });
     assert.equal(rotated.statusCode, 200, rotated.body);
-    assert.equal((await profile(rotated.json().data[0].access_token)).json().data[0].organization_code, bravo.organization_code);
+    const [rotatedSession] = rotated.json().data;
+    assert.equal(rotatedSession.logged_in_at, bravoSession.logged_in_at);
+    assert.equal(Date.parse(rotatedSession.access_expires_at) / 1000, verifyJwt(rotatedSession.access_token, "access")?.exp);
+    assert.equal((await profile(rotatedSession.access_token)).json().data[0].organization_code, bravo.organization_code);
   } finally {
     await api.close();
     await apiDatabases.close();

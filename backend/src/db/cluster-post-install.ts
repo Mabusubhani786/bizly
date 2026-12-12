@@ -8,12 +8,11 @@ import { users } from "../../drizzle/schema.ts";
 import { hashPassword, verifyPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { ClusterConnections, DatabaseSetupError, validateVendorCode, vendorDatabaseName } from "./database-address.ts";
+import { demoUserPassword } from "./demo-user-password.ts";
 import { createPlan, provisionVendor, setupParent, type VendorRegistration } from "./tenant-provisioning.ts";
 import { storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
 import { activateVendorOwner, issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
-
-const localDemoPassword = "Bizly_786!";
 
 function configObject(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -112,7 +111,7 @@ async function readPostInstallConfig() {
 async function main() {
   const { values: { "local-demo": localDemo } } = parseArgs({ options: { "local-demo": { type: "boolean" } } });
   const email = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
-  const password = localDemo ? localDemoPassword : process.env.SUPER_ADMIN_PASSWORD;
+  const password = localDemo ? demoUserPassword : process.env.SUPER_ADMIN_PASSWORD;
   if (!email || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !password || password.length < 8) {
     throw new DatabaseSetupError("Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD (at least eight characters).");
   }

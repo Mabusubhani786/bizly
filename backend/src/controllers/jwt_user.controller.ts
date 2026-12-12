@@ -73,10 +73,12 @@ const getErrorMessage = (error: unknown): string => {
  * cannot drift apart.
  */
 const buildTokenPayload = (
-  access: { token: string; expiresAt: Date },
-  refresh: { token: string; expiresAt: Date }
+  access: ReturnType<typeof generateAccessToken>,
+  refresh: ReturnType<typeof generateRefreshToken>,
+  loggedInAt = access.issuedAt,
 ) => ({
   access_token: access.token,
+  logged_in_at: loggedInAt,
   access_expires_at: access.expiresAt,
   access_expires_in: accessTokenExpiresIn(),
   refresh_token: refresh.token,
@@ -146,6 +148,7 @@ class JwtUserController {
 
       await getTradingDatabase().insert(userAuthTokens).values({
         user_id: user.uuid,
+        created_time: accessToken.issuedAt,
         created_by: user.uuid,
         updated_by: user.uuid,
         // Hashed, never the token itself (stack §7.3).
@@ -275,7 +278,7 @@ class JwtUserController {
       return reply.send(
         formatSuccessResponse({
           message: "Token refreshed successfully",
-          data: buildTokenPayload(accessToken, refreshToken),
+          data: buildTokenPayload(accessToken, refreshToken, tokenRecord.created_time),
         })
       );
     } catch {

@@ -1,36 +1,38 @@
-/**
- * Response shapes from the backend. Kept in one file because they mirror the
- * Mongoose schemas 1:1 — a field renamed there should be renamed here, and this
- * is the only place that needs to know.
- *
- * These are hand-written rather than generated from an OpenAPI spec: the backend
- * has no spec, and one would be a large unrequested addition for six endpoints.
- */
-
-export interface User {
-  id: number
+export interface AccountUser {
   uuid: string
   user_name: string
-  email: string
-  name?: string
+  email: string | null
+  role_code: string
+  role_id?: number
+  role_name?: string
+}
+
+interface UserRecord {
+  id: number
+  created_time: string
+  updated_time: string
+  created_by: string
+  updated_by: string
+}
+
+export interface User extends AccountUser, UserRecord {
+  name: string | null
   first_name?: string
   last_name?: string
-  role_code: string
-  /** Pointer to the `role` row. Optional — users predating the field have none. */
-  role_id?: string | null
-  /**
-   * The display label resolved from `role_id` by the backend. Absent when the
-   * user has no `role_id` or it points at a role row that no longer exists.
-   *
-   * Display only. Authorise on `role_code`, which is the authority — see
-   * `user.schema.ts`.
-   */
-  role_name?: string
-  customer_id: string | null
-  status: string
+  phone: string | null
+  status: "invited" | "active" | "deactivated"
+  must_change_password: boolean
+  discount_limit_bps: number
+  discount_max_minor: number | null
+  revenue_visible: boolean
   permissions: string[]
-  /** Never returned. The backend strips it before the record leaves the server. */
-  password?: never
+  locations: { id: string | number; name: string }[]
+  failed_login_count: number
+  locked_until: string | null
+}
+
+export interface PlatformUser extends AccountUser, Partial<UserRecord> {
+  site_id?: number
 }
 
 /**
@@ -40,6 +42,7 @@ export interface User {
  */
 export interface Tokens {
   access_token: string
+  logged_in_at?: string
   access_expires_at: string
   access_expires_in: number
   refresh_token: string

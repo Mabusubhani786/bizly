@@ -6,13 +6,17 @@
  * `[scalar]`. `unwrap` is the single place that knows that, so no caller has to.
  */
 
-import type { Tokens, User } from "./types"
+import type { PlatformUser, Tokens, User } from "./types"
 import {
+  buildPlatformSession,
   buildSession,
+  clearPlatformSession,
   clearSession,
   isSessionExpired,
   needsRefresh,
+  readPlatformSession,
   readSession,
+  savePlatformSession,
   saveSession,
   type Session,
 } from "./session"
@@ -104,7 +108,7 @@ const postAuth = <T>(path: string, body: unknown) =>
  *
  * Deleted as soon as it settles, so this dedupes only genuinely concurrent calls:
  * a later mount refetches and picks up an edited user rather than serving a stale
- * record for the life of the tab. Same approach as `use-customer.ts`.
+ * record for the life of the tab.
  */
 const userInFlight = new Map<string, Promise<User>>()
 
@@ -112,7 +116,7 @@ const userInFlight = new Map<string, Promise<User>>()
  * One user by UUID, with the role label (`role_name`) joined by the backend from
  * `role_id`. `password` is stripped server-side.
  *
- * The id comes from `session.user_id`, which `buildSession` took from the access
+ * The UUID comes from `session.user_uuid`, which `buildSession` took from the access
  * token's `sub` — so this asks for exactly the user the token was issued to.
  * Display data only: the server re-checks the token on every request anyway.
  */
@@ -152,35 +156,33 @@ export const signIn = async (identifier: string, password: string, customerCode:
   saveSession(session)
 }
 
-const platformTokenKey = "bizly.platform_access_token"
-type PlatformAccount = Pick<User, "uuid" | "user_name" | "email" | "role_code">
-
 const platformAccount = async (token: string) => {
-  const { user } = await request<{ user: PlatformAccount }>("/platform/auth/me", {
+  const { user } = await request<{ user: PlatformUser }>("/platform/auth/me", {
     headers: { Authorization: `Bearer ${token}` },
   }, false)
   return user
 }
 
 export const readPlatformAccount = async () => {
-  const token = sessionStorage.getItem(platformTokenKey)
-  if (!token) return null
+  const session = readPlatformSession()
+  if (!session) return null
   try {
-    return await platformAccount(token)
+    return await platformAccount(session.access_token)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error
-    sessionStorage.removeItem(platformTokenKey)
+    if (readPlatformSession()?.access_token === session.access_token) clearPlatformSession()
     return null
   }
 }
 
 export const signInPlatform = async (identifier: string, password: string) => {
-  const { access_token } = await postAuth<Pick<Tokens, "access_token">>("/platform/auth/sign-in", credentials(identifier, password))
-  if (!access_token) throw new ApiError(502, "We could not start your session. Please try again.")
-  sessionStorage.setItem(platformTokenKey, access_token)
+  const tokens = await postAuth<Pick<Tokens, "access_token" | "logged_in_at">>("/platform/auth/sign-in", credentials(identifier, password))
+  const session = buildPlatformSession(tokens.access_token, tokens.logged_in_at)
+  if (!session) throw new ApiError(502, "We could not start your session. Please try again.")
+  savePlatformSession(session)
 }
 
-export const signOutPlatform = () => sessionStorage.removeItem(platformTokenKey)
+export const signOutPlatform = clearPlatformSession
 
 let pendingRefresh: { token: string; promise: Promise<boolean> } | undefined
 let pendingLogout: Promise<void> | undefined
@@ -189,7 +191,7 @@ const hasUsableAccess = (session: Session): boolean =>
   session.access_expires_at > Date.now() && !isSessionExpired(session)
 
 const sameAccount = (session: Session, current: Session | null): current is Session =>
-  current !== null && current.user_id === session.user_id && current.customer_code === session.customer_code
+  current !== null && current.user_uuid === session.user_uuid && current.customer_code === session.customer_code
 
 const withSessionLock = <T,>(work: () => Promise<T>): Promise<T> =>
   navigator.locks ? navigator.locks.request("bizly-vendor-session", work) : work()
@@ -206,7 +208,9 @@ const refreshSession = async (session: Session): Promise<boolean> => {
 
   try {
     const tokens = await postAuth<Tokens>("/auth/refresh", { refresh_token: session.refresh_token })
-    const next = buildSession(tokens, { timeZone: session.time_zone, customerCode: session.customer_code })
+    const next = buildSession(tokens, {
+      timeZone: session.time_zone, customerCode: session.customer_code, loggedInAt: session.logged_in_at,
+    })
     if (!sameAccount(session, next)) {
       throw new ApiError(502, "Invalid refreshed session")
     }

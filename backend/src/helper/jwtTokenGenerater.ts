@@ -17,6 +17,7 @@ export interface TokenPayload {
 
 interface GeneratedToken {
   token: string;
+  issuedAt: Date;
   expiresAt: Date;
 }
 
@@ -127,7 +128,8 @@ const generateToken = (
   payload: Omit<TokenPayload, "iat" | "exp" | "jti" | "type">,
   type: "access" | "refresh"
 ): GeneratedToken => {
-  const now = Math.floor(Date.now() / 1000);
+  const issuedAt = new Date();
+  const now = Math.floor(issuedAt.getTime() / 1000);
   const expiresIn = type === "access" ? ACCESS_EXPIRES_IN_SECONDS : REFRESH_EXPIRES_IN_SECONDS;
   const exp = now + expiresIn;
 
@@ -147,6 +149,7 @@ const generateToken = (
 
   return {
     token: `${signingInput}.${signature}`,
+    issuedAt,
     expiresAt: new Date(exp * 1000),
   };
 };
@@ -154,8 +157,8 @@ const generateToken = (
 type TokenIdentity = Pick<TokenPayload, "sub" | "email" | "user_name" | "organization_code">;
 
 export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, "aud" | "user_data">): GeneratedToken => {
-  // JWT holders can read user_data, so remove passwords before signing.
-  const { password: _password, ...safeUserData } = payload.user_data ?? {};
+  // JWT holders can read user_data, so remove credentials before signing.
+  const { password: _password, one_time_token: _oneTimeToken, ...safeUserData } = payload.user_data ?? {};
 
   // exactOptionalPropertyTypes is on, so omit the key rather than set undefined.
   const base = { sub: payload.sub, email: payload.email,

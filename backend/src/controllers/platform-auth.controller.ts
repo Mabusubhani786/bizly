@@ -12,10 +12,18 @@ import { isObject, isUuid } from "../helper/rest.controller.ts";
 
 const audience = "bizly-platform";
 const identity = {
+  id: platformAdmins.id,
   uuid: platformAdmins.uuid,
   user_name: platformAdmins.user_name,
   email: platformAdmins.email,
   role_code: platformAdmins.role_code,
+  role_id: platformAdmins.role_id,
+  role_name: platformAdmins.role_name,
+  site_id: platformAdmins.site_id,
+  created_time: platformAdmins.created_time,
+  updated_time: platformAdmins.updated_time,
+  created_by: platformAdmins.created_by,
+  updated_by: platformAdmins.updated_by,
 };
 
 const unavailable = (reply: FastifyReply) => reply.code(503).send(formatFailResponse({ message: "Platform sign-in is unavailable" }));
@@ -42,10 +50,13 @@ export async function platformSignIn(request: FastifyRequest, reply: FastifyRepl
     if (!admin || !await verifyPassword(password, admin.password)) {
       return reply.code(401).send(formatFailResponse({ message: "Invalid credentials" }));
     }
-    const { uuid, user_name, email, role_code } = admin;
-    const access = generateAccessToken({ sub: uuid, user_name, email, aud: audience, user_data: { uuid, user_name, email, role_code } });
+    const { password: _password, ...user } = admin;
+    const access = generateAccessToken({
+      sub: user.uuid, user_name: user.user_name, email: user.email, aud: audience, user_data: user,
+    });
     return reply.send(formatSuccessResponse({ message: "Token generated successfully", data: {
-      access_token: access.token, access_expires_at: access.expiresAt, access_expires_in: accessTokenExpiresIn(),
+      access_token: access.token, logged_in_at: access.issuedAt,
+      access_expires_at: access.expiresAt, access_expires_in: accessTokenExpiresIn(),
     } }));
   } catch (error) {
     request.log.error({ databaseCode: databaseErrorCode(error) }, "Platform sign-in failed");
