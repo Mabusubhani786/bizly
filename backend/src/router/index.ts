@@ -21,6 +21,8 @@ import roleController from "@/controllers/role.controller.ts";
 
 import auditEventController from "@/controllers/audit-event.controller.ts";
 import businessController from "@/controllers/business.controller.ts";
+import { readOwnerVendorImages, readVendorImageTargets, signOwnerVendorImage, updateOwnerVendorProfile, uploadOwnerVendorImage } from "@/controllers/vendor-media.controller.ts";
+import { imageBodyLimit } from "@/db/vendor-images.ts";
 import categoryController from "@/controllers/category.controller.ts";
 import menuController from "@/controllers/menu.controller.ts";
 import notificationController from "@/controllers/notification.controller.ts";
@@ -153,6 +155,11 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.get(route("/business"), businessController.getById);
     api.put(route("/business"), businessController.update);
     api.patch(route("/business"), businessController.update);
+    api.patch(route("/vendor/profile"), updateOwnerVendorProfile);
+    api.get(route("/vendor/images"), readOwnerVendorImages);
+    api.get(route("/vendor/images/targets"), readVendorImageTargets);
+    api.get(route("/vendor/images/:imageId/url"), signOwnerVendorImage);
+    api.post(route("/vendor/images"), { bodyLimit: imageBodyLimit }, uploadOwnerVendorImage);
 
     // Users. No DELETE: FR-014 deactivates via `status: "deactivated"` so the
     // account stays resolvable for its audit history.

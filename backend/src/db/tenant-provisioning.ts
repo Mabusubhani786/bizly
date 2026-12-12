@@ -17,6 +17,7 @@ import {
 } from "./database-address.ts";
 import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, vendorCredentialKey } from "./vendor-credentials.ts";
 import { applyColumnLayout } from "./column-layout.ts";
+import { vendorProfile, withoutVendorProfile } from "./vendor-profile.ts";
 
 const { platformAdmins, platformSite, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials } = parentSchema;
 type Parent = ReturnType<typeof openParent>;
@@ -155,8 +156,9 @@ export async function listVendors(connections: ClusterConnections) {
 
 async function registerVendor(db: Parent["db"], input: VendorRegistration, database: string) {
   const { planCode, owner, business_name, organization_details, previousSeedOwnerName, existingOrganizationCode } = input;
-  const { business_description, ...regionalDefaults } = organization_details;
-  if (business_description !== undefined &&
+  const { business_description } = organization_details;
+  const regionalDefaults = withoutVendorProfile(organization_details);
+  if (business_description != null &&
       (typeof business_description !== "string" || !business_description.trim() || business_description.length > 500)) {
     throw new DatabaseSetupError("Business description must contain between 1 and 500 characters.");
   }
@@ -279,14 +281,14 @@ async function migrateVendor(
       await tx.insert(business).values({
         organization_code: vendor.organization_code,
         name: vendor.business_name, country, timezone, currency_code, currency_exponent,
-        business_description,
+        ...vendorProfile(vendor.organization_details),
         locations: [location],
       }).onConflictDoNothing({ target: business.business_key });
       await tx.update(business).set({ organization_code: vendor.organization_code })
         .where(and(eq(business.business_key, "business"), isNull(business.organization_code)));
       if (business_description) {
         await tx.update(business).set({ business_description })
-          .where(and(eq(business.business_key, "business"), isNull(business.business_description)));
+          .where(and(eq(business.business_key, "business"), isNull(business.business_description), isNull(business.profile_sync_token)));
       }
       const [profile] = await tx.select().from(business).where(eq(business.business_key, "business"));
       if (profile?.organization_code !== vendor.organization_code) {

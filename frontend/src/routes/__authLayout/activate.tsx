@@ -2,7 +2,8 @@ import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { activateOwner, ApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/__authLayout/activate")({
@@ -37,15 +38,21 @@ function Activate() {
       <h1 className="text-lg font-semibold">Activate your workspace</h1>
       {customer ? <Link className="underline" to="/$customer_code/sign-in" params={{ customer_code: customer }}>Sign in to your workspace</Link>
         : token ? (
-          <form className="grid gap-3" onSubmit={submit}>
-            <Label htmlFor="owner-password">Password</Label>
-            <Input id="owner-password" name="password" type="password" autoComplete="new-password" minLength={8} required />
-            <Label htmlFor="owner-confirmation">Confirm password</Label>
-            <Input id="owner-confirmation" name="confirmation" type="password" autoComplete="new-password" minLength={8} required />
-            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            <Button disabled={busy} type="submit">{busy ? "Activating…" : "Activate account"}</Button>
+          <form onSubmit={submit}>
+            <FieldGroup className="gap-3">
+              <Field>
+                <FieldLabel htmlFor="owner-password">Password</FieldLabel>
+                <Input id="owner-password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="owner-confirmation">Confirm password</FieldLabel>
+                <Input id="owner-confirmation" name="confirmation" type="password" autoComplete="new-password" minLength={8} required />
+              </Field>
+              {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+              <Button disabled={busy} type="submit">{busy ? "Activating…" : "Activate account"}</Button>
+            </FieldGroup>
           </form>
-        ) : <p role="alert">This activation link is incomplete.</p>}
+        ) : <Alert variant="destructive"><AlertDescription>This activation link is incomplete.</AlertDescription></Alert>}
     </div>
   )
 }

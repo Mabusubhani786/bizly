@@ -1,3 +1,4 @@
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router"
 import { SignInForm } from "@/components/auth/sign-in-form"
 import { ApiError, signIn, verifyCustomerCode } from "@/lib/api"
@@ -8,9 +9,9 @@ export const Route = createFileRoute("/__authLayout/$customer_code/sign-in")({
   errorComponent: ({ error }) => (
     <div className="flex flex-col gap-4">
       <h1 className="text-lg font-semibold">Customer code verification</h1>
-      <p role="alert" className="text-sm text-destructive">
+      <Alert variant="destructive"><AlertDescription>
         {verificationError(error)}
-      </p>
+      </AlertDescription></Alert>
       <ChangeCustomerCode />
     </div>
   ),

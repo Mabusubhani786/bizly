@@ -20,6 +20,8 @@ import { provisionVendor } from "./tenant-provisioning.ts";
 import { decryptVendorPassword, encryptVendorPassword, storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
 import { issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
+import { eraseVendorImages } from "./vendor-images.ts";
+import { acknowledgeVendorProfile, pendingVendorProfile, publishVendorProfile } from "./vendor-profile.ts";
 
 const day = 86400000;
 type Job = typeof platformJobs.$inferSelect;
@@ -102,6 +104,7 @@ export async function purgePlatformVendor(worker: Pick<Worker, "db" | "connectio
       if (database) await catalog`drop database ${catalog(current.database_name)} with (force)`;
       await catalog`drop role if exists ${catalog(current.runtime_role)}`;
       await eraseVendorFiles(current.uuid);
+      await eraseVendorImages(tx, current);
       const [owner] = await tx.select({ uuid: vendorOwners.uuid }).from(vendorOwners).where(eq(vendorOwners.vendor_id, current.id));
       if (owner) await tx.delete(ownerActivations).where(eq(ownerActivations.owner_id, owner.uuid));
       await tx.delete(vendorSites).where(eq(vendorSites.vendor_id, current.id));
@@ -210,16 +213,28 @@ export async function processPlatformJob(worker: Worker, now = new Date()) {
 }
 
 async function sampleTrading(worker: Worker, now: Date) {
-  const directory = await worker.db.select({ uuid: vendors.uuid }).from(vendors)
-    .where(and(eq(vendors.status, "active"), eq(vendors.database_status, "ready")));
+  const directory = await worker.db.select({ uuid: vendors.uuid, code: vendors.organization_code }).from(vendors)
+    .where(and(or(eq(vendors.status, "active"), eq(vendors.status, "pending")), eq(vendors.database_status, "ready")));
   const credentials = storedVendorConnection(worker.db, worker.connections);
   let orderCount = 0;
   let heldReceipts = 0;
-  for (const { uuid } of directory) {
-    const stats = await withVendorDatabase(worker.db, uuid, credentials, async trading => ({
-      orders: await trading.$count(orders),
-      held: await trading.$count(syncReceipts, eq(syncReceipts.status, "needs_attention")),
-    }));
+  for (const { uuid, code } of directory) {
+    const stats = await withVendorDatabase(worker.db, uuid, credentials, async (trading, vendor) => {
+      const token = await worker.db.transaction(async tx => {
+        await lockVendorMutation(tx, code);
+        const [current] = await tx.select().from(vendors).where(and(eq(vendors.uuid, uuid), eq(vendors.database_status, "ready")));
+        if (!current || !["pending", "active"].includes(current.status)) return undefined;
+        const profile = await pendingVendorProfile(trading);
+        if (!profile) return undefined;
+        await publishVendorProfile(tx, current, profile);
+        return profile.profile_sync_token;
+      });
+      if (token) await acknowledgeVendorProfile(trading, token);
+      return vendor.status === "active" ? {
+        orders: await trading.$count(orders),
+        held: await trading.$count(syncReceipts, eq(syncReceipts.status, "needs_attention")),
+      } : { orders: 0, held: 0 };
+    });
     orderCount += stats.orders;
     heldReceipts += stats.held;
   }

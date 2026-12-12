@@ -33,6 +33,7 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
 
@@ -195,10 +196,7 @@ function AppSidebar() {
                 openOnHover
                 delay={200}
                 closeDelay={200}
-                nativeButton={false}
-                render={
-                  <div className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md p-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0" />
-                }
+                render={<SidebarMenuButton className="group-data-[collapsible=icon]:justify-center" />}
               >
                 <Avatar size="sm">
                   <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">
@@ -232,7 +230,7 @@ function AppSidebar() {
                       )}
                     </div>
                   </div>
-                  <div className="h-px bg-border" />
+                  <Separator />
                   <Button
                     variant="ghost"
                     className="h-auto w-full justify-start p-2 text-sm font-normal"
@@ -245,7 +243,7 @@ function AppSidebar() {
                   >
                     Settings
                   </Button>
-                  <div className="h-px bg-border" />
+                  <Separator />
                   {/* Expiry on the user's own clock, from the stored zone. */}
                   {session && (
                     <p className="px-2 text-xs text-muted-foreground">

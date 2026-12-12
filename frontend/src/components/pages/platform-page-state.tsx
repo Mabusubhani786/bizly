@@ -1,4 +1,6 @@
 import { Navigate, useRouter, type ErrorComponentProps } from "@tanstack/react-router"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"
@@ -15,26 +17,26 @@ export function PlatformPageSkeleton({ page }: { page: PlatformPage }) {
       <span role="status" className="sr-only">Loading {page.toLowerCase()}…</span>
       {page === "Vendors" ? (
         <div aria-hidden="true" className="space-y-4">
-          <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-4">
+          <Card><CardContent className="grid gap-3 sm:grid-cols-4">
             {Array.from({ length: 4 }, (_, index) => (
               <Skeleton key={index} className="h-9 motion-reduce:animate-none" />
             ))}
-          </div>
-          <div className="space-y-3 rounded-lg border p-4">
+          </CardContent></Card>
+          <Card><CardContent className="flex flex-col gap-3">
             <Skeleton className="h-5 w-1/2 motion-reduce:animate-none" />
             {Array.from({ length: 4 }, (_, index) => (
               <Skeleton key={index} className="h-9 motion-reduce:animate-none" />
             ))}
-          </div>
+          </CardContent></Card>
         </div>
       ) : (
         <div aria-hidden="true" className={page === "Overview" ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
           {Array.from({ length: page === "Overview" ? 6 : 3 }, (_, index) => (
-            <div key={index} className="space-y-3 rounded-lg border p-4">
+            <Card key={index}><CardContent className="flex flex-col gap-3">
               <Skeleton className="h-4 w-3/4 motion-reduce:animate-none" />
               <Skeleton className="h-6 w-1/3 motion-reduce:animate-none" />
               {page === "Plans" && <Skeleton className="h-8 w-20 motion-reduce:animate-none" />}
-            </div>
+            </CardContent></Card>
           ))}
         </div>
       )}
@@ -49,15 +51,13 @@ export function PlatformPageError({ error, reset }: ErrorComponentProps) {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
-      <p role="alert" className="text-sm text-destructive">
-        {error instanceof ApiError ? error.message : "The page could not load. Please try again."}
-      </p>
-      <Button variant="outline" onClick={() => {
+    <Alert variant="destructive" className="gap-3">
+      <AlertDescription>{error instanceof ApiError ? error.message : "The page could not load. Please try again."}</AlertDescription>
+      <Button className="justify-self-start" variant="outline" onClick={() => {
         void router.invalidate({ sync: true }).then(reset)
       }}>
         Retry
       </Button>
-    </div>
+    </Alert>
   )
 }

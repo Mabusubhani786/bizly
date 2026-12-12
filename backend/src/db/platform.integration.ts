@@ -12,8 +12,8 @@ import cors from "@fastify/cors";
 import { and, eq } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
-import { ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
-import { users } from "../../drizzle/schema.ts";
+import { images, ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
+import { categories, products, users } from "../../drizzle/schema.ts";
 import { cashSessions, locations } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
@@ -77,10 +77,50 @@ const worker = { db: parent.db, connections, frontendOrigin: "http://127.0.0.1:4
 const adminPassword = process.env.SUPER_ADMIN_PASSWORD;
 const ownerPassword = "FixtureOwner!2026";
 const vendorInput = { request_id: randomUUID(), business_name: "Platform Fixture", owner_name: "Fixture Owner",
-  owner_email: "owner-platform@example.test", owner_phone: "+919876543210", country: "IN", timezone: "Asia/Kolkata", currency_code: "INR" };
+  owner_email: "owner-platform@example.test", owner_phone: "+919876543210", country: "IN", timezone: "Asia/Kolkata", currency_code: "INR",
+  business_description: "Independent café", business_type: "cafe", logo_url: "https://example.test/logo.png" };
 const planInput = { code: "fixture", name: "Fixture plan", staff_limit: 2, location_limit: 1, is_active: true,
   price_minor: 2500, price_currency: "INR", billing_period: "monthly" };
 const browser = process.env.BIZLY_PLATFORM_BROWSER === "1";
+const storageOrigin = "https://storage-fixture.example.test";
+process.env.SUPABASE_URL = storageOrigin;
+process.env.SUPABASE_STORAGE_SECRET_KEY = "sb_secret_disposable_fixture";
+process.env.SUPABASE_S3_ACCESS_KEY_ID = "";
+process.env.SUPABASE_S3_SECRET_ACCESS_KEY = "";
+const buckets = new Set<string>();
+const objects = new Set<string>();
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, options) => {
+  if (typeof input !== "string" || !input.startsWith(storageOrigin + "/storage/v1/")) return realFetch(input, options);
+  const path = new URL(input).pathname.slice("/storage/v1/".length);
+  const method = options?.method ?? "GET";
+  const data = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
+  assert.ok((options?.headers as Record<string, string>).apikey);
+  if (method === "GET" && path.startsWith("bucket/")) {
+    return Response.json({ public: false }, { status: buckets.has(path.slice(7)) ? 200 : 404 });
+  }
+  if (method === "POST" && path === "bucket") {
+    assert.equal(data.public, false);
+    buckets.add(data.id);
+    return Response.json({ name: data.id });
+  }
+  if (method === "POST" && path.startsWith("object/sign/")) {
+    const key = path.slice("object/sign/".length);
+    assert.ok(objects.has(key));
+    return Response.json({ signedURL: `/object/sign/${key}?token=fixture` });
+  }
+  if (method === "POST" && path.startsWith("object/")) {
+    const key = path.slice(7);
+    assert.ok(buckets.has(key.split("/")[0]!));
+    objects.add(key);
+    return Response.json({ Key: key });
+  }
+  if (method === "DELETE" && path.startsWith("object/")) {
+    for (const prefix of data.prefixes) objects.delete(`${path.slice(7)}/${prefix}`);
+    return Response.json([]);
+  }
+  throw new Error("Unexpected Storage request.");
+};
 
 async function check(status: number, method: "GET" | "POST" | "PATCH", url: string, payload?: Record<string, unknown>, bearer?: string, grant?: string) {
   const response = await api.inject({ method, url: "/api/v1" + url,
@@ -166,12 +206,35 @@ try {
   await check(400, "POST", "/auth/activate-owner", { token, password: ownerPassword });
   const ownerCredentials = { customer_code: vendor.customer_code, email: vendorInput.owner_email, password: ownerPassword };
   const owner = await check(200, "POST", "/auth/sign-in", ownerCredentials);
+  const vendorPath = `/platform/vendors/${vendor.uuid}`;
+  const tenantProfile = await check(200, "GET", "/business", undefined, owner.access_token);
+  assert.equal(tenantProfile.business_description, "Independent café");
+  assert.equal(tenantProfile.business_type, "cafe");
+  assert.equal(tenantProfile.logo_url, vendorInput.logo_url);
+  await check(400, "PATCH", vendorPath + "/profile", { logo_url: "javascript:alert(1)" }, admin.access_token);
+  await check(400, "PATCH", vendorPath + "/profile", { business_type: "other" }, admin.access_token);
+  await check(200, "PATCH", vendorPath + "/profile", { business_type: "other", business_type_label: "Coffee roaster" }, admin.access_token);
+  const filtered = await check(200, "GET", "/platform/vendors?business_type=other", undefined, admin.access_token);
+  assert.deepEqual(filtered.vendors.map((row: { uuid: string }) => row.uuid), [vendor.uuid]);
+  assert.equal((await check(200, "GET", "/business", undefined, owner.access_token)).business_type_label, "Coffee roaster");
+  await check(200, "PATCH", "/vendor/profile", { business_description: "Small-batch coffee roaster" }, owner.access_token);
+  assert.equal((await check(200, "GET", vendorPath, undefined, admin.access_token)).organization_details.business_description, "Small-batch coffee roaster");
+  const upload = { request_id: randomUUID(), kind: "logo",
+    content: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=" };
+  const logo = await check(201, "POST", vendorPath + "/images", upload, admin.access_token);
+  assert.match(logo.url, /\/bizly\/platform_fixture\/profile_images\/logo\//);
+  assert.equal((await check(201, "POST", vendorPath + "/images", upload, admin.access_token)).uuid, logo.uuid);
+  assert.equal((await check(200, "GET", "/business", undefined, owner.access_token)).logo_url, logo.url);
+  await check(200, "PATCH", "/business", { business_description: "Small-batch coffee profile" }, owner.access_token);
+  assert.match((await check(200, "GET", `/vendor/images/${logo.uuid}/url`, undefined, owner.access_token)).url, /\?token=fixture$/);
+  await check(404, "GET", `/vendor/images/${randomUUID()}/url`, undefined, owner.access_token);
   await check(401, "GET", "/platform/overview", undefined, owner.access_token);
   await check(401, "GET", "/business", undefined, admin.access_token);
   const overview = await check(200, "GET", "/platform/overview", undefined, admin.access_token);
   assert.equal(overview.vendors.find((row: { status: string }) => row.status === "active").count, 1);
   assert.deepEqual(Object.keys(overview.trading ?? {}), []);
   await refreshPlatformHealth(worker);
+  assert.equal((await check(200, "GET", vendorPath, undefined, admin.access_token)).organization_details.business_description, "Small-batch coffee profile");
   const healthy = await check(200, "GET", "/platform/overview", undefined, admin.access_token);
   assert.equal(healthy.worker_available, true);
   assert.deepEqual(healthy.trading, { orderCount: 0, heldReceipts: 0 });
@@ -186,6 +249,29 @@ try {
     await trading.insert(users).values({ name: "Fixture staff", email: "fixture-staff@example.test", status: "invited" });
     return device.uuid;
   });
+  const mediaTargets = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const [category] = await trading.insert(categories).values({ name: "Fixture media category" }).returning();
+    const [product] = await trading.insert(products).values({
+      name: "Fixture product", price_minor: 100, categories: [{ id: category!.uuid, name: category!.name }],
+    }).returning();
+    const [staff] = await trading.select().from(users).where(eq(users.role_code, "VENDOR_STAFF"));
+    return { category: category!.uuid, product: product!.uuid, staff: staff!.uuid };
+  });
+  await check(400, "POST", "/vendor/images", {
+    ...upload, kind: "product", entity_uuid: mediaTargets.product, category_id: randomUUID(),
+  }, owner.access_token);
+  const productImage = await check(201, "POST", "/vendor/images", {
+    ...upload, kind: "product", entity_uuid: mediaTargets.product, category_id: mediaTargets.category,
+  }, owner.access_token);
+  assert.ok(productImage.url.includes(`/vendor-platform-fixture/platform_fixture/menu_items/${mediaTargets.category}/`));
+  const staffImage = await check(201, "POST", "/vendor/images", {
+    ...upload, kind: "staff", entity_uuid: mediaTargets.staff,
+  }, owner.access_token);
+  assert.ok(staffImage.url.includes(`/vendor-platform-fixture/platform_fixture/profile_images/staff/${mediaTargets.staff}/`));
+  for (const kind of ["owner", "background"]) {
+    const image = await check(201, "POST", "/vendor/images", { ...upload, kind }, owner.access_token);
+    assert.ok(image.url.includes(`/bizly/platform_fixture/profile_images/${kind}/`));
+  }
   const small = await check(201, "POST", "/platform/plans", { ...planInput, code: "tiny", name: "Tiny fixture", staff_limit: 0 }, admin.access_token);
   await check(409, "POST", `/platform/vendors/${vendor.uuid}/plan`, { plan_id: small.id }, admin.access_token);
   const payments = `/platform/vendors/${vendor.uuid}/payments`;
@@ -253,6 +339,8 @@ try {
   assert.equal(await parent.db.$count(purgeReceipts, eq(purgeReceipts.vendor_uuid, vendor.uuid)), 1);
   assert.equal((await check(200, "GET", "/device/lifecycle", undefined, undefined, grant.device_grant)).status, "purged");
   assert.equal(await parent.db.$count(vendorOwners, eq(vendorOwners.vendor_id, stored!.id)), 0);
+  assert.equal(await parent.db.$count(images, eq(images.vendor_id, stored!.id)), 0);
+  assert.equal(objects.size, 0);
   assert.equal(await parent.db.$count(platformJobs, eq(platformJobs.vendor_id, stored!.id)), 0);
   await check(200, "POST", "/platform/auth/sign-out", undefined, admin.access_token);
   await check(401, "GET", "/platform/overview", undefined, admin.access_token);

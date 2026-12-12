@@ -7,6 +7,7 @@
  */
 
 import type { PlatformUser, Tokens, User } from "./types"
+import type { VendorImage, VendorImageTargets, VendorProfile } from "./platform-types"
 import {
   buildPlatformSession,
   buildSession,
@@ -220,6 +221,15 @@ export const requestVendorDeletion = (reason: string) =>
   request<{ uuid: string }>("/vendor/deletion-requests", { method: "POST", body: JSON.stringify({ reason }) })
 
 export const getHeldVendorUploads = () => request<{ receipts: { uuid: string; reference: string; kind: string; failure_reason: string }[] }>("/vendor/held-uploads")
+
+export const readVendorProfile = () => request<VendorProfile>("/business")
+export const updateVendorProfile = (body: Record<string, unknown>) =>
+  request<VendorProfile>("/vendor/profile", { method: "PATCH", body: JSON.stringify(body) })
+export const readVendorImages = () => request<{ images: VendorImage[] }>("/vendor/images")
+export const readVendorImageTargets = () => request<VendorImageTargets>("/vendor/images/targets")
+export const uploadVendorImage = (body: Record<string, unknown>) =>
+  request<VendorImage>("/vendor/images", { method: "POST", body: JSON.stringify(body) })
+export const readVendorImageUrl = (uuid: string) => request<{ url: string }>(`/vendor/images/${encodeURIComponent(uuid)}/url`)
 
 export const retryVendorUpload = (id: string) =>
   request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`, { method: "POST" })

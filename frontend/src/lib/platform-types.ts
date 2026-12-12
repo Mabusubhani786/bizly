@@ -12,6 +12,33 @@ export interface PlatformPlan {
 
 export type VendorStatus = "pending" | "active" | "suspended" | "pending_deletion" | "purged"
 
+export const businessTypes = ["restaurant", "cafe", "grocery", "retail", "services", "other"] as const
+const typeLabels = { restaurant: "Restaurant", cafe: "Café", grocery: "Grocery", retail: "Retail", services: "Services", other: "Other" }
+export const businessTypeLabel = (type?: string | null, label?: string | null) =>
+  type === "other" && label ? label : typeLabels[type as keyof typeof typeLabels] ?? "—"
+
+export interface VendorProfile {
+  business_description?: string | null
+  business_type?: string | null
+  business_type_label?: string | null
+  logo_url?: string | null
+  owner_image_url?: string | null
+  background_image_url?: string | null
+}
+
+export type VendorImageKind = "logo" | "owner" | "background" | "staff" | "product"
+export interface VendorImage {
+  uuid: string
+  entity_uuid: string
+  kind: VendorImageKind
+  url: string
+}
+
+export interface VendorImageTargets {
+  staff: { uuid: string; name: string | null; user_name: string }[]
+  products: { uuid: string; name: string; categories: { id: string | number; name: string }[] }[]
+}
+
 export interface PlatformVendor {
   uuid: string
   business_name: string
@@ -26,7 +53,7 @@ export interface PlatformVendor {
   owner_name: string | null
   owner_email: string | null
   owner_phone: string | null
-  organization_details: { country: string; timezone: string; currency_code: string; currency_exponent: number }
+  organization_details: VendorProfile & { country: string; timezone: string; currency_code: string; currency_exponent: number }
 }
 
 export interface VendorDetail extends PlatformVendor {

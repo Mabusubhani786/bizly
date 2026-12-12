@@ -52,7 +52,12 @@ export type OrganizationDetails = {
   timezone: string;
   currency_code: string;
   currency_exponent: number;
-  business_description?: string;
+  business_description?: string | null;
+  business_type?: string | null;
+  business_type_label?: string | null;
+  logo_url?: string | null;
+  owner_image_url?: string | null;
+  background_image_url?: string | null;
 };
 
 export const vendors = pgTable("vendor", {
@@ -98,6 +103,23 @@ export const vendors = pgTable("vendor", {
     and jsonb_typeof(${t.organization_details}->'currency_exponent') = 'number'
     and (${t.organization_details}->>'currency_exponent') ~ '^[0-4]$'
   ) is true`),
+]).enableRLS();
+
+export const imageKinds = ["logo", "owner", "background", "staff", "product"] as const;
+export const images = pgTable("images", {
+  id: recordId(),
+  vendor_id: integer().notNull().references(() => vendors.id),
+  kind: text({ enum: imageKinds }).notNull(),
+  entity_uuid: uuid().notNull(),
+  bucket: text().notNull(),
+  object_path: text().notNull(),
+  url: text().notNull(),
+  content_type: text().notNull(),
+  ...auditFields(),
+}, (t) => [
+  uniqueIndex("images_storage_key").on(t.bucket, t.object_path),
+  index("images_vendor_entity_idx").on(t.vendor_id, t.kind, t.entity_uuid),
+  check("images_kind_check", sql`${t.kind} in ('logo', 'owner', 'background', 'staff', 'product')`),
 ]).enableRLS();
 
 export const vendorDatabaseCredentials = pgTable("vendor_database_credential", {

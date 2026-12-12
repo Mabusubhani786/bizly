@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 
 export const Route = createFileRoute("/__authLayout/sign-in")({
   component: RouteComponent,
@@ -31,23 +31,25 @@ function RouteComponent() {
         <h1 className="text-lg font-semibold tracking-tight">Vendor sign-in</h1>
         <p className="text-sm text-muted-foreground">Verify your customer code to continue.</p>
       </div>
-      <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="customer-code">Customer code</Label>
-          <Input
-            id="customer-code"
-            name="customer_code"
-            autoCapitalize="none"
-            spellCheck={false}
-            required
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            disabled={pending}
-          />
-        </div>
-        <Button type="submit" disabled={pending || !code.trim()}>
-          {pending ? "Verifying…" : "Verify customer code"}
-        </Button>
+      <form onSubmit={onSubmit}>
+        <FieldGroup className="gap-4">
+          <Field>
+            <FieldLabel htmlFor="customer-code">Customer code</FieldLabel>
+            <Input
+              id="customer-code"
+              name="customer_code"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              disabled={pending}
+            />
+          </Field>
+          <Button type="submit" disabled={pending || !code.trim()}>
+            {pending ? "Verifying…" : "Verify customer code"}
+          </Button>
+        </FieldGroup>
       </form>
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have an account?{" "}

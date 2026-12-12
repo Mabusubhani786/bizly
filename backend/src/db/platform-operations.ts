@@ -42,10 +42,11 @@ function vendorDirectory(db: Pick<ParentDb, "select">) {
     .leftJoin(vendorOwners, eq(vendorOwners.vendor_id, vendors.id));
 }
 
-export async function listPlatformVendors(db: ParentDb, input: { search: string; status?: Vendor["status"]; planId?: number; offset: number; limit: number }) {
+export async function listPlatformVendors(db: ParentDb, input: { search: string; status?: Vendor["status"]; planId?: number; businessType?: string; offset: number; limit: number }) {
   const filter = and(
     input.status ? eq(vendors.status, input.status) : undefined,
     input.planId ? eq(vendors.plan_id, input.planId) : undefined,
+    input.businessType ? sql`${vendors.organization_details}->>'business_type' = ${input.businessType}` : undefined,
     input.search ? or(ilike(vendors.business_name, `%${input.search}%`), ilike(vendors.organization_code, `%${input.search}%`),
       ilike(vendorOwners.email, `%${input.search}%`)) : undefined,
   );

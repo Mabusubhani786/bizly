@@ -66,6 +66,22 @@ The parent keeps the vendor name, routing, plan, lifecycle, and a compact `organ
 
 The post-install file includes a description for each demo vendor. For an individual vendor, pass `--business-description` to seed `public.business.business_description` from the parent defaults. Use `--upgrade` for an existing vendor. The business settings API can edit the vendor's description, and provisioning preserves any description already present.
 
+### Vendor images
+
+Set `SUPABASE_URL` and `SUPABASE_STORAGE_SECRET_KEY` in the backend environment for both the API and the platform worker. Use a Supabase secret key or the legacy service-role key. The browser uses Bizly's API and its existing session. Apply the parent migration and upgrade existing vendor databases before using the new profile and image routes.
+
+To enable S3 for uploads, signed previews, and purge, enable the S3 protocol under Storage → Configuration in Supabase and set `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` from an S3 access key pair. The endpoint and region are set in [the environment example](../.env.example). The Storage URL Signing Keys page manages keys for Storage's signed URLs. S3 uses AWS Signature Version 4 with the Storage S3 access key pair. The REST secret still creates and verifies private buckets. When both S3 credentials are blank, the app uses the Storage REST API for object operations. [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication), [Storage URL signing keys](https://supabase.com/docs/guides/storage/security/signing-keys)
+
+The parent `images` table records each upload's bucket, object path, stable URL, image type, and associated entity UUID. Profile and product records keep the selected image's URL. The application verifies the vendor before issuing a short-lived signed preview URL.
+
+| Image | Private bucket | Path |
+| --- | --- | --- |
+| Logo, owner photo, background | `bizly` | `<vendor_name>/profile_images/<logo\|owner\|background>/<file>` |
+| Staff photo | `vendor-<vendor-name>` | `<vendor_name>/profile_images/staff/<staff_uuid>/<file>` |
+| Product image | `vendor-<vendor-name>` | `<vendor_name>/menu_items/<category_uuid>/<product_uuid>/<file>` |
+
+The storage prefix uses the stable database name, and the bucket name replaces underscores with hyphens. Uncategorized products use `uncategorized` as the category folder. Missing buckets are created as private. An existing public bucket must be made private or migrated before these uploads can use it.
+
 Run the parent setup and register an explicit plan from `backend/`. Optional `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` bootstrap the platform account.
 
 Parent setup and vendor provisioning apply [the physical column layout](./reorder-columns.sql) after the Drizzle migrations. Tables already in order are skipped. Reordering an existing layout copies rows while holding exclusive locks. Run it with trading clients disconnected. Unexpected external dependencies stop the reorder and roll back that database's table changes. Each database is handled separately.

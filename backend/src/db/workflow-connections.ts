@@ -17,7 +17,7 @@ export function connectParent(connectionString: string) {
 }
 
 export type ParentDb = ReturnType<typeof connectParent>["db"];
-export type ParentQueries = Pick<ParentDb, "select" | "insert" | "transaction">;
+export type ParentQueries = Pick<ParentDb, "select" | "insert" | "update" | "transaction">;
 type Vendor = typeof parentSchema.vendors.$inferSelect;
 export type TradingDb = ReturnType<typeof tradingDatabase>;
 export type TradingTransaction = Parameters<Parameters<TradingDb["transaction"]>[0]>[0];

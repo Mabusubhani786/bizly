@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 
 export const Route = createFileRoute("/__authLayout/validate")({
   component: RouteComponent,
@@ -29,26 +29,28 @@ function RouteComponent() {
         </p>
       </div>
 
-      <form className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="code" className="text-sm">
-            Verification code
-          </Label>
-          <Input
-            id="code"
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]*"
-            placeholder="000000"
-            maxLength={6}
-            className="h-9 tracking-[0.3em]"
-          />
-        </div>
+      <form>
+        <FieldGroup className="gap-4">
+          <Field>
+            <FieldLabel htmlFor="code" className="text-sm">
+              Verification code
+            </FieldLabel>
+            <Input
+              id="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
+              placeholder="000000"
+              maxLength={6}
+              className="h-9 tracking-[0.3em]"
+            />
+          </Field>
 
-        <Button type="submit" className="h-9 w-full">
-          Verify
-        </Button>
+          <Button type="submit" className="h-9 w-full">
+            Verify
+          </Button>
+        </FieldGroup>
       </form>
 
       <p className="text-center text-sm text-muted-foreground">

@@ -1,3 +1,4 @@
+import { Card, CardContent } from "@/components/ui/card"
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router"
 import { isSessionLive } from "@/lib/session"
 
@@ -36,9 +37,9 @@ function RouteComponent() {
       <div className="flex w-full max-w-sm flex-col gap-6">
         <p className="text-center text-base font-semibold tracking-tight">Bizly</p>
 
-        <div className="rounded-lg border bg-card p-6">
-          <Outlet />
-        </div>
+        <Card className="[--card-spacing:--spacing(6)]">
+          <CardContent><Outlet /></CardContent>
+        </Card>
       </div>
     </div>
   )

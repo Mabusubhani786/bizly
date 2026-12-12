@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react"
+import { AlertCircle, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -8,7 +8,9 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
-import { Label } from "@/components/ui/label"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
 
 export function SignInForm({ authenticate }: { authenticate: (identifier: string, password: string) => Promise<void> }) {
@@ -43,81 +45,75 @@ export function SignInForm({ authenticate }: { authenticate: (identifier: string
   }
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={onSubmit} noValidate>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="identifier" className="text-sm">
-          Email or username
-        </Label>
-        <Input
-          id="identifier"
-          name="identifier"
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          value={identifier}
-          onChange={(event) => setIdentifier(event.target.value)}
-          placeholder="bizly"
-          disabled={pending}
-        />
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="password" className="text-sm">
-          Password
-        </Label>
-        <InputGroup>
-          <InputGroupInput
-            id="password"
-            name="password"
-            // Toggled, never forced to one state: `autocomplete` and paste stay
-            // available either way, which is what password managers need.
-            type={revealed ? "text" : "password"}
-            autoComplete="current-password"
+    <form onSubmit={onSubmit} noValidate>
+      <FieldGroup className="gap-4">
+        <Field data-disabled={pending}>
+          <FieldLabel htmlFor="identifier" className="text-sm">
+            Email or username
+          </FieldLabel>
+          <Input
+            id="identifier"
+            name="identifier"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            value={identifier}
+            onChange={(event) => setIdentifier(event.target.value)}
+            placeholder="bizly"
             disabled={pending}
           />
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              type="button"
-              // aria-pressed, not just an icon swap: a screen reader user needs
-              // to know the field is currently exposed.
-              aria-pressed={revealed}
-              aria-label={revealed ? "Hide password" : "Show password"}
-              onClick={() => setRevealed((on) => !on)}
+        </Field>
+
+        <Field data-disabled={pending}>
+          <FieldLabel htmlFor="password" className="text-sm">
+            Password
+          </FieldLabel>
+          <InputGroup>
+            <InputGroupInput
+              id="password"
+              name="password"
+              // Toggled, never forced to one state: `autocomplete` and paste stay
+              // available either way, which is what password managers need.
+              type={revealed ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
               disabled={pending}
-            >
-              {revealed ? (
-                <EyeOff className="size-4" aria-hidden />
-              ) : (
-                <Eye className="size-4" aria-hidden />
-              )}
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
-      </div>
+            />
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                type="button"
+                // aria-pressed, not just an icon swap: a screen reader user needs
+                // to know the field is currently exposed.
+                aria-pressed={revealed}
+                aria-label={revealed ? "Hide password" : "Show password"}
+                onClick={() => setRevealed((on) => !on)}
+                disabled={pending}
+              >
+                {revealed ? (
+                  <EyeOff aria-hidden />
+                ) : (
+                  <Eye aria-hidden />
+                )}
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+        </Field>
 
-      {error && (
-        // Icon plus text, not colour alone, so the failure is not invisible to a
-        // colour-blind user or in a forced-colours theme.
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{error}</span>
-        </div>
-      )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
 
-      <Button type="submit" className="w-full" disabled={pending}>
-        {/* motion-safe: a loader is the one animation here, and it is
-            decoration on a state that is already announced by the disabled
-            button — no reason to spin it for someone who asked for less motion. */}
-        {pending && <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />}
-        Sign in
-      </Button>
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending && <Spinner className="motion-reduce:animate-none" data-icon="inline-start" aria-hidden="true" />}
+          Sign in
+        </Button>
+      </FieldGroup>
     </form>
   )
 }

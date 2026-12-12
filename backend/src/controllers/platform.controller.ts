@@ -18,6 +18,9 @@ import type { AuthedRequest } from "../helper/auth.guard.ts";
 import { formatSuccessResponse } from "../helper/response-formatter.ts";
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { platformMe, platformSignOut, requirePlatformAdmin, type PlatformRequest } from "./platform-auth.controller.ts";
+import { businessTypes, parseVendorProfile } from "../db/vendor-profile.ts";
+import { imageBodyLimit } from "../db/vendor-images.ts";
+import { readPlatformVendorImages, signPlatformVendorImage, updatePlatformVendorProfile, uploadPlatformVendorImage } from "./vendor-media.controller.ts";
 
 const platformStatuses = ["pending", "active", "suspended", "pending_deletion", "purged"] as const satisfies readonly (typeof vendors.$inferSelect)["status"][];
 const lifecycleActions = ["suspend", "resume", "delete", "restore"] as const;
@@ -80,7 +83,8 @@ function vendorInput(value: Record<string, unknown>): VendorInput {
   return {
     business_name: text(value.business_name, "business name", 200), owner_name: text(value.owner_name, "Owner name", 200),
     owner_email: email, owner_phone: phone, plan_id: integer(value.plan_id, "plan", 1),
-    organization_details: { country, timezone, currency_code: currency, currency_exponent: currencyExponent },
+    organization_details: { country, timezone, currency_code: currency, currency_exponent: currencyExponent,
+      ...parseVendorProfile(value) },
   };
 }
 
@@ -126,6 +130,7 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
         search: typeof query.q === "string" ? query.q.trim().slice(0, 150) : "",
         ...(query.status ? { status: oneOf(query.status, platformStatuses, "vendor status") } : {}),
         ...(query.plan_id ? { planId: integer(query.plan_id, "plan", 1) } : {}),
+        ...(query.business_type ? { businessType: oneOf(query.business_type, businessTypes, "business type") } : {}),
         offset: integer(query.offset ?? 0, "offset", 0),
         limit: integer(query.limit ?? 25, "limit", 1, 100),
       });
@@ -136,6 +141,11 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
       return reservePlatformVendor(db, request.platformActor, vendorInput(input), input.request_id);
     }, 202));
     platform.get("/vendors/:id", api((db, request) => platformVendorDetail(db, vendorUuid(request))));
+    platform.patch("/vendors/:id/profile", api((db, request) => updatePlatformVendorProfile(db, vendorUuid(request), request, request.platformActor)));
+    platform.get("/vendors/:id/images", api((db, request) => readPlatformVendorImages(db, vendorUuid(request))));
+    platform.get("/vendors/:id/images/:imageId/url", api((db, request) => signPlatformVendorImage(db, vendorUuid(request), request)));
+    platform.post("/vendors/:id/images", { bodyLimit: imageBodyLimit },
+      api((db, request) => uploadPlatformVendorImage(db, vendorUuid(request), request, request.platformActor), 201));
     platform.post("/vendors/:id/retry", api((db, request) => retryPlatformProvisioning(db, request.platformActor, vendorUuid(request)), 202));
     platform.post("/vendors/:id/invite", api((db, request) => resendPlatformActivation(db, request.platformActor, vendorUuid(request)), 202));
     platform.post("/vendors/:id/lifecycle", api((db, request) => {
