@@ -71,6 +71,13 @@
       "when": 1797009246776,
       "tag": "0009_user_names",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797056083690,
+      "tag": "0010_super_admin_platform",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq, ne, sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
-import { vendors } from "../../drizzle/parent/schema.ts";
+import { plans, vendors } from "../../drizzle/parent/schema.ts";
 import { ClusterConnections, connectionUrlForLog, databaseErrorCode, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
 import { storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
-import { connectParent, openVendorDatabase, withVendorDatabase } from "./workflow-connections.ts";
+import { connectParent, openVendorDatabase, withVendorDatabase, type ParentQueries, type TradingDb } from "./workflow-connections.ts";
+import { lockVendorMutation } from "./vendor-policy.ts";
 
 /** Open the parent registry and connect to vendor databases only when requested. */
 export function connectOrganizationDatabases(connections = ClusterConnections.fromEnv(process.env)) {
@@ -55,6 +57,7 @@ export type DatabaseLogger = Pick<FastifyBaseLogger, "info" | "warn">;
 /** Maintain one reusable client per registered trading database for the API process. */
 export function manageOrganizationDatabases(registry = connectOrganizationDatabases(), logger?: DatabaseLogger) {
   const connections = new Map<string, ReturnType<typeof registry.openOrganization>>();
+  const mutationContext = new AsyncLocalStorage<ParentQueries>();
   let closing: Promise<void> | undefined;
 
   function open(code: string) {
@@ -122,6 +125,18 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     return (await open(code)).db;
   }
 
+  async function withVendorMutation<T>(code: string, work: (limits: { expiry: Date | null; staff: number }, trading: TradingDb) => Promise<T>) {
+    const trading = await activeDatabase(code);
+    return registry.parent.transaction(async tx => {
+      await lockVendorMutation(tx, validateVendorCode(code));
+      const [vendor] = await tx.select({ expiry: vendors.plan_expires_at, staff: plans.staff_limit })
+        .from(vendors).innerJoin(plans, eq(vendors.plan_id, plans.id))
+        .where(and(eq(vendors.organization_code, code), eq(vendors.status, "active"), eq(vendors.database_status, "ready")));
+      if (!vendor) throw new DatabaseSetupError("Organization is unavailable.");
+      return mutationContext.run(tx, () => work(vendor, trading));
+    });
+  }
+
   function close() {
     closing ??= (async () => {
       const closed = await Promise.allSettled([...connections.values()].map(async (opening) => (await opening).close()));
@@ -134,5 +149,6 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     return closing;
   }
 
-  return { warm, close, activeDatabase, organizationSignInStatus, ping, parent: registry.parent };
+  const parentForRequest = () => mutationContext.getStore() ?? registry.parent;
+  return { warm, close, activeDatabase, withVendorMutation, organizationSignInStatus, ping, parent: registry.parent, parentForRequest };
 }

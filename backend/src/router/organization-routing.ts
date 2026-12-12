@@ -7,6 +7,8 @@ import { type AuthedRequest } from "../helper/auth.guard.ts";
 import { verifyJwt } from "../helper/jwtTokenGenerater.ts";
 import { isObject, isUuid } from "../helper/rest.controller.ts";
 import { formatFailResponse, formatSuccessResponse } from "../helper/response-formatter.ts";
+import { planIsReadOnly } from "../db/vendor-policy.ts";
+import type { TradingDb } from "../db/workflow-connections.ts";
 
 type Selection = "sign-in" | "refresh" | "revoke" | "protected";
 
@@ -54,16 +56,27 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
   if (hints.some((hint) => hint !== code)) return fail(403, "Organization access denied.");
 
   try {
-    const trading = await organizationDatabases.activeDatabase(code);
-    if (selection === "protected") {
-      if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
-      const [account] = await trading.select({ role: users.role_code }).from(users).where(and(
-        eq(users.uuid, claims.sub), eq(users.status, "active"),
-      ));
-      if (account?.role !== "VENDOR_OWNER" && account?.role !== "VENDOR_STAFF") return fail(403, "Organization access denied.");
+    const registry = organizationDatabases;
+    const execute = async (trading: TradingDb, staffLimit?: number) => {
+      if (selection === "protected") {
+        if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
+        const [account] = await trading.select({ role: users.role_code }).from(users).where(and(
+          eq(users.uuid, claims.sub), eq(users.status, "active"),
+        ));
+        if (account?.role !== "VENDOR_OWNER" && account?.role !== "VENDOR_STAFF") return fail(403, "Organization access denied.");
+      }
+      return withTradingDatabase(trading, code, run, staffLimit);
+    };
+    if (selection === "protected" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+        request.routeOptions.url !== "/api/v1/vendor/deletion-requests") {
+      return await registry.withVendorMutation(code, async ({ expiry, staff }, trading) => {
+        if (planIsReadOnly(expiry)) {
+          return reply.code(403).send({ ...formatFailResponse({ message: "The subscription expired. This workspace is read-only." }), code: "PLAN_READ_ONLY" });
+        }
+        return execute(trading, staff);
+      });
     }
-    request.log.debug({ event: "db.organization.routed", organizationCode: code, operation: selection }, "Organization database selected");
-    return withTradingDatabase(trading, code, run);
+    return await execute(await registry.activeDatabase(code));
   } catch (error) {
     if (error instanceof DatabaseSetupError) return fail(403, "Organization is unavailable.");
     request.log.error({ event: "db.organization.unavailable", operation: selection, databaseCode: databaseErrorCode(error) },

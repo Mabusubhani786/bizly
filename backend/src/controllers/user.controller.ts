@@ -2,6 +2,8 @@ import RestController, { isObject, isRecordReference, RequestError } from "@/hel
 import { getRoleDefinition, isRoleCode } from "@/modules/role.definitions.ts";
 import { hashPassword } from "@/helper/password.helper.ts";
 import { users } from "../../drizzle/schema.ts";
+import { and, eq, ne } from "drizzle-orm";
+import { currentStaffLimit } from "../../drizzle/index.ts";
 
 export function publicUser(row: typeof users.$inferSelect) {
   const { password, one_time_token, ...user } = row;
@@ -15,7 +17,7 @@ export default new RestController(users, {
   writable: ["name", "user_name", "email", "password", "phone", "role_code", "status", "must_change_password",
     "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
   present: publicUser,
-  async preSave(values, operation) {
+  async preSave(values, operation, { tx, existing }) {
     if (operation === "create" && (!values.name || !values.email || !values.password || !values.role_code)) {
       throw new RequestError("Name, email, password and role are required");
     }
@@ -30,6 +32,13 @@ export default new RestController(users, {
       values.email = values.email.toLowerCase();
     }
     if (values.role_code !== undefined && !isRoleCode(values.role_code)) throw new RequestError("Invalid role");
+    const staffLimit = currentStaffLimit();
+    if (staffLimit !== undefined && operation !== "delete" && (values.role_code ?? existing?.role_code) === "VENDOR_STAFF" &&
+        (values.status ?? existing?.status) !== "deactivated" &&
+        !(existing?.role_code === "VENDOR_STAFF" && existing.status !== "deactivated")) {
+      const staff = await tx.$count(users, and(eq(users.role_code, "VENDOR_STAFF"), ne(users.status, "deactivated")));
+      if (staff >= staffLimit) throw new RequestError("The subscription staff limit has been reached.", 409);
+    }
     if (values.locations !== undefined && (!Array.isArray(values.locations) ||
         !values.locations.every((location) => isObject(location) && isRecordReference(location.id) &&
           typeof location.name === "string" && location.name.trim()))) throw new RequestError("Invalid user locations");

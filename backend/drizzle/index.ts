@@ -17,7 +17,7 @@ if (databaseName(databaseUrl) === PARENT_DATABASE) {
 
 export const client = postgres(databaseUrl, { prepare: false });
 export const db = drizzle(client, { schema: { ...coreSchema, ...workflowSchema } });
-const requestDatabase = new AsyncLocalStorage<{ db: typeof db; organizationCode: string }>();
+const requestDatabase = new AsyncLocalStorage<{ db: typeof db; organizationCode: string; staffLimit?: number }>();
 export let organizationDatabases: ReturnType<typeof manageOrganizationDatabases> | undefined;
 
 export function getTradingDatabase() {
@@ -27,8 +27,9 @@ export function getTradingDatabase() {
   return db;
 }
 export const currentOrganizationCode = () => requestDatabase.getStore()?.organizationCode;
-export const withTradingDatabase = <T>(trading: typeof db, organizationCode: string, work: () => T) =>
-  requestDatabase.run({ db: trading, organizationCode }, work);
+export const currentStaffLimit = () => requestDatabase.getStore()?.staffLimit;
+export const withTradingDatabase = <T>(trading: typeof db, organizationCode: string, work: () => T, staffLimit?: number) =>
+  requestDatabase.run({ db: trading, organizationCode, ...(staffLimit === undefined ? {} : { staffLimit }) }, work);
 
 export async function initializeTradingDatabase(logger?: DatabaseLogger) {
   const managed = process.env.BIZLY_DATABASE_MODE === "registry";

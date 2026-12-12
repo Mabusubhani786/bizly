@@ -43,7 +43,7 @@ function openParent(connections: ClusterConnections) {
   return { client, db: drizzle(client, { schema: parentSchema }) };
 }
 
-function newOrganizationCode() {
+export function newOrganizationCode() {
   const letters = "abcdefghijklmnopqrstuvwxyz";
   const characters = letters + "0123456789_";
   let code: string;

@@ -17,10 +17,11 @@ export function connectParent(connectionString: string) {
 }
 
 export type ParentDb = ReturnType<typeof connectParent>["db"];
+export type ParentQueries = Pick<ParentDb, "select" | "insert" | "transaction">;
 type Vendor = typeof parentSchema.vendors.$inferSelect;
 export type TradingDb = ReturnType<typeof tradingDatabase>;
 export type TradingTransaction = Parameters<Parameters<TradingDb["transaction"]>[0]>[0];
-type ConnectionForVendor = (vendor: Readonly<Pick<Vendor, "uuid" | "database_name" | "runtime_role">>) => Promise<string>;
+type ConnectionForVendor = (vendor: Readonly<Pick<Vendor, "uuid" | "database_name" | "runtime_role">>, parent?: Pick<ParentDb, "select">) => Promise<string>;
 
 function tradingDatabase(client: ReturnType<typeof postgres>) {
   return drizzle(client, { schema: tradingSchema });
@@ -38,7 +39,7 @@ export async function openVendorDatabase(
 
   const endpoint = await credentials({
     uuid: vendor.uuid, database_name: vendor.database_name, runtime_role: vendor.runtime_role,
-  });
+  }, parent);
   if (databaseName(endpoint) !== vendor.database_name) throw new DatabaseSetupError("Unexpected vendor database target.");
   const client = postgres(endpoint, { max: 1, prepare: false, connect_timeout: 10, idle_timeout: 30 });
   const close = () => client.end({ timeout: 5 });

@@ -107,7 +107,7 @@ BEGIN
   INSERT INTO pg_temp.bizly_reorder_command
   SELECT 50, format('ALTER TABLE public.%I ADD CONSTRAINT %I %s', t.name, con.conname, pg_get_constraintdef(con.oid))
   FROM pg_temp.bizly_reorder_table t JOIN pg_constraint con ON con.conrelid = t.relation
-  WHERE con.contype <> 'f'
+  WHERE con.contype NOT IN ('f', 'n') -- Column NOT NULL is restored by CREATE TABLE.
   UNION ALL
   SELECT 55, pg_get_indexdef(i.indexrelid)
   FROM pg_temp.bizly_reorder_table t JOIN pg_index i ON i.indrelid = t.relation

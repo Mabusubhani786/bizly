@@ -1,4 +1,6 @@
-/** Device-local store for a future checkout/sync client. It never stores credentials. */
+/** Device-local store. It never stores credentials. */
+import { deviceLifecycleStatus } from "./api"
+
 export interface DeviceEvent {
   reference: string
   kind: "sale" | "payment" | "complete" | "cancel" | "return" | "stock_movement" |
@@ -41,7 +43,8 @@ function exactContent(event: DeviceEvent) {
 export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string) {
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
   if (!uuid.test(vendorUuid) || !uuid.test(deviceUuid)) throw new Error("Invalid vendor or device UUID")
-  const request = indexedDB.open(`bizly:${vendorUuid.toLowerCase()}:${deviceUuid.toLowerCase()}`, 1)
+  const databaseName = `bizly:${vendorUuid.toLowerCase()}:${deviceUuid.toLowerCase()}`
+  const request = indexedDB.open(databaseName, 1)
   request.onupgradeneeded = () => {
     const db = request.result
     db.createObjectStore("events", { keyPath: "reference" })
@@ -56,6 +59,23 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
   return {
     close: () => db.close(),
 
+    async checkLifecycle(grant: string) {
+      const lifecycle = await deviceLifecycleStatus(grant)
+      if (lifecycle.vendor_uuid !== vendorUuid.toLowerCase() || lifecycle.device_uuid !== deviceUuid.toLowerCase()) {
+        throw new Error("Device grant belongs to a different workspace")
+      }
+      if (lifecycle.status === "purged") {
+        db.close()
+        await result(indexedDB.deleteDatabase(databaseName))
+      } else {
+        const transaction = db.transaction("meta", "readwrite", { durability: "strict" })
+        const complete = completion(transaction)
+        transaction.objectStore("meta").put(lifecycle.status, "platform-status")
+        await complete
+      }
+      return lifecycle.status
+    },
+
     async save(event: DeviceEvent, projections: readonly LocalProjection[]) {
       if (!event.reference || event.reference.length > 128 || event.reference.startsWith("conflict:")) {
         throw new Error("Invalid device event reference")
@@ -65,6 +85,8 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       const events = transaction.objectStore("events")
       const meta = transaction.objectStore("meta")
       try {
+        const status = await result<string | undefined>(meta.get("platform-status"))
+        if (status && status !== "active") throw new Error("This workspace is read-only or unavailable.")
         const existing = await result<WaitingEvent | undefined>(events.get(event.reference))
         if (existing) {
           if (exactContent(event) !== exactContent(existing)) throw new Error("Device reference already has different content")

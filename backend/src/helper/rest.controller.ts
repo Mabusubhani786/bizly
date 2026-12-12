@@ -217,7 +217,7 @@ export default class RestController<T extends DbTable> {
       let row: T["$inferSelect"] | undefined;
       if (operation === "create") {
         [row] = await tx.insert(this.table).values({ ...updates, created_by: actor }).returning();
-      } else if (this.options.singleton) {
+      } else if (this.options.singleton && !context.existing) {
         [row] = await tx.insert(this.table).values({ ...updates, created_by: actor })
           .onConflictDoUpdate({ target: this.options.singleton.upsertOn, set: updates, ...(where ? { setWhere: where } : {}) }).returning();
       } else if (operation === "update" || this.options.softDelete) {

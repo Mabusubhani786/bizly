@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, integer, pgEnum, pgTable, jsonb, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, pgEnum, pgTable, jsonb, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { auditFields, recordId } from "../record-fields.ts";
 import { roleFields } from "../role-fields.ts";
 
@@ -36,10 +36,15 @@ export const plans = pgTable("plan", {
   staff_limit: integer().notNull(),
   location_limit: integer().notNull(),
   is_active: boolean().default(true).notNull(),
+  price_minor: bigint({ mode: "number" }),
+  price_currency: varchar({ length: 3 }),
+  billing_period: text().default("monthly").notNull(),
   ...auditFields(),
 }, (t) => [
   check("plans_staff_limit_check", sql`${t.staff_limit} >= 0`),
   check("plans_location_limit_check", sql`${t.location_limit} >= 1`),
+  check("plans_price_check", sql`(${t.price_minor} is null and ${t.price_currency} is null) or (${t.price_minor} >= 0 and ${t.price_currency} ~ '^[A-Z]{3}$' and ${t.price_minor} is not null and ${t.price_currency} is not null)`),
+  check("plans_billing_period_check", sql`${t.billing_period} in ('monthly', 'yearly')`),
 ]).enableRLS();
 
 export type OrganizationDetails = {
@@ -143,10 +148,63 @@ export const subscriptionPayments = pgTable("subscription_payment", {
   plan_id: integer().notNull().references(() => plans.id),
   reference: varchar({ length: 128 }).notNull().unique(),
   amount_minor: bigint({ mode: "number" }).notNull(),
+  payment_status: text({ enum: ["paid", "unpaid"] }).default("paid").notNull(),
+  currency_code: varchar({ length: 3 }),
+  currency_exponent: integer(),
   recorded_at: timestamp({ withTimezone: true }).notNull(),
   expires_at: timestamp({ withTimezone: true }).notNull(),
   ...auditFields(),
-}, (t) => [check("subscription_payments_amount_check", sql`${t.amount_minor} >= 0`)]).enableRLS();
+}, (t) => [
+  check("subscription_payments_amount_check", sql`${t.amount_minor} >= 0`),
+  check("subscription_payments_state_check", sql`${t.payment_status} in ('paid', 'unpaid')`),
+]).enableRLS();
+
+export const platformSessions = pgTable("platform_session", {
+  id: recordId(),
+  admin_uuid: uuid().notNull().references(() => platformAdmins.uuid, { onDelete: "cascade" }),
+  token_hash: varchar({ length: 64 }).notNull().unique(),
+  expires_at: timestamp({ withTimezone: true }).notNull(),
+  revoked_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
+}, (t) => [index("platform_sessions_expires_idx").on(t.expires_at)]).enableRLS();
+
+export const platformJobs = pgTable("platform_job", {
+  id: recordId(),
+  vendor_id: integer().references(() => vendors.id, { onDelete: "cascade" }),
+  key: text().notNull().unique(),
+  kind: text({ enum: ["provision", "activation", "notice", "purge"] }).notNull(),
+  status: text({ enum: ["queued", "running", "done", "failed", "cancelled"] }).default("queued").notNull(),
+  attempts: integer().default(0).notNull(),
+  run_after: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  lease: uuid(),
+  lease_until: timestamp({ withTimezone: true }),
+  payload: jsonb().$type<{ notice?: string; token?: string; expiresAt?: string; fingerprint?: string }>().default({}).notNull(),
+  failure: text(),
+  ...auditFields(),
+}, (t) => [index("platform_jobs_due_idx").on(t.status, t.run_after)]).enableRLS();
+
+export const platformAuditEvents = pgTable("platform_audit_event", {
+  id: recordId(),
+  vendor_uuid: uuid(),
+  action: text().notNull(),
+  actor_uuid: uuid(),
+  detail: jsonb().$type<Record<string, string | number | boolean | null>>().default({}).notNull(),
+  ...auditFields(),
+}, (t) => [index("platform_audit_vendor_idx").on(t.vendor_uuid, t.created_time)]).enableRLS();
+
+export const platformHealth = pgTable("platform_health", {
+  key: text().primaryKey(),
+  metrics: jsonb().$type<{ orderCount?: number; heldReceipts?: number }>().default({}).notNull(),
+  measured_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+}).enableRLS();
+
+export const vendorDeletionRequests = pgTable("vendor_deletion_request", {
+  id: recordId(),
+  vendor_id: integer().notNull().references(() => vendors.id, { onDelete: "cascade" }),
+  reason: text().notNull(),
+  resolved_at: timestamp({ withTimezone: true }),
+  ...auditFields(),
+}, (t) => [uniqueIndex("vendor_deletion_open_idx").on(t.vendor_id).where(sql`${t.resolved_at} is null`)]).enableRLS();
 
 export const vendorLifecycleEvents = pgTable("vendor_lifecycle_event", {
   id: recordId(),

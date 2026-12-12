@@ -70,6 +70,7 @@ export function databaseName(connectionString: string) {
 
 export function connectionUrlForLog(connectionString: string) {
   const endpoint = databaseEndpoint(connectionString);
+  endpoint.password = "";
   endpoint.search = "";
   endpoint.hash = "";
   return endpoint.toString();

@@ -11,6 +11,8 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as _authLayoutRouteImport } from './routes/__authLayout'
 import { Route as _mainLayoutRouteImport } from './routes/__mainLayout'
+import { Route as _platformLayoutRouteImport } from './routes/__platformLayout'
+import { Route as _authLayoutActivateRouteImport } from './routes/__authLayout/activate'
 import { Route as _authLayoutPlatformRouteImport } from './routes/__authLayout/platform'
 import { Route as _authLayoutSignInRouteImport } from './routes/__authLayout/sign-in'
 import { Route as _authLayoutSignUpRouteImport } from './routes/__authLayout/sign-up'
@@ -20,6 +22,9 @@ import { Route as _mainLayoutAboutRouteImport } from './routes/__mainLayout/abou
 import { Route as _mainLayoutHomeRouteImport } from './routes/__mainLayout/home'
 import { Route as _mainLayoutSettingsRouteImport } from './routes/__mainLayout/settings'
 import { Route as _authLayoutCustomer_codeSignInRouteImport } from './routes/__authLayout/$customer_code/sign-in'
+import { Route as _platformLayoutPlatformOverviewRouteImport } from './routes/__platformLayout/platform/overview'
+import { Route as _platformLayoutPlatformPlansRouteImport } from './routes/__platformLayout/platform/plans'
+import { Route as _platformLayoutPlatformVendorsRouteImport } from './routes/__platformLayout/platform/vendors'
 
 const _authLayoutRoute = _authLayoutRouteImport.update({
   id: '/__authLayout',
@@ -28,6 +33,15 @@ const _authLayoutRoute = _authLayoutRouteImport.update({
 const _mainLayoutRoute = _mainLayoutRouteImport.update({
   id: '/__mainLayout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const _platformLayoutRoute = _platformLayoutRouteImport.update({
+  id: '/__platformLayout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const _authLayoutActivateRoute = _authLayoutActivateRouteImport.update({
+  id: '/activate',
+  path: '/activate',
+  getParentRoute: () => _authLayoutRoute,
 } as any)
 const _authLayoutPlatformRoute = _authLayoutPlatformRouteImport.update({
   id: '/platform',
@@ -75,9 +89,28 @@ const _authLayoutCustomer_codeSignInRoute =
     path: '/$customer_code/sign-in',
     getParentRoute: () => _authLayoutRoute,
   } as any)
+const _platformLayoutPlatformOverviewRoute =
+  _platformLayoutPlatformOverviewRouteImport.update({
+    id: '/platform/overview',
+    path: '/platform/overview',
+    getParentRoute: () => _platformLayoutRoute,
+  } as any)
+const _platformLayoutPlatformPlansRoute =
+  _platformLayoutPlatformPlansRouteImport.update({
+    id: '/platform/plans',
+    path: '/platform/plans',
+    getParentRoute: () => _platformLayoutRoute,
+  } as any)
+const _platformLayoutPlatformVendorsRoute =
+  _platformLayoutPlatformVendorsRouteImport.update({
+    id: '/platform/vendors',
+    path: '/platform/vendors',
+    getParentRoute: () => _platformLayoutRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
+  '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
   '/sign-up': typeof _authLayoutSignUpRoute
@@ -86,9 +119,13 @@ export interface FileRoutesByFullPath {
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRoute
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/platform/overview': typeof _platformLayoutPlatformOverviewRoute
+  '/platform/plans': typeof _platformLayoutPlatformPlansRoute
+  '/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
+  '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
   '/sign-up': typeof _authLayoutSignUpRoute
@@ -97,11 +134,16 @@ export interface FileRoutesByTo {
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRoute
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/platform/overview': typeof _platformLayoutPlatformOverviewRoute
+  '/platform/plans': typeof _platformLayoutPlatformPlansRoute
+  '/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/__authLayout': typeof _authLayoutRouteWithChildren
   '/__mainLayout': typeof _mainLayoutRouteWithChildren
+  '/__platformLayout': typeof _platformLayoutRouteWithChildren
+  '/__authLayout/activate': typeof _authLayoutActivateRoute
   '/__authLayout/platform': typeof _authLayoutPlatformRoute
   '/__authLayout/sign-in': typeof _authLayoutSignInRoute
   '/__authLayout/sign-up': typeof _authLayoutSignUpRoute
@@ -111,11 +153,15 @@ export interface FileRoutesById {
   '/__mainLayout/settings': typeof _mainLayoutSettingsRoute
   '/__mainLayout/': typeof _mainLayoutIndexRoute
   '/__authLayout/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/__platformLayout/platform/overview': typeof _platformLayoutPlatformOverviewRoute
+  '/__platformLayout/platform/plans': typeof _platformLayoutPlatformPlansRoute
+  '/__platformLayout/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/activate'
     | '/platform'
     | '/sign-in'
     | '/sign-up'
@@ -124,9 +170,13 @@ export interface FileRouteTypes {
     | '/home'
     | '/settings'
     | '/$customer_code/sign-in'
+    | '/platform/overview'
+    | '/platform/plans'
+    | '/platform/vendors'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/activate'
     | '/platform'
     | '/sign-in'
     | '/sign-up'
@@ -135,10 +185,15 @@ export interface FileRouteTypes {
     | '/home'
     | '/settings'
     | '/$customer_code/sign-in'
+    | '/platform/overview'
+    | '/platform/plans'
+    | '/platform/vendors'
   id:
     | '__root__'
     | '/__authLayout'
     | '/__mainLayout'
+    | '/__platformLayout'
+    | '/__authLayout/activate'
     | '/__authLayout/platform'
     | '/__authLayout/sign-in'
     | '/__authLayout/sign-up'
@@ -148,11 +203,15 @@ export interface FileRouteTypes {
     | '/__mainLayout/settings'
     | '/__mainLayout/'
     | '/__authLayout/$customer_code/sign-in'
+    | '/__platformLayout/platform/overview'
+    | '/__platformLayout/platform/plans'
+    | '/__platformLayout/platform/vendors'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   _authLayoutRoute: typeof _authLayoutRouteWithChildren
   _mainLayoutRoute: typeof _mainLayoutRouteWithChildren
+  _platformLayoutRoute: typeof _platformLayoutRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -170,6 +229,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof _mainLayoutRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/__platformLayout': {
+      id: '/__platformLayout'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof _platformLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/__authLayout/activate': {
+      id: '/__authLayout/activate'
+      path: '/activate'
+      fullPath: '/activate'
+      preLoaderRoute: typeof _authLayoutActivateRouteImport
+      parentRoute: typeof _authLayoutRoute
     }
     '/__authLayout/platform': {
       id: '/__authLayout/platform'
@@ -234,10 +307,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof _authLayoutCustomer_codeSignInRouteImport
       parentRoute: typeof _authLayoutRoute
     }
+    '/__platformLayout/platform/overview': {
+      id: '/__platformLayout/platform/overview'
+      path: '/platform/overview'
+      fullPath: '/platform/overview'
+      preLoaderRoute: typeof _platformLayoutPlatformOverviewRouteImport
+      parentRoute: typeof _platformLayoutRoute
+    }
+    '/__platformLayout/platform/plans': {
+      id: '/__platformLayout/platform/plans'
+      path: '/platform/plans'
+      fullPath: '/platform/plans'
+      preLoaderRoute: typeof _platformLayoutPlatformPlansRouteImport
+      parentRoute: typeof _platformLayoutRoute
+    }
+    '/__platformLayout/platform/vendors': {
+      id: '/__platformLayout/platform/vendors'
+      path: '/platform/vendors'
+      fullPath: '/platform/vendors'
+      preLoaderRoute: typeof _platformLayoutPlatformVendorsRouteImport
+      parentRoute: typeof _platformLayoutRoute
+    }
   }
 }
 
 interface _authLayoutRouteChildren {
+  _authLayoutActivateRoute: typeof _authLayoutActivateRoute
   _authLayoutPlatformRoute: typeof _authLayoutPlatformRoute
   _authLayoutSignInRoute: typeof _authLayoutSignInRoute
   _authLayoutSignUpRoute: typeof _authLayoutSignUpRoute
@@ -246,6 +341,7 @@ interface _authLayoutRouteChildren {
 }
 
 const _authLayoutRouteChildren: _authLayoutRouteChildren = {
+  _authLayoutActivateRoute: _authLayoutActivateRoute,
   _authLayoutPlatformRoute: _authLayoutPlatformRoute,
   _authLayoutSignInRoute: _authLayoutSignInRoute,
   _authLayoutSignUpRoute: _authLayoutSignUpRoute,
@@ -275,9 +371,26 @@ const _mainLayoutRouteWithChildren = _mainLayoutRoute._addFileChildren(
   _mainLayoutRouteChildren,
 )
 
+interface _platformLayoutRouteChildren {
+  _platformLayoutPlatformOverviewRoute: typeof _platformLayoutPlatformOverviewRoute
+  _platformLayoutPlatformPlansRoute: typeof _platformLayoutPlatformPlansRoute
+  _platformLayoutPlatformVendorsRoute: typeof _platformLayoutPlatformVendorsRoute
+}
+
+const _platformLayoutRouteChildren: _platformLayoutRouteChildren = {
+  _platformLayoutPlatformOverviewRoute: _platformLayoutPlatformOverviewRoute,
+  _platformLayoutPlatformPlansRoute: _platformLayoutPlatformPlansRoute,
+  _platformLayoutPlatformVendorsRoute: _platformLayoutPlatformVendorsRoute,
+}
+
+const _platformLayoutRouteWithChildren = _platformLayoutRoute._addFileChildren(
+  _platformLayoutRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   _authLayoutRoute: _authLayoutRouteWithChildren,
   _mainLayoutRoute: _mainLayoutRouteWithChildren,
+  _platformLayoutRoute: _platformLayoutRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

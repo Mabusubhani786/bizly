@@ -12,7 +12,9 @@ import { requireAuth } from "@/helper/auth.guard.ts";
  */
 type Handler = (request: any, reply: any) => unknown;
 import authController from "@/controllers/auth.controller.ts";
-import { platformMe, platformSignIn } from "@/controllers/platform-auth.controller.ts";
+import { platformSignIn } from "@/controllers/platform-auth.controller.ts";
+import { activateOwner, requestVendorDeletion, registerPlatformRoutes, observePlatformRequest } from "@/controllers/platform.controller.ts";
+import { deviceLifecycleStatus, issueDeviceLifecycleGrant, listHeldReceipts, retryHeldReceipt, syncDeviceReceipt } from "@/controllers/device-lifecycle.controller.ts";
 import { healthCheckHandler } from "@/controllers/health.controller.ts";
 import jwtUserController from "@/controllers/jwt_user.controller.ts";
 import roleController from "@/controllers/role.controller.ts";
@@ -88,6 +90,7 @@ const mountReadOnly = (
 };
 
 const registerRoutes = async (server: FastifyInstance) => {
+  server.addHook("onResponse", async (_request, reply) => observePlatformRequest(reply.statusCode, reply.elapsedTime));
   server.get(route("/ping"), pingHandler);
   server.get(route("/health"), async (request, reply) => {
     if (!organizationDatabases) return healthCheckHandler();
@@ -111,7 +114,10 @@ const registerRoutes = async (server: FastifyInstance) => {
   mountAuth("/jwt_user/refresh", "refresh", jwtUserController.refreshToken);
   mountAuth("/jwt_user/revoke", "revoke", jwtUserController.revokeToken);
   server.post(route("/platform/auth/sign-in"), platformSignIn);
-  server.get(route("/platform/auth/me"), platformMe);
+  server.post(route("/auth/activate-owner"), activateOwner);
+  server.get(route("/device/lifecycle"), deviceLifecycleStatus);
+  server.post(route("/device/receipts"), syncDeviceReceipt);
+  await registerPlatformRoutes(server, route("/platform"));
 
   // Roles are code constants (role.definitions.ts), never a collection. Public:
   // they are the label set a sign-in form needs before it has a token.
@@ -137,6 +143,10 @@ const registerRoutes = async (server: FastifyInstance) => {
     // produce its own 401, so it would work either way — registered here so "who am
     // I" cannot be asked anonymously.
     api.get(route("/auth/me"), authController.me);
+    api.post(route("/vendor/deletion-requests"), requestVendorDeletion);
+    api.post(route("/vendor/device-grants"), issueDeviceLifecycleGrant);
+    api.get(route("/vendor/held-uploads"), listHeldReceipts);
+    api.post(route("/vendor/held-uploads/:id/retry"), retryHeldReceipt);
 
     // Business is a singleton (SCHEMA.md §2). No list, no create, no delete —
     // the document is seeded once with a fixed business key and only settings editable.

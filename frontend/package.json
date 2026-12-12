@@ -4,6 +4,7 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
+    "test:platform": "playwright test tests/super-admin.spec.ts",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10",
+    "@playwright/test": "1.66.0",
     "@tanstack/router-plugin": "^1.168.23",
     "@types/node": "^24",
     "@types/react": "^19",

@@ -28,7 +28,7 @@ An organization signs in with `POST /api/v1/auth/sign-in` and a JSON body such a
 
 The parent `bizly.public.vendor_database_credential` stores the vendor's password-free `connection_url` and its encrypted `password_encrypted` separately. The backend validates the stored URL against the configured cluster, database name and runtime role before attaching the decrypted password. API responses omit connection credentials. `npm run db:parent:setup` applies the parent migration and backfills missing URLs for registered vendors. Until the parent migration is applied, the backend builds each vendor URL from the existing registry record and encrypted password.
 
-The API formats development console logs with `pino-pretty`, including local timestamps. Development is the default when `NODE_ENV` is unset. Set `NODE_ENV=production` for JSON output or `NODE_ENV=test` to disable the logger. With `LOG_LEVEL=info`, startup logs the registry result, each vendor connection result, and verified and failed totals. Verified connection URLs contain the actual database passwords. The logger removes query options and fragments. Successful vendor records include the organization code, database name, role, lifecycle status and verification time. Set `LOG_LEVEL=debug` to also see successful organization routing by request ID.
+The API formats development console logs with `pino-pretty`, including local timestamps. Development is the default when `NODE_ENV` is unset. Set `NODE_ENV=production` for JSON output or `NODE_ENV=test` to disable the logger. With `LOG_LEVEL=info`, startup logs the registry result, each vendor connection result, and verified and failed totals. Connection logs omit passwords, query options, and fragments. Successful vendor records include the organization code, database name, role, lifecycle status and verification time. Set `LOG_LEVEL=debug` to also see successful organization routing by request ID.
 
 ## Parent and vendor provisioning
 
@@ -104,7 +104,15 @@ npm start
 
 `db:setup` applies migrations and seeds the singleton business and its default location. Rerunning it keeps existing business settings and accounts. Use `npm run db:postgres:generate` after editing [schema.ts](./schema.ts) or [workflow-schema.ts](./workflow-schema.ts), then review the generated SQL before applying it.
 
+## Super Admin workspace and worker
+
+In registry mode, the platform sign-in is at `/platform`. Apply the parent migration with `npm run db:parent:setup` before starting the revised API. Sign in again after upgrading so the API can issue a revocable platform session.
+
+Run `npm run platform:worker` from `backend/` as a separate process. Use an operator cluster connection in `PLATFORM_WORKER_DATABASE_URL` for provisioning and purge, and the same `VENDOR_DB_ENCRYPTION_KEY` as the API. Set `PLATFORM_FRONTEND_ORIGIN` to the frontend origin and configure `PLATFORM_SMTP_URL` and `PLATFORM_SMTP_FROM`. If vendor files are stored locally, point `PLATFORM_VENDOR_FILES_ROOT` to the root whose immediate subdirectories are vendor UUIDs. Overview shows the worker heartbeat, job outcomes, and aggregate activity.
+
 ## Local verification
+
+From `backend/`, run `npm run test:platform` against a disposable loopback PostgreSQL cluster with captured SMTP. Set `PG_BIN` for PostgreSQL outside `pg_config`'s search path. Set `BIZLY_PLATFORM_BROWSER=1` to also run Playwright, and optionally set `BIZLY_CHROME_EXECUTABLE` to use an installed Chrome executable.
 
 From `backend/`, run `npm run test:db:workflows` with local PostgreSQL binaries installed. Set `PG_BIN` to their directory if `pg_config --bindir` does not find them. Set `BIZLY_TEST_PORT` if 41092 is occupied. The command initializes a fresh loopback cluster, provisions two vendors, checks isolation and exercises the PRD database workflows. It stops the cluster and prints its temporary directory for inspection. It uses the scratch connection for migrations and fixture writes.
 

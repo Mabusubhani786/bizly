@@ -4,6 +4,10 @@
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
 > [Completed work](./TASK_COMPLETED.md) · [E2E evidence and findings](./E2E_REVIEW.md) · [Module execution plan](./EXECUTION_PLAN.md)
 
+## Super Admin update · 2026-12-12
+
+PLAT-01 and PLAT-02 now have local implementation and verification for the Super Admin release. The platform workspace covers Overview, Vendors, and Plans, including provisioning, activation, manual subscription payments, expiry enforcement, lifecycle changes, and scheduled purge. The API, captured SMTP, and browser were exercised against disposable PostgreSQL. Location management and device onboarding are tracked in their vendor modules. Hosted migration, SMTP, and backup retention verification remain open. [Implementation and checks](./superpowers/plans/2026-12-12-super-admin-platform.md)
+
 ## How this file is maintained
 
 1. Work top to bottom: a task is ready only when every `Depends on` task is done.

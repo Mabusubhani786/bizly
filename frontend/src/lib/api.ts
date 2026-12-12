@@ -159,6 +159,7 @@ export const signIn = async (identifier: string, password: string, customerCode:
 const platformAccount = async (token: string) => {
   const { user } = await request<{ user: PlatformUser }>("/platform/auth/me", {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10000),
   }, false)
   return user
 }
@@ -182,7 +183,44 @@ export const signInPlatform = async (identifier: string, password: string) => {
   savePlatformSession(session)
 }
 
-export const signOutPlatform = clearPlatformSession
+export async function platformRequest<T>(path: string, init?: { method: "POST" | "PATCH"; body?: Record<string, unknown> }) {
+  const session = readPlatformSession()
+  if (!session) throw new ApiError(401, "Sign in to the platform again.")
+  try {
+    return await request<T>("/platform" + path, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      ...(init ? { method: init.method, ...(init.body ? { body: JSON.stringify(init.body) } : {}) } : {}),
+    }, false)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401 && readPlatformSession()?.access_token === session.access_token) {
+      clearPlatformSession()
+    }
+    throw error
+  }
+}
+
+export async function signOutPlatform() {
+  try {
+    if (readPlatformSession()) await platformRequest("/auth/sign-out", { method: "POST" })
+  } finally {
+    clearPlatformSession()
+  }
+}
+
+export const activateOwner = (token: string, password: string) =>
+  postAuth<{ customer_code: string }>("/auth/activate-owner", { token, password })
+
+export const deviceLifecycleStatus = (grant: string) => request<{
+  vendor_uuid: string; device_uuid: string; status: "active" | "pending" | "suspended" | "pending_deletion" | "purged" | "read_only"
+}>("/device/lifecycle", { headers: { "X-Device-Grant": grant } }, false)
+
+export const requestVendorDeletion = (reason: string) =>
+  request<{ uuid: string }>("/vendor/deletion-requests", { method: "POST", body: JSON.stringify({ reason }) })
+
+export const getHeldVendorUploads = () => request<{ receipts: { uuid: string; reference: string; kind: string; failure_reason: string }[] }>("/vendor/held-uploads")
+
+export const retryVendorUpload = (id: string) =>
+  request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`, { method: "POST" })
 
 let pendingRefresh: { token: string; promise: Promise<boolean> } | undefined
 let pendingLogout: Promise<void> | undefined

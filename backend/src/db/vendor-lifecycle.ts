@@ -5,11 +5,15 @@ import { hashToken } from "../helper/token.helper.ts";
 import { isPasswordHashed } from "../helper/password.helper.ts";
 import { DatabaseSetupError } from "./database-address.ts";
 import { withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
+import { lockVendorMutation } from "./vendor-policy.ts";
 
 type Vendor = typeof vendors.$inferSelect;
+type ParentTransaction = Parameters<Parameters<ParentDb["transaction"]>[0]>[0];
 const days = (count: number) => count * 86400000;
 
-export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, ownerUuid: string, tokenHash: string) {
+export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, ownerUuid: string, tokenHash: string,
+  onIssued?: (tx: ParentTransaction, expiresAt: Date) => Promise<void>,
+) {
   if (!/^[a-f0-9]{64}$/.test(tokenHash)) throw new DatabaseSetupError("Invalid activation digest.");
   return parent.transaction(async (tx) => {
     const [admin] = await tx.select({ uuid: platformAdmins.uuid }).from(platformAdmins)
@@ -27,6 +31,7 @@ export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, 
     const [activation] = await tx.insert(ownerActivations).values({
       owner_id: ownerUuid, token_hash: tokenHash, expires_at: new Date(now.getTime() + 72 * 3600000), created_by: adminUuid,
     }).returning({ expiresAt: ownerActivations.expires_at });
+    if (onIssued) await onIssued(tx, activation!.expiresAt);
     return activation!;
   });
 }
@@ -79,12 +84,16 @@ export async function activateVendorOwner(
 export async function changeVendorStatus(
   parent: ParentDb, vendorUuid: string, adminUuid: string,
   action: "suspend" | "resume" | "delete" | "restore", reason: string, now = new Date(),
+  afterChange?: (tx: ParentTransaction, vendor: Vendor, nextStatus: Vendor["status"]) => Promise<void>,
 ) {
   const note = reason.trim();
   if (!note) throw new DatabaseSetupError("A lifecycle reason is required.");
   return parent.transaction(async (tx) => {
     const [admin] = await tx.select({ id: platformAdmins.id }).from(platformAdmins).where(eq(platformAdmins.uuid, adminUuid));
     if (!admin) throw new DatabaseSetupError("Platform administrator required.");
+    const [identity] = await tx.select({ code: vendors.organization_code }).from(vendors).where(eq(vendors.uuid, vendorUuid));
+    if (!identity) throw new DatabaseSetupError("Vendor not found.");
+    await lockVendorMutation(tx, identity.code);
     const [vendor] = await tx.select().from(vendors).where(eq(vendors.uuid, vendorUuid)).for("update");
     if (!vendor) throw new DatabaseSetupError("Vendor not found.");
     let changes: Partial<Vendor>;
@@ -102,6 +111,7 @@ export async function changeVendorStatus(
     await tx.insert(vendorLifecycleEvents).values({
       vendor_id: vendor.id, from_status: vendor.status, to_status: changes.status!, reason: note, created_by: adminUuid,
     });
+    if (afterChange) await afterChange(tx, vendor, changes.status!);
     return changes.status!;
   });
 }

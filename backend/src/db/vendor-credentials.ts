@@ -48,8 +48,8 @@ export function postgresPasswordVerifier(password: string) {
 
 /** Use this resolver with withVendorDatabase. Never return its URL from an API response. */
 export function storedVendorConnection(parent: Pick<ParentDb, "select">, connections: ClusterConnections) {
-  return async (target: { uuid: string; database_name: string; runtime_role: string }) => {
-    const [credential] = await parent.select({
+  return async (target: { uuid: string; database_name: string; runtime_role: string }, query = parent) => {
+    const [credential] = await query.select({
       encrypted: vendorDatabaseCredentials.password_encrypted,
       // An older parent database returns null until its URL column is added and backfilled.
       connectionUrl: sql<string | null>`to_jsonb(${vendorDatabaseCredentials})->>'connection_url'`,

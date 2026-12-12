@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { vendors } from "../../drizzle/parent/schema.ts";
 import { auditEvents, users } from "../../drizzle/schema.ts";
 import { cashSessions, devices, deviceUsers, realtimeOutbox, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
@@ -8,7 +8,8 @@ import { lockCashSession, postCashMovement } from "./sync-cash.ts";
 import { int, text, uuid } from "./sync-input.ts";
 import { applyOrderReceipt } from "./sync-orders.ts";
 import { applyStock, flagReceipt, ReceiptIssue, type Receipt } from "./sync-stock.ts";
-import { withVendorDatabase, type ParentDb, type TradingDb, type TradingTransaction } from "./workflow-connections.ts";
+import { withVendorDatabase, type ParentDb, type ParentQueries, type TradingDb, type TradingTransaction } from "./workflow-connections.ts";
+import { planIsReadOnly } from "./vendor-policy.ts";
 
 type VendorConnection = Parameters<typeof withVendorDatabase>[2];
 type Kind = (typeof receiptKind.enumValues)[number];
@@ -41,7 +42,7 @@ function canonical(value: unknown, depth = 0): string {
 
 function receiptGate(vendor: Vendor, device: Device, user: User, assignment: Assignment, occurredAt: Date, now: Date) {
   if (vendor.status !== "active") return "vendor_unavailable";
-  if (vendor.plan_expires_at && now.getTime() >= vendor.plan_expires_at.getTime() + 7 * 86400000) return "plan_expired";
+  if (planIsReadOnly(vendor.plan_expires_at, now) && planIsReadOnly(vendor.plan_expires_at, occurredAt)) return "plan_expired";
   if (device.status !== "active" || !device.ready_at) return "device_unavailable";
   if (user.status !== "active" || !["VENDOR_OWNER", "VENDOR_STAFF"].includes(user.role_code) || assignment.revoked_at) {
     return "user_unavailable";
@@ -225,5 +226,40 @@ export function processVendorReceipt(parent: ParentDb, vendorUuid: string, crede
       .where(eq(vendors.uuid, vendorUuid)).for("share");
     if (!vendor) throw new DatabaseSetupError("Vendor database is unavailable.");
     return withVendorDatabase(tx, vendorUuid, credentials, (db, current) => processNext(db, current, deviceUuid));
+  });
+}
+
+export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid: string, credentials: VendorConnection,
+  receiptUuid: string, ownerUuid: string) {
+  return parent.transaction(async parentTx => {
+    const [target] = await parentTx.select({ id: vendors.id }).from(vendors).where(eq(vendors.uuid, vendorUuid)).for("share");
+    if (!target) throw new DatabaseSetupError("Vendor database is unavailable.");
+    return withVendorDatabase(parentTx, vendorUuid, credentials, (db, vendor) => db.transaction(async tx => {
+      const [owner] = await tx.select({ uuid: users.uuid }).from(users).where(and(eq(users.uuid, ownerUuid),
+        eq(users.role_code, "VENDOR_OWNER"), eq(users.status, "active")));
+      if (!owner || vendor.status !== "active") throw new DatabaseSetupError("An active Vendor Owner must review the upload.");
+      const [candidate] = await tx.select({ deviceUuid: syncReceipts.device_id, userUuid: syncReceipts.user_id })
+        .from(syncReceipts).where(eq(syncReceipts.uuid, receiptUuid));
+      if (!candidate) throw new DatabaseSetupError("Upload not found.");
+      const { device, user, assignment } = await deviceAndUser(tx, candidate);
+      const [receipt] = await tx.select().from(syncReceipts).where(eq(syncReceipts.uuid, receiptUuid)).for("update");
+      if (receipt?.status === "applied") return { reference: receipt.reference, status: "applied" };
+      if (!receipt || receipt.status !== "needs_attention" || !["vendor_unavailable", "plan_expired"].includes(receipt.failure_reason ?? "") ||
+          !device || !user || !assignment || receipt.sequence > device.last_resolved_sequence + 1 || receipt.version !== 1 ||
+          receiptGate(vendor, device, user, assignment, receipt.occurred_at, new Date()) || receipt.occurred_at.getTime() > Date.now() + 300000) {
+        throw new DatabaseSetupError("This upload still requires review or has an unresolved predecessor.");
+      }
+      await apply(tx, receipt, user);
+      const now = new Date();
+      await tx.update(syncReceipts).set({ status: "applied", applied_at: now, failure_reason: null }).where(eq(syncReceipts.id, receipt.id));
+      await tx.update(reconciliationExceptions).set({ resolved_at: now, resolved_by: ownerUuid, resolution: "applied_after_account_review" })
+        .where(and(eq(reconciliationExceptions.receipt_id, receipt.uuid), isNull(reconciliationExceptions.resolved_at),
+          inArray(reconciliationExceptions.kind, ["vendor_unavailable", "plan_expired"])));
+      if (device.last_resolved_sequence < receipt.sequence) {
+        await tx.update(devices).set({ last_resolved_sequence: receipt.sequence }).where(eq(devices.id, device.id));
+      }
+      await queueRealtimeUpdate(tx, receipt, "applied");
+      return { reference: receipt.reference, status: "applied" };
+    }));
   });
 }
