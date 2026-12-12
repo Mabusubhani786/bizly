@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { createFileRoute, useRouter } from "@tanstack/react-router"
+import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -7,7 +8,12 @@ import { ApiError, platformRequest } from "@/lib/api"
 import type { PlatformPlan } from "@/lib/platform-types"
 
 export const Route = createFileRoute("/__platformLayout/platform/plans")({
-  loader: async () => (await platformRequest<{ plans: PlatformPlan[] }>("/plans")).plans,
+  staticData: { breadcrumb: "Plans" },
+  pendingMs: 0,
+  pendingMinMs: 0,
+  pendingComponent: () => <PlatformPageSkeleton page="Plans" />,
+  errorComponent: PlatformPageError,
+  loader: async ({ abortController }) => (await platformRequest<{ plans: PlatformPlan[] }>("/plans", { signal: abortController.signal })).plans,
   component: Plans,
 })
 

@@ -156,19 +156,19 @@ export const signIn = async (identifier: string, password: string, customerCode:
   saveSession(session)
 }
 
-const platformAccount = async (token: string) => {
+const platformAccount = async (token: string, signal?: AbortSignal) => {
   const { user } = await request<{ user: PlatformUser }>("/platform/auth/me", {
     headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(10000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   }, false)
   return user
 }
 
-export const readPlatformAccount = async () => {
+export const readPlatformAccount = async (signal?: AbortSignal) => {
   const session = readPlatformSession()
   if (!session) return null
   try {
-    return await platformAccount(session.access_token)
+    return await platformAccount(session.access_token, signal)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error
     if (readPlatformSession()?.access_token === session.access_token) clearPlatformSession()
@@ -183,13 +183,15 @@ export const signInPlatform = async (identifier: string, password: string) => {
   savePlatformSession(session)
 }
 
-export async function platformRequest<T>(path: string, init?: { method: "POST" | "PATCH"; body?: Record<string, unknown> }) {
+export async function platformRequest<T>(path: string, init?: { method?: "POST" | "PATCH"; body?: Record<string, unknown>; signal?: AbortSignal }) {
   const session = readPlatformSession()
   if (!session) throw new ApiError(401, "Sign in to the platform again.")
   try {
     return await request<T>("/platform" + path, {
       headers: { Authorization: `Bearer ${session.access_token}` },
-      ...(init ? { method: init.method, ...(init.body ? { body: JSON.stringify(init.body) } : {}) } : {}),
+      method: init?.method,
+      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)]) : undefined,
+      ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
     }, false)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401 && readPlatformSession()?.access_token === session.access_token) {

@@ -32,7 +32,27 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await page.getByRole("button", { name: "Save plan" }).click()
   await expect(page.getByRole("heading", { name: "Browser Plan" })).toBeVisible()
 
-  await page.getByRole("link", { name: "Vendors" }).click()
+  const vendorsUrl = /\/api\/v1\/platform\/vendors\?/
+  const vendorResponse = Promise.withResolvers<void>()
+  await page.route(vendorsUrl, async route => {
+    await vendorResponse.promise
+    await route.continue()
+  }, { times: 1 })
+  const desktop = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("link", { name: "Vendors" }).waitFor({ state: "hidden" })
+  await page.getByRole("button", { name: "Toggle Sidebar" }).click()
+  try {
+    await page.getByRole("link", { name: "Vendors" }).click()
+    await expect(page.getByRole("dialog")).toBeHidden()
+    await expect(page).toHaveURL(/\/platform\/vendors/)
+    await expect(page.getByRole("navigation", { name: "breadcrumb" })).toHaveText("Vendors")
+    await expect(page.getByRole("region", { name: "Loading Vendors" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Plans", exact: true })).toHaveCount(0)
+  } finally {
+    vendorResponse.resolve()
+  }
+  await page.setViewportSize(desktop)
   await page.getByRole("button", { name: "Create vendor" }).click()
   const form = page.locator("form").filter({ has: page.getByLabel("Business name") })
   await form.getByLabel("Business name").fill(business)

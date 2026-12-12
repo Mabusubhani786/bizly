@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 
 export const Route = createFileRoute("/__mainLayout/about")({
+  staticData: { breadcrumb: "About" },
   component: RouteComponent,
 })
 

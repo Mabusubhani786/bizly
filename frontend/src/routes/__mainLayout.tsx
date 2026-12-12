@@ -34,6 +34,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
 
 export const Route = createFileRoute("/__mainLayout")({
   component: RouteComponent,
@@ -56,9 +57,9 @@ function RouteComponent() {
       style={{ "--sidebar-width": "12rem" } as React.CSSProperties}
     >
       <AppSidebar />
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         <LayoutHeader />
-        <div className="flex-1 p-6">
+        <div className="workspace-content">
           <Outlet />
         </div>
       </SidebarInset>
@@ -70,7 +71,7 @@ function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const { state } = useSidebar()
+  const { state, setOpenMobile } = useSidebar()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   // Read once: `beforeLoad` has already guaranteed a live session by the time
@@ -171,8 +172,9 @@ function AppSidebar() {
                 <SidebarMenuItem key={item.to}>
                   <SidebarMenuButton
                     render={<Link to={item.to} />}
+                    onClick={() => setOpenMobile(false)}
                     tooltip={item.title}
-                    isActive={pathname === item.to}
+                    isActive={pathname === item.to || pathname.startsWith(item.to + "/")}
                   >
                     <item.icon />
                     <span>{item.title}</span>
@@ -207,14 +209,14 @@ function AppSidebar() {
                   <div className="flex flex-col gap-0.5 leading-none">
                     <span className="truncate font-semibold">{name}</span>
                     {role && (
-                      <span className="truncate text-xs text-muted-foreground">{role}</span>
+                      <span className="truncate text-xs text-sidebar-muted">{role}</span>
                     )}
                   </div>
                 )}
               </PopoverTrigger>
               <PopoverContent side="right" align="start" sideOffset={8}>
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 rounded-md p-2 hover:bg-sidebar-accent">
+                  <div className="flex items-center gap-2 rounded-md p-2 hover:bg-muted">
                     <Avatar size="sm">
                       <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">
                         {initial}
@@ -233,13 +235,13 @@ function AppSidebar() {
                   <div className="h-px bg-border" />
                   <Button
                     variant="ghost"
-                    className="h-auto w-full justify-start p-2 text-sm font-normal text-sidebar-foreground hover:bg-sidebar-accent"
+                    className="h-auto w-full justify-start p-2 text-sm font-normal"
                   >
                     Profile
                   </Button>
                   <Button
                     variant="ghost"
-                    className="h-auto w-full justify-start p-2 text-sm font-normal text-sidebar-foreground hover:bg-sidebar-accent"
+                    className="h-auto w-full justify-start p-2 text-sm font-normal"
                   >
                     Settings
                   </Button>
@@ -270,8 +272,9 @@ function AppSidebar() {
 
 function LayoutHeader() {
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+    <header className="app-header flex h-12 shrink-0 items-center gap-2 border-b">
       <SidebarTrigger />
+      <WorkspaceBreadcrumb />
       <div className="flex-1" />
       <ThemeToggle />
     </header>

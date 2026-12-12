@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router"
+import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -10,6 +11,11 @@ const statuses = ["pending", "active", "suspended", "pending_deletion", "purged"
 const selectClass = "h-9 w-full rounded-md border bg-background px-2 text-sm"
 
 export const Route = createFileRoute("/__platformLayout/platform/vendors")({
+  staticData: { breadcrumb: "Vendors" },
+  pendingMs: 0,
+  pendingMinMs: 0,
+  pendingComponent: () => <PlatformPageSkeleton page="Vendors" />,
+  errorComponent: PlatformPageError,
   validateSearch: (values: Record<string, unknown>) => ({
     q: typeof values.q === "string" ? values.q : "",
     status: typeof values.status === "string" ? values.status : "",
@@ -17,13 +23,13 @@ export const Route = createFileRoute("/__platformLayout/platform/vendors")({
     offset: typeof values.offset === "number" && values.offset >= 0 ? values.offset : 0,
   }),
   loaderDeps: ({ search }) => search,
-  loader: async ({ deps }) => {
+  loader: async ({ deps, abortController }) => {
     const query = new URLSearchParams({ q: deps.q, offset: String(deps.offset) })
     if (deps.status) query.set("status", deps.status)
     if (deps.plan) query.set("plan_id", deps.plan)
     const [directory, { plans }] = await Promise.all([
-      platformRequest<{ vendors: PlatformVendor[]; more: boolean }>("/vendors?" + query),
-      platformRequest<{ plans: PlatformPlan[] }>("/plans"),
+      platformRequest<{ vendors: PlatformVendor[]; more: boolean }>("/vendors?" + query, { signal: abortController.signal }),
+      platformRequest<{ plans: PlatformPlan[] }>("/plans", { signal: abortController.signal }),
     ])
     return { ...directory, plans }
   },
@@ -146,7 +152,7 @@ function Vendors() {
           <thead className="bg-muted/50"><tr>{["Vendor", "Customer code", "Status", "Plan"].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
           <tbody>{vendors.map(vendor => <tr key={vendor.uuid} className="border-t">
             <td className="p-2"><Button variant="ghost" disabled={busy} onClick={() => void run(() => loadVendor(vendor.uuid))}>{vendor.business_name}</Button></td>
-            <td className="px-4 font-mono">{vendor.customer_code}</td><td className="px-4 capitalize">{readableStatus(vendor.status)}</td><td className="px-4">{vendor.plan_name}</td>
+            <td className="px-4 font-mono">{vendor.customer_code}</td><td className="px-4"><span className="status-label" data-status={vendor.status}>{readableStatus(vendor.status)}</span></td><td className="px-4">{vendor.plan_name}</td>
           </tr>)}</tbody>
         </table>
         {!vendors.length && <p className="p-4 text-sm text-muted-foreground">No vendors match these filters.</p>}

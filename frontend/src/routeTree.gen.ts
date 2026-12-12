@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as _authLayoutRouteImport } from './routes/__authLayout'
 import { Route as _mainLayoutRouteImport } from './routes/__mainLayout'
 import { Route as _platformLayoutRouteImport } from './routes/__platformLayout'
+import { Route as ColorPaletteRouteImport } from './routes/color-palette'
 import { Route as _authLayoutActivateRouteImport } from './routes/__authLayout/activate'
 import { Route as _authLayoutPlatformRouteImport } from './routes/__authLayout/platform'
 import { Route as _authLayoutSignInRouteImport } from './routes/__authLayout/sign-in'
@@ -22,6 +23,8 @@ import { Route as _mainLayoutAboutRouteImport } from './routes/__mainLayout/abou
 import { Route as _mainLayoutHomeRouteImport } from './routes/__mainLayout/home'
 import { Route as _mainLayoutSettingsRouteImport } from './routes/__mainLayout/settings'
 import { Route as _authLayoutCustomer_codeSignInRouteImport } from './routes/__authLayout/$customer_code/sign-in'
+import { Route as _mainLayoutSettingsIndexRouteImport } from './routes/__mainLayout/settings/index'
+import { Route as _mainLayoutSettingsColorPaletteRouteImport } from './routes/__mainLayout/settings/color-palette'
 import { Route as _platformLayoutPlatformOverviewRouteImport } from './routes/__platformLayout/platform/overview'
 import { Route as _platformLayoutPlatformPlansRouteImport } from './routes/__platformLayout/platform/plans'
 import { Route as _platformLayoutPlatformVendorsRouteImport } from './routes/__platformLayout/platform/vendors'
@@ -36,6 +39,11 @@ const _mainLayoutRoute = _mainLayoutRouteImport.update({
 } as any)
 const _platformLayoutRoute = _platformLayoutRouteImport.update({
   id: '/__platformLayout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ColorPaletteRoute = ColorPaletteRouteImport.update({
+  id: '/color-palette',
+  path: '/color-palette',
   getParentRoute: () => rootRouteImport,
 } as any)
 const _authLayoutActivateRoute = _authLayoutActivateRouteImport.update({
@@ -89,6 +97,18 @@ const _authLayoutCustomer_codeSignInRoute =
     path: '/$customer_code/sign-in',
     getParentRoute: () => _authLayoutRoute,
   } as any)
+const _mainLayoutSettingsIndexRoute =
+  _mainLayoutSettingsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => _mainLayoutSettingsRoute,
+  } as any)
+const _mainLayoutSettingsColorPaletteRoute =
+  _mainLayoutSettingsColorPaletteRouteImport.update({
+    id: '/color-palette',
+    path: '/color-palette',
+    getParentRoute: () => _mainLayoutSettingsRoute,
+  } as any)
 const _platformLayoutPlatformOverviewRoute =
   _platformLayoutPlatformOverviewRouteImport.update({
     id: '/platform/overview',
@@ -110,6 +130,7 @@ const _platformLayoutPlatformVendorsRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
+  '/color-palette': typeof ColorPaletteRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
@@ -117,14 +138,17 @@ export interface FileRoutesByFullPath {
   '/validate': typeof _authLayoutValidateRoute
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
-  '/settings': typeof _mainLayoutSettingsRoute
+  '/settings': typeof _mainLayoutSettingsRouteWithChildren
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
   '/platform/overview': typeof _platformLayoutPlatformOverviewRoute
   '/platform/plans': typeof _platformLayoutPlatformPlansRoute
   '/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
+  '/settings/': typeof _mainLayoutSettingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
+  '/color-palette': typeof ColorPaletteRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
   '/sign-in': typeof _authLayoutSignInRoute
@@ -132,17 +156,19 @@ export interface FileRoutesByTo {
   '/validate': typeof _authLayoutValidateRoute
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
-  '/settings': typeof _mainLayoutSettingsRoute
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
   '/platform/overview': typeof _platformLayoutPlatformOverviewRoute
   '/platform/plans': typeof _platformLayoutPlatformPlansRoute
   '/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
+  '/settings': typeof _mainLayoutSettingsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/__authLayout': typeof _authLayoutRouteWithChildren
   '/__mainLayout': typeof _mainLayoutRouteWithChildren
   '/__platformLayout': typeof _platformLayoutRouteWithChildren
+  '/color-palette': typeof ColorPaletteRoute
   '/__authLayout/activate': typeof _authLayoutActivateRoute
   '/__authLayout/platform': typeof _authLayoutPlatformRoute
   '/__authLayout/sign-in': typeof _authLayoutSignInRoute
@@ -150,17 +176,20 @@ export interface FileRoutesById {
   '/__authLayout/validate': typeof _authLayoutValidateRoute
   '/__mainLayout/about': typeof _mainLayoutAboutRoute
   '/__mainLayout/home': typeof _mainLayoutHomeRoute
-  '/__mainLayout/settings': typeof _mainLayoutSettingsRoute
+  '/__mainLayout/settings': typeof _mainLayoutSettingsRouteWithChildren
   '/__mainLayout/': typeof _mainLayoutIndexRoute
   '/__authLayout/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
+  '/__mainLayout/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
   '/__platformLayout/platform/overview': typeof _platformLayoutPlatformOverviewRoute
   '/__platformLayout/platform/plans': typeof _platformLayoutPlatformPlansRoute
   '/__platformLayout/platform/vendors': typeof _platformLayoutPlatformVendorsRoute
+  '/__mainLayout/settings/': typeof _mainLayoutSettingsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/color-palette'
     | '/activate'
     | '/platform'
     | '/sign-in'
@@ -170,12 +199,15 @@ export interface FileRouteTypes {
     | '/home'
     | '/settings'
     | '/$customer_code/sign-in'
+    | '/settings/color-palette'
     | '/platform/overview'
     | '/platform/plans'
     | '/platform/vendors'
+    | '/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/color-palette'
     | '/activate'
     | '/platform'
     | '/sign-in'
@@ -183,16 +215,18 @@ export interface FileRouteTypes {
     | '/validate'
     | '/about'
     | '/home'
-    | '/settings'
     | '/$customer_code/sign-in'
+    | '/settings/color-palette'
     | '/platform/overview'
     | '/platform/plans'
     | '/platform/vendors'
+    | '/settings'
   id:
     | '__root__'
     | '/__authLayout'
     | '/__mainLayout'
     | '/__platformLayout'
+    | '/color-palette'
     | '/__authLayout/activate'
     | '/__authLayout/platform'
     | '/__authLayout/sign-in'
@@ -203,15 +237,18 @@ export interface FileRouteTypes {
     | '/__mainLayout/settings'
     | '/__mainLayout/'
     | '/__authLayout/$customer_code/sign-in'
+    | '/__mainLayout/settings/color-palette'
     | '/__platformLayout/platform/overview'
     | '/__platformLayout/platform/plans'
     | '/__platformLayout/platform/vendors'
+    | '/__mainLayout/settings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   _authLayoutRoute: typeof _authLayoutRouteWithChildren
   _mainLayoutRoute: typeof _mainLayoutRouteWithChildren
   _platformLayoutRoute: typeof _platformLayoutRouteWithChildren
+  ColorPaletteRoute: typeof ColorPaletteRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -235,6 +272,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof _platformLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/color-palette': {
+      id: '/color-palette'
+      path: '/color-palette'
+      fullPath: '/color-palette'
+      preLoaderRoute: typeof ColorPaletteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/__authLayout/activate': {
@@ -307,6 +351,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof _authLayoutCustomer_codeSignInRouteImport
       parentRoute: typeof _authLayoutRoute
     }
+    '/__mainLayout/settings/': {
+      id: '/__mainLayout/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof _mainLayoutSettingsIndexRouteImport
+      parentRoute: typeof _mainLayoutSettingsRoute
+    }
+    '/__mainLayout/settings/color-palette': {
+      id: '/__mainLayout/settings/color-palette'
+      path: '/color-palette'
+      fullPath: '/settings/color-palette'
+      preLoaderRoute: typeof _mainLayoutSettingsColorPaletteRouteImport
+      parentRoute: typeof _mainLayoutSettingsRoute
+    }
     '/__platformLayout/platform/overview': {
       id: '/__platformLayout/platform/overview'
       path: '/platform/overview'
@@ -353,17 +411,30 @@ const _authLayoutRouteWithChildren = _authLayoutRoute._addFileChildren(
   _authLayoutRouteChildren,
 )
 
+interface _mainLayoutSettingsRouteChildren {
+  _mainLayoutSettingsColorPaletteRoute: typeof _mainLayoutSettingsColorPaletteRoute
+  _mainLayoutSettingsIndexRoute: typeof _mainLayoutSettingsIndexRoute
+}
+
+const _mainLayoutSettingsRouteChildren: _mainLayoutSettingsRouteChildren = {
+  _mainLayoutSettingsColorPaletteRoute: _mainLayoutSettingsColorPaletteRoute,
+  _mainLayoutSettingsIndexRoute: _mainLayoutSettingsIndexRoute,
+}
+
+const _mainLayoutSettingsRouteWithChildren =
+  _mainLayoutSettingsRoute._addFileChildren(_mainLayoutSettingsRouteChildren)
+
 interface _mainLayoutRouteChildren {
   _mainLayoutAboutRoute: typeof _mainLayoutAboutRoute
   _mainLayoutHomeRoute: typeof _mainLayoutHomeRoute
-  _mainLayoutSettingsRoute: typeof _mainLayoutSettingsRoute
+  _mainLayoutSettingsRoute: typeof _mainLayoutSettingsRouteWithChildren
   _mainLayoutIndexRoute: typeof _mainLayoutIndexRoute
 }
 
 const _mainLayoutRouteChildren: _mainLayoutRouteChildren = {
   _mainLayoutAboutRoute: _mainLayoutAboutRoute,
   _mainLayoutHomeRoute: _mainLayoutHomeRoute,
-  _mainLayoutSettingsRoute: _mainLayoutSettingsRoute,
+  _mainLayoutSettingsRoute: _mainLayoutSettingsRouteWithChildren,
   _mainLayoutIndexRoute: _mainLayoutIndexRoute,
 }
 
@@ -391,6 +462,7 @@ const rootRouteChildren: RootRouteChildren = {
   _authLayoutRoute: _authLayoutRouteWithChildren,
   _mainLayoutRoute: _mainLayoutRouteWithChildren,
   _platformLayoutRoute: _platformLayoutRouteWithChildren,
+  ColorPaletteRoute: ColorPaletteRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
