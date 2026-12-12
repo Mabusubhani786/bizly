@@ -4,10 +4,9 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"
+import { signInPath } from "@/lib/session"
 
-type PlatformPage = "Overview" | "Vendors" | "Plans"
-
-export function PlatformPageSkeleton({ page }: { page: PlatformPage }) {
+export function PlatformPageSkeleton({ page }: { page: string }) {
   return (
     <section aria-label={`Loading ${page}`} aria-busy="true" className="space-y-6">
       <div className="flex items-center justify-between gap-3">
@@ -44,10 +43,10 @@ export function PlatformPageSkeleton({ page }: { page: PlatformPage }) {
   )
 }
 
-export function PlatformPageError({ error, reset }: ErrorComponentProps) {
+export function PlatformPageError({ error, reset, workspace = "platform" }: ErrorComponentProps & { workspace?: "platform" | "vendor" }) {
   const router = useRouter()
   if (error instanceof ApiError && error.status === 401) {
-    return <Navigate to="/platform" replace />
+    return <Navigate to={workspace === "vendor" ? signInPath() : "/platform"} replace />
   }
 
   return (

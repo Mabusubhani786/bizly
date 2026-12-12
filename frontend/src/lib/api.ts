@@ -55,11 +55,11 @@ export class ApiError extends Error {
   }
 }
 
-const request = async <T>(
+const requestEnvelope = async <T>(
   path: string,
   init: RequestInit = {},
   authenticated = true,
-): Promise<T> => {
+): Promise<SuccessEnvelope<T>> => {
   const send = (token?: string) => fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
@@ -83,8 +83,11 @@ const request = async <T>(
     const fail = body as FailEnvelope | null
     throw new ApiError(response.status, fail?.message ?? `Request failed (${response.status})`)
   }
-  return unwrap<T>(body as SuccessEnvelope<T>)
+  return body as SuccessEnvelope<T>
 }
+
+const request = async <T>(path: string, init: RequestInit = {}, authenticated = true) =>
+  unwrap(await requestEnvelope<T>(path, init, authenticated))
 
 /** Pull the first element out of `data: T[]`. */
 const unwrap = <T>(envelope: SuccessEnvelope<T>): T => {
@@ -230,6 +233,11 @@ export const readVendorImageTargets = () => request<VendorImageTargets>("/vendor
 export const uploadVendorImage = (body: Record<string, unknown>) =>
   request<VendorImage>("/vendor/images", { method: "POST", body: JSON.stringify(body) })
 export const readVendorImageUrl = (uuid: string) => request<{ url: string }>(`/vendor/images/${encodeURIComponent(uuid)}/url`)
+
+export const listWorkspaceRecords = <T>(path: string, signal?: AbortSignal) =>
+  requestEnvelope<T>(path, { signal })
+export const saveWorkspaceRecord = (path: string, method: "POST" | "PATCH" | "DELETE", values?: Record<string, unknown>) =>
+  request<Record<string, unknown>>(path, { method, ...(values ? { body: JSON.stringify(values) } : {}) })
 
 export const retryVendorUpload = (id: string) =>
   request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`, { method: "POST" })

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { getTradingDatabase } from "../../drizzle/index.ts";
-import { auditEvents, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
+import { auditEvents, business, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
 import { receiptOrders } from "../../drizzle/workflow-schema.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
@@ -118,7 +118,7 @@ export async function cancelOrder({
 }: OrderContext & { reasonCode: string; reasonNote?: string }) {
   return getTradingDatabase().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
-    if (order.status !== "confirmed" && order.status !== "partially_returned") {
+    if (order.status !== "confirmed") {
       throw new OrderError("This order cannot be cancelled", "INVALID_STATUS", 409);
     }
 
@@ -130,7 +130,7 @@ export async function cancelOrder({
       await applyMovement(tx, product, quantity, order.uuid, actor, "order_cancelled");
     }
 
-    const amount = order.totals?.grand_minor ?? 0;
+    const amount = amountReceived(order);
     return saveOrder(tx, order.id, actor, {
       status: "cancelled",
       cancellation: {
@@ -139,6 +139,28 @@ export async function cancelOrder({
       },
       refund_pending: amount > 0,
     });
+  });
+}
+
+function amountReceived(order: Order) {
+  return order.payments.reduce((sum, payment) =>
+    payment.is_pay_later ? sum : sum + payment.amount_minor - payment.change_minor, 0);
+}
+
+export function completeOrder({ orderId, actor }: OrderContext) {
+  return getTradingDatabase().transaction(async tx => {
+    const order = await lockOrder(tx, orderId);
+    if (order.status === "completed") return order;
+    if (order.status !== "confirmed") throw new OrderError("Only confirmed orders can be completed", "INVALID_STATUS", 409);
+    const [user] = await tx.select({ role: users.role_code }).from(users)
+      .where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active")));
+    if (!user) throw new OrderError("An active vendor account is required", "ORDER_FORBIDDEN", 403);
+    const updated = await saveOrder(tx, order.id, actor, { status: "completed", completed_at: new Date() });
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: user.role }, action: "order.completed", entity: { type: "order", id: order.uuid },
+      before: { status: order.status }, after: { status: "completed" }, created_by: String(actor.id),
+    });
+    return updated;
   });
 }
 
@@ -161,7 +183,7 @@ export function recordOrderPayment({ orderId, actor, method }: OrderContext & { 
     if ((order.status !== "confirmed" && order.status !== "completed") || order.payment_status === "paid" || !order.totals) {
       throw new OrderError("This order cannot accept a payment", "INVALID_STATUS", 409);
     }
-    const paid = order.payments.reduce((sum, payment) => payment.is_pay_later ? sum : sum + payment.amount_minor - payment.change_minor, 0);
+    const paid = amountReceived(order);
     const amount = order.totals.grand_minor - paid;
     if (amount <= 0) throw new OrderError("This order has no outstanding amount", "NO_AMOUNT_DUE", 409);
 
@@ -181,14 +203,29 @@ export async function returnOrderItems({
 }: OrderContext & { items: { itemId: string; qty: number; restock: boolean }[]; reasonNote?: string }) {
   return getTradingDatabase().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
-    if (order.status !== "confirmed" && order.status !== "partially_returned") {
+    if (order.status !== "completed" && order.status !== "partially_returned") {
       throw new OrderError("This order cannot be returned", "INVALID_STATUS", 409);
+    }
+    const [profile] = await tx.select({ returnDays: business.return_window_days }).from(business)
+      .where(eq(business.business_key, "business"));
+    const completed = order.completed_at ?? order.confirmed_at;
+    if (!completed || Date.now() > completed.getTime() + (profile?.returnDays ?? 7) * 86400000) {
+      throw new OrderError("This order is outside the return window", "RETURN_WINDOW", 409);
     }
     if (!items.length || order.returns.length >= 20) {
       throw new OrderError("A return must contain items and the order allows at most 20 returns", "RETURN_LIMIT", 422);
     }
 
     const locked = await lockProducts(tx, order);
+    const subtotal = order.items.reduce((sum, line) => sum + line.unit_price_minor * line.qty, 0);
+    const returnedValue = () => order.items.reduce((sum, line) => sum + line.unit_price_minor * line.returned_qty, 0);
+    const paid = amountReceived(order);
+    if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(paid) || paid < 0) {
+      throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
+    }
+    const prorated = () => subtotal > 0
+      ? Number((BigInt(paid) * BigInt(returnedValue()) + BigInt(subtotal) / 2n) / BigInt(subtotal)) : 0;
+    let remainingRefund = Math.max(0, paid - order.returns.reduce((sum, entry) => sum + entry.refund_minor, 0));
     const returned = [];
     for (const item of items) {
       const line = order.items.find((entry) => entry.id === item.itemId);
@@ -196,9 +233,10 @@ export async function returnOrderItems({
       if (!Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > line.qty - line.returned_qty) {
         throw new OrderError(`Invalid return quantity for "${line.name}"`, "OVER_RETURN", 409);
       }
-      const previouslyReturned = Math.round(line.total_minor * line.returned_qty / line.qty);
+      const previouslyReturned = prorated();
       line.returned_qty += item.qty;
-      const refund = Math.round(line.total_minor * line.returned_qty / line.qty) - previouslyReturned;
+      const refund = Math.min(prorated() - previouslyReturned, remainingRefund);
+      remainingRefund -= refund;
       const product = locked.get(line.product_id);
       if (item.restock && product?.track_inventory) {
         await applyMovement(tx, product, item.qty, order.uuid, actor, "return_restocked");

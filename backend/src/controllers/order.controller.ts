@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import RestController, { isObject, isRecordReference, isUuid, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { cancelOrder, confirmOrder, recordOrderPayment, returnOrderItems } from "@/helper/order-engine.ts";
+import RestController, { isObject, isRecordReference, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
+import { cancelOrder, completeOrder, confirmOrder, recordOrderPayment, returnOrderItems } from "@/helper/order-engine.ts";
 import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
-import { orders, type NamedRef } from "../../drizzle/schema.ts";
+import { business, orders, pricingRules, products, type NamedRef } from "../../drizzle/schema.ts";
+import { getTradingDatabase } from "../../drizzle/index.ts";
+import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
+import { computeOrderTotals } from "../helper/order-totals.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
   const claims = (request as AuthedRequest).auth;
@@ -30,6 +33,24 @@ function orderAction(
   return async (request: OrderRequest, reply: FastifyReply) => {
     try {
       const id = request.params.id;
+      const account = tenantAccount(request);
+      if (account?.role_code === "VENDOR_STAFF") {
+        const [order] = await getTradingDatabase().select({ items: orders.items, rules: orders.rules }).from(orders)
+          .where(and(recordIdentity(orders, id), staffOrderLocation(request)));
+        if (!order) throw new RequestError("Order not found", 404);
+        const discount = isObject(request.body) && isObject(request.body.discount) ? request.body.discount : null;
+        if (message === "Order confirmed") {
+          const selected = discount && (discount.type === "fixed" || discount.type === "percent") &&
+            typeof discount.value === "number" && Number.isSafeInteger(discount.value) && discount.value >= 0
+            ? { type: discount.type, value: discount.value } as Parameters<typeof computeOrderTotals>[2] : null;
+          const totals = computeOrderTotals(order.items, order.rules, selected);
+          if (!Number.isSafeInteger(totals.subtotal_minor)) throw new RequestError("Order total exceeds the supported range.", 422);
+          const discountMaximum = Number(BigInt(totals.subtotal_minor) * BigInt(account.discount_limit_bps) / 10000n);
+          if (totals.discount_minor > Math.min(discountMaximum, account.discount_max_minor ?? Infinity)) {
+            throw new RequestError("Discount exceeds your allowed limit.", 403);
+          }
+        }
+      }
       const body = request.body ?? {};
       if (!isObject(body)) throw new RequestError("Expected an object body");
       const order = await run(id, actorFrom(request), body);
@@ -49,9 +70,15 @@ class OrderController extends RestController<typeof orders> {
       writable: ["order_type", "location", "menu", "table_ref", "note", "customer_name", "customer_phone",
         "currency_code", "currency_exponent", "items", "rules"],
       writeFilter: eq(orders.status, "draft"),
-      preSave(values, operation, { request }) {
+      filter: staffOrderLocation,
+      async preSave(values, operation, { request, tx, existing }) {
         if (operation === "create") values.creator = actorFrom(request);
         if (values.location !== undefined) values.location = namedRef(values.location);
+        const account = tenantAccount(request);
+        if (account?.role_code === "VENDOR_STAFF" && values.location &&
+            !account.locations.some(location => String(location.id) === String(values.location!.id))) {
+          throw new RequestError("Order location is unavailable.", 403);
+        }
         if (values.menu != null) values.menu = namedRef(values.menu);
         if (values.currency_code !== undefined) values.currency_code = values.currency_code.toUpperCase();
         if (values.items !== undefined) {
@@ -75,6 +102,40 @@ class OrderController extends RestController<typeof orders> {
           ["percent", "fixed"].includes(rule.value_type) && Number.isSafeInteger(rule.value) &&
           rule.value >= 0 && (rule.value_type !== "percent" || rule.value <= 10000)
         ))) throw new RequestError("Invalid order rules");
+        if (account?.role_code === "VENDOR_STAFF") {
+          if (values.rules !== undefined) throw new RequestError("Only a Vendor Owner can supply custom order rules.", 403);
+          if (values.items?.length) {
+            const references = values.items.map(item => item.product_id);
+            const records = await tx.select().from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true), or(
+              inArray(products.id, references.filter((id): id is number => typeof id === "number")),
+              inArray(products.uuid, references.filter(isUuid)),
+            )));
+            for (const item of values.items) {
+              const product = records.find(row => row.id === item.product_id || row.uuid === item.product_id);
+              if (!product) throw new RequestError("A product in this order is unavailable.", 409);
+              item.name = product.name;
+              item.unit_price_minor = product.price_minor;
+            }
+          }
+          if (operation === "create" || values.currency_code !== undefined || values.currency_exponent !== undefined) {
+            const [profile] = await tx.select({ currency_code: business.currency_code, currency_exponent: business.currency_exponent })
+              .from(business).where(eq(business.business_key, "business"));
+            if (!profile) throw new RequestError("Business profile is unavailable.", 409);
+            Object.assign(values, existing ? { currency_code: existing.currency_code, currency_exponent: existing.currency_exponent } : profile);
+          }
+        }
+        if (values.order_type && values.rules === undefined &&
+            (operation === "create" || values.order_type !== existing?.order_type)) {
+          const rules = await tx.select().from(pricingRules).where(and(
+            eq(pricingRules.is_active, true), eq(pricingRules.is_deleted, false), eq(pricingRules.is_auto_apply, true),
+            eq(pricingRules.applies_to, "all"), eq(pricingRules.scope, "order"),
+            sql`${values.order_type}::order_type = any(${pricingRules.order_types})`,
+          ));
+          values.rules = rules.map(rule => ({
+            rule_id: rule.uuid, rule_version: rule.version, name: rule.name, kind: rule.kind, value_type: rule.value_type,
+            value: rule.value, is_inclusive: rule.is_inclusive, is_taxable: rule.is_taxable, amount_minor: 0,
+          }));
+        }
         return values;
       },
     });
@@ -105,6 +166,8 @@ class OrderController extends RestController<typeof orders> {
       ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note } : {}),
     });
   });
+
+  readonly complete = orderAction("Order completed", (orderId, actor) => completeOrder({ orderId, actor }));
 
   readonly recordPayment = orderAction("Payment recorded", (orderId, actor, body) => {
     const method = parsePaymentMethod(body.method);

@@ -1,5 +1,5 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
-import { Building2, Gauge, Layers, LogOut } from "lucide-react"
+import { LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
 import {
@@ -8,16 +8,13 @@ import {
 } from "@/components/ui/sidebar"
 import { readPlatformAccount, signOutPlatform } from "@/lib/api"
 import { readPlatformSession } from "@/lib/session"
-
-const platformMenu = [
-  { label: "Overview", to: "/platform/overview", icon: Gauge },
-  { label: "Vendors", to: "/platform/vendors", icon: Building2 },
-  { label: "Plans", to: "/platform/plans", icon: Layers },
-] as const
+import { canOpenPage, parentPages, workspaceIcon, workspacePage } from "@/config/menu"
 
 export const Route = createFileRoute("/__platformLayout")({
-  beforeLoad: () => {
-    if (!readPlatformSession()) throw redirect({ to: "/platform" })
+  beforeLoad: ({ location }) => {
+    const session = readPlatformSession()
+    const page = workspacePage(parentPages, location.pathname)
+    if (!session || !page || !canOpenPage(session.user_data, page)) throw redirect({ to: "/platform" })
   },
   loader: async ({ abortController }) => {
     const account = await readPlatformAccount(abortController.signal)
@@ -39,7 +36,7 @@ function PlatformLayout() {
       <Sidebar>
         <SidebarHeader className="px-4 py-4 font-semibold">Bizly Platform</SidebarHeader>
         <SidebarContent>
-          <PlatformNavigation />
+          <PlatformNavigation roleCode={account.role_code} />
         </SidebarContent>
         <SidebarFooter className="gap-3 p-4">
           <Link to="/color-palette" search={{ from: "platform" }} className="w-fit text-sm text-sidebar-muted underline-offset-4 hover:underline">
@@ -63,24 +60,25 @@ function PlatformLayout() {
   )
 }
 
-function PlatformNavigation() {
+function PlatformNavigation({ roleCode }: { roleCode: string }) {
   const { setOpenMobile } = useSidebar()
 
   return (
     <SidebarGroup>
       <SidebarGroupContent>
         <SidebarMenu>
-          {platformMenu.map(item => (
-            <SidebarMenuItem key={item.to}>
+          {parentPages.filter(page => !page.hidden && canOpenPage({ role_code: roleCode }, page)).map(item => {
+            const Icon = workspaceIcon(item)
+            return <SidebarMenuItem key={item.path}>
               <SidebarMenuButton
-                render={<Link to={item.to} activeProps={{ "aria-current": "page", className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground" }} />}
+                render={<Link to={item.path} activeProps={{ "aria-current": "page", className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground" }} />}
                 onClick={() => setOpenMobile(false)}
               >
-                <item.icon aria-hidden />
+                <Icon aria-hidden />
                 <span>{item.label}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
-          ))}
+          })}
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>

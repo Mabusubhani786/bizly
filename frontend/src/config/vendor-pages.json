@@ -1,0 +1,20 @@
+[
+  { "id": "home", "label": "Home", "path": "/home", "icon": "home", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "orders", "label": "Orders", "path": "/workspace/orders", "icon": "orders", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "categories", "label": "Categories", "path": "/workspace/categories", "icon": "layers", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "products", "label": "Products", "path": "/workspace/products", "icon": "products", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "menus", "label": "Menus", "path": "/workspace/menus", "icon": "menu", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "inventory", "label": "Inventory", "path": "/workspace/inventory", "icon": "warehouse", "roles": ["VENDOR_OWNER"], "staffPermission": "inventory.adjust" },
+  { "id": "pricing", "label": "Pricing rules", "path": "/workspace/pricing", "icon": "receipt", "roles": ["VENDOR_OWNER"] },
+  { "id": "staff", "label": "Staff", "path": "/workspace/staff", "icon": "users", "roles": ["VENDOR_OWNER"] },
+  { "id": "locations", "label": "Locations", "path": "/workspace/locations", "icon": "location", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "analytics", "label": "Analytics", "path": "/workspace/analytics", "icon": "chart", "roles": ["VENDOR_OWNER"], "staffRevenueVisibility": true },
+  { "id": "cash", "label": "Cash sessions", "path": "/workspace/cash", "icon": "cash", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "devices", "label": "Devices", "path": "/workspace/devices", "icon": "device", "roles": ["VENDOR_OWNER"] },
+  { "id": "imports", "label": "Import history", "path": "/workspace/imports", "icon": "upload", "roles": ["VENDOR_OWNER"] },
+  { "id": "reconciliation", "label": "Reconciliation", "path": "/workspace/reconciliation", "icon": "exception", "roles": ["VENDOR_OWNER"] },
+  { "id": "notifications", "label": "Notifications", "path": "/workspace/notifications", "icon": "bell", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"] },
+  { "id": "audit", "label": "Audit log", "path": "/workspace/audit", "icon": "history", "roles": ["VENDOR_OWNER"] },
+  { "id": "settings", "label": "Settings", "path": "/settings", "icon": "settings", "roles": ["VENDOR_OWNER"], "nested": true },
+  { "id": "about", "label": "About", "path": "/about", "icon": "info", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"], "hidden": true }
+]

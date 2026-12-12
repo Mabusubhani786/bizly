@@ -315,9 +315,28 @@ try {
     await approveDevice(trading, ownerRecord!.uuid, device.uuid, [ownerRecord!.uuid], new Date(Date.now() + 86400000));
     const snapshot = await createWorkspaceSnapshot(trading, ownerRecord!.uuid, site!.uuid);
     await confirmDeviceSnapshot(trading, device.uuid, ownerRecord!.uuid, snapshot.uuid);
-    await trading.insert(users).values({ name: "Fixture staff", email: "fixture-staff@example.test", status: "invited" });
     return device.uuid;
   });
+  const site = await check(200, "GET", "/locations", undefined, owner.access_token);
+  const staffLogin = { email: "fixture-staff@example.test", password: "StaffFixture!2026", customer_code: vendor.customer_code };
+  const staffRecord = await check(201, "POST", "/users", {
+    name: "Fixture staff", user_name: "fixture_staff", email: staffLogin.email, password: staffLogin.password,
+    role_code: "VENDOR_STAFF", status: "active", locations: [{ id: site.uuid, name: site.name }],
+  }, owner.access_token);
+  const staffSession = await check(200, "POST", "/auth/sign-in", staffLogin);
+  await check(200, "GET", "/products", undefined, staffSession.access_token);
+  await check(200, "GET", "/locations", undefined, staffSession.access_token);
+  await check(200, "GET", `/users/${staffRecord.uuid}`, undefined, staffSession.access_token);
+  await check(403, "GET", "/users", undefined, staffSession.access_token);
+  await check(403, "GET", "/pricing_rules", undefined, staffSession.access_token);
+  await check(403, "GET", "/audit_events", undefined, staffSession.access_token);
+  await check(403, "GET", "/analytics", undefined, staffSession.access_token);
+  await check(403, "PATCH", "/business", { name: "Unauthorized" }, staffSession.access_token);
+  await check(403, "POST", "/categories", { name: "Unauthorized" }, staffSession.access_token);
+  await check(401, "GET", "/platform/vendors", undefined, staffSession.access_token);
+  await check(401, "GET", "/products", undefined, admin.access_token);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { revenue_visible: true }, owner.access_token);
+  await check(200, "GET", "/analytics?period=this_week", undefined, staffSession.access_token);
   const mediaTargets = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
     const [category] = await trading.insert(categories).values({ name: "Fixture media category" }).returning();
     const [product] = await trading.insert(products).values({
@@ -333,6 +352,10 @@ try {
     ...upload, kind: "product", entity_uuid: mediaTargets.product, category_id: mediaTargets.category,
   }, owner.access_token);
   assert.ok(productImage.url.includes(`/bizly/child/platform_fixture/menu_items/${mediaTargets.category}/${mediaTargets.product}/`));
+  await check(403, "PATCH", `/products/${mediaTargets.product}`, { is_available: false }, staffSession.access_token);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["tenant.catalog.edit"] }, owner.access_token);
+  await check(200, "PATCH", `/products/${mediaTargets.product}`, { is_available: true }, staffSession.access_token);
+  await check(403, "PATCH", `/products/${mediaTargets.product}`, { price_minor: 1 }, staffSession.access_token);
   const staffImage = await check(201, "POST", "/vendor/images", {
     ...upload, kind: "staff", entity_uuid: mediaTargets.staff,
   }, owner.access_token);

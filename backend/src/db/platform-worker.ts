@@ -4,7 +4,7 @@ import { lstat, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { and, between, eq, lte, ne, or, sql } from "drizzle-orm";
+import { and, between, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import {
   ownerActivations, plans, platformAuditEvents, platformHealth, platformJobs, purgeReceipts, subscriptionPayments,
@@ -56,11 +56,14 @@ export async function schedulePlatformJobs(db: ParentDb, now = new Date()) {
   }
 }
 
-async function claimJob(db: ParentDb, now: Date): Promise<Job | undefined> {
+async function claimJob(db: ParentDb, now: Date, jobIds?: readonly number[]): Promise<Job | undefined> {
   return db.transaction(async tx => {
-    const [job] = await tx.select().from(platformJobs).where(or(
-      and(eq(platformJobs.status, "queued"), lte(platformJobs.run_after, now)),
-      and(eq(platformJobs.status, "running"), lte(platformJobs.lease_until, now)),
+    const [job] = await tx.select().from(platformJobs).where(and(
+      jobIds ? inArray(platformJobs.id, jobIds) : undefined,
+      or(
+        and(eq(platformJobs.status, "queued"), lte(platformJobs.run_after, now)),
+        and(eq(platformJobs.status, "running"), lte(platformJobs.lease_until, now)),
+      ),
     )).orderBy(platformJobs.run_after, platformJobs.id).limit(1).for("update", { skipLocked: true });
     if (!job) return undefined;
     const [claimed] = await tx.update(platformJobs).set({
@@ -189,8 +192,8 @@ async function executeJob(worker: Worker, job: Job, now: Date) {
     messageId: `<bizly-platform-${job.uuid}@bizly.local>` });
 }
 
-export async function processPlatformJob(worker: Worker, now = new Date()) {
-  const job = await claimJob(worker.db, now);
+export async function processPlatformJob(worker: Worker, now = new Date(), jobIds?: readonly number[]) {
+  const job = await claimJob(worker.db, now, jobIds);
   if (!job) return false;
   const lease = and(eq(platformJobs.id, job.id), eq(platformJobs.lease, job.lease!), eq(platformJobs.status, "running"));
   try {
@@ -265,6 +268,7 @@ async function main() {
   process.once("SIGTERM", () => abort.abort());
   process.once("SIGINT", () => abort.abort());
   let nextSample = 0;
+  let started = false;
   try {
     while (!abort.signal.aborted) {
       const now = new Date();
@@ -272,6 +276,10 @@ async function main() {
         if (now.getTime() >= nextSample) {
           nextSample = now.getTime() + 60000;
           await schedulePlatformJobs(parent.db, now);
+          if (!started) {
+            console.log("Platform worker is running and checking for jobs.");
+            started = true;
+          }
           await refreshPlatformHealth(worker, now).catch(error => console.error("Platform health sample failed.", databaseErrorCode(error) ?? "SAMPLE_FAILED"));
         }
         if (await processPlatformJob(worker, now)) continue;

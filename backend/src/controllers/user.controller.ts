@@ -1,5 +1,5 @@
 import RestController, { isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
-import { getRoleDefinition, isRoleCode } from "@/modules/role.definitions.ts";
+import { getRoleDefinition, isRoleCode, STAFF_PERMISSIONS } from "@/modules/role.definitions.ts";
 import { hashPassword } from "@/helper/password.helper.ts";
 import { users } from "../../drizzle/schema.ts";
 import { and, eq, ne } from "drizzle-orm";
@@ -32,6 +32,17 @@ export default new RestController(users, {
       values.email = values.email.toLowerCase();
     }
     if (values.role_code !== undefined && !isRoleCode(values.role_code)) throw new RequestError("Invalid role");
+    if (operation === "create" && values.role_code !== "VENDOR_STAFF" ||
+        values.role_code !== undefined && existing && values.role_code !== existing.role_code) {
+      throw new RequestError("Only staff accounts can be created. Existing roles are fixed.", 403);
+    }
+    if (values.permissions !== undefined && (values.role_code ?? existing?.role_code) === "VENDOR_STAFF") {
+      values.permissions = values.permissions.map(permission => {
+        const code = permission.replace(/^tenant\./, "");
+        if (!STAFF_PERMISSIONS.some(grant => grant === code)) throw new RequestError("Invalid staff permission.");
+        return "tenant." + code;
+      });
+    }
     const staffLimit = currentStaffLimit();
     if (staffLimit !== undefined && operation !== "delete" && (values.role_code ?? existing?.role_code) === "VENDOR_STAFF" &&
         (values.status ?? existing?.status) !== "deactivated" &&

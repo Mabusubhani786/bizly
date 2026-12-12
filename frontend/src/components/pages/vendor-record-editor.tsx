@@ -1,0 +1,84 @@
+import { useEffect, useId, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Textarea } from "@/components/ui/textarea"
+import { recordLabel, staffGrants, type EditorField, type RecordRow } from "@/config/vendor-records"
+import { listWorkspaceRecords } from "@/lib/api"
+
+type Reference = { id: string | number; uuid: string; name: string; is_active?: boolean }
+
+function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow }) {
+  const [records, setRecords] = useState<Reference[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const saved = Array.isArray(row?.[field.key]) ? row[field.key] as { id?: string | number; product_id?: string | number }[] : []
+  useEffect(() => {
+    const abort = new AbortController()
+    void listWorkspaceRecords<Reference>(field.source!, abort.signal).then(
+      result => { if (!abort.signal.aborted) setRecords(result.data) },
+      () => { if (!abort.signal.aborted) setFailed(true) },
+    )
+    return () => abort.abort()
+  }, [field.source])
+  return <fieldset className="space-y-2">
+    <legend className="text-sm font-medium">{field.label}</legend>
+    {failed ? <Alert variant="destructive"><AlertDescription>Could not load {field.label.toLowerCase()}.</AlertDescription></Alert>
+      : records === null ? <Skeleton className="h-8" />
+        : <>
+          <input type="hidden" name={field.key + "_loaded"} value="1" />
+          {records.length ? <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+            {records.map(record => {
+              const existing = saved.some(item => [record.uuid, String(record.id)].includes(String(item.id ?? item.product_id)))
+              return <Field orientation="horizontal" key={record.uuid}>
+                <Checkbox id={field.key + record.uuid} name={field.key} value={JSON.stringify({ id: record.uuid, name: record.name })}
+                  defaultChecked={existing} />
+                <FieldLabel htmlFor={field.key + record.uuid}>{record.name}</FieldLabel>
+              </Field>
+            })}
+          </div> : <p className="text-sm text-muted-foreground">No records available.</p>}
+        </>}
+  </fieldset>
+}
+
+function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
+  const id = useId()
+  const initial = row?.[field.key] ?? field.initial
+  const value = typeof initial === "string" || typeof initial === "number" ? String(initial) : ""
+  if (field.type === "references") return <ReferenceField field={field} row={row} />
+  if (field.type === "checkbox") return <Field orientation="horizontal">
+    <Checkbox id={id} name={field.key} defaultChecked={initial === true} />
+    <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+  </Field>
+  return <Field>
+    <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+    {field.type === "select"
+      ? <NativeSelect id={id} name={field.key} defaultValue={value} required={field.required} className="w-full">
+        <NativeSelectOption value="">Choose {field.label.toLowerCase()}</NativeSelectOption>
+        {field.choices?.map(choice => <NativeSelectOption key={choice} value={choice}>{recordLabel(choice)}</NativeSelectOption>)}
+      </NativeSelect>
+      : field.type === "textarea"
+        ? <Textarea id={id} name={field.key} defaultValue={value} maxLength={field.max} required={field.required} />
+        : <Input id={id} name={field.key} defaultValue={field.type === "password" ? undefined : value}
+          type={field.type || "text"} required={field.required} min={field.type === "number" ? 0 : undefined}
+          max={field.type === "number" ? field.max : undefined} minLength={field.type === "password" ? 8 : undefined}
+          autoComplete={field.type === "password" ? "new-password" : undefined} />}
+  </Field>
+}
+
+export function VendorRecordEditor({ fields, row, staff }: { fields: EditorField[]; row?: RecordRow; staff: boolean }) {
+  const id = useId()
+  return <FieldGroup>
+    {fields.filter(field => !(row && field.createOnly)).map(field => <EditorInput key={field.key} field={field} row={row} />)}
+    {staff && <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Staff permissions</legend>
+      {staffGrants.map(grant => <Field key={grant} orientation="horizontal">
+        <Checkbox id={id + grant} name="permissions" value={"tenant." + grant} defaultChecked={Array.isArray(row?.permissions) &&
+          (row.permissions.includes(grant) || row.permissions.includes("tenant." + grant))} />
+        <FieldLabel htmlFor={id + grant}>{recordLabel(grant.replace(".", " "))}</FieldLabel>
+      </Field>)}
+    </fieldset>}
+  </FieldGroup>
+}

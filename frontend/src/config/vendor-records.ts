@@ -1,0 +1,150 @@
+export type RecordRow = Record<string, unknown>
+type FieldType = "text" | "textarea" | "number" | "checkbox" | "select" | "password" | "email" | "references"
+export type EditorField = {
+  key: string; label: string; type?: FieldType; required?: boolean; initial?: string | number | boolean
+  choices?: string[]; source?: string; max?: number; createOnly?: boolean
+}
+export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "reference" | "count" }
+export type VendorRecords = {
+  endpoint: string; singular: string; columns: RecordColumn[]; fields?: EditorField[]
+  searchable?: boolean; unpaginated?: boolean; deletable?: boolean; filters?: Record<string, string>
+}
+const label = (key: string, title: string, required = true): EditorField => ({ key, label: title, required })
+const description: EditorField = { key: "description", label: "Description", type: "textarea", max: 500 }
+const active: EditorField = { key: "is_active", label: "Active", type: "checkbox", initial: true }
+const name: RecordColumn = { key: "name", label: "Name" }
+const status: RecordColumn = { key: "status", label: "Status", format: "badge" }
+export const staffGrants = ["catalog.edit", "inventory.adjust", "order.edit", "order.cancel", "order.return"]
+
+export const vendorRecords: Record<string, VendorRecords> = {
+  categories: {
+    endpoint: "/categories", singular: "category", searchable: true, deletable: true,
+    columns: [name, { key: "display_order", label: "Display order" }, { key: "is_active", label: "Active", format: "badge" }],
+    fields: [label("name", "Name"), description, { key: "display_order", label: "Display order", type: "number", initial: 0 }, active],
+  },
+  products: {
+    endpoint: "/products", singular: "product", searchable: true, deletable: true,
+    columns: [name, { key: "sku", label: "SKU" }, { key: "price_minor", label: "Price", format: "money" },
+      { key: "stock", label: "Stock" }, { key: "is_available", label: "Available", format: "badge" }],
+    fields: [
+      label("name", "Name"), label("sku", "SKU", false), { ...description, max: 1000 },
+      { key: "price_minor", label: "Price in minor units", type: "number", required: true },
+      { key: "categories", label: "Categories", type: "references", source: "/categories" },
+      { key: "is_available", label: "Available", type: "checkbox", initial: true },
+      { key: "is_taxable", label: "Taxable", type: "checkbox", initial: true },
+      { key: "track_inventory", label: "Track inventory", type: "checkbox" },
+      { key: "stock", label: "Opening stock", type: "number", initial: 0, createOnly: true },
+      { key: "low_stock_threshold", label: "Low stock threshold", type: "number", initial: 0 },
+    ],
+  },
+  menus: {
+    endpoint: "/menus", singular: "menu", searchable: true, deletable: true,
+    columns: [name, { key: "items", label: "Products", format: "count" }, { key: "is_active", label: "Active", format: "badge" }],
+    fields: [label("name", "Name"), description, { key: "items", label: "Products", type: "references", source: "/products" }, { ...active, initial: false }],
+  },
+  pricing: {
+    endpoint: "/pricing_rules", singular: "pricing rule", searchable: true, deletable: true,
+    columns: [name, { key: "kind", label: "Type", format: "badge" }, { key: "value_type", label: "Value type" },
+      { key: "value", label: "Value" }, { key: "is_active", label: "Active", format: "badge" }],
+    fields: [
+      label("name", "Name"), { key: "kind", label: "Type", type: "select", choices: ["discount", "tax", "charge"], required: true },
+      { key: "value_type", label: "Value type", type: "select", choices: ["percent", "fixed"], required: true },
+      { key: "value", label: "Value in basis points or minor units", type: "number", required: true }, active,
+      { key: "is_auto_apply", label: "Auto apply", type: "checkbox" },
+      { key: "is_inclusive", label: "Included in the price", type: "checkbox" },
+      { key: "is_taxable", label: "Taxable charge", type: "checkbox" },
+    ],
+  },
+  staff: {
+    endpoint: "/users", singular: "staff member", searchable: true, filters: { role_code: "VENDOR_STAFF" },
+    columns: [name, { key: "user_name", label: "Username" }, { key: "email", label: "Email" }, status,
+      { key: "revenue_visible", label: "Revenue access", format: "badge" }],
+    fields: [
+      label("name", "Full name"), label("user_name", "Username"), { key: "email", label: "Email", type: "email", required: true },
+      { key: "password", label: "Password", type: "password", required: true, createOnly: true },
+      { key: "status", label: "Status", type: "select", choices: ["active", "deactivated"], initial: "active" },
+      { key: "discount_limit_bps", label: "Discount limit in basis points", type: "number", max: 10000, initial: 0 },
+      { key: "revenue_visible", label: "View revenue", type: "checkbox" },
+      { key: "locations", label: "Assigned locations", type: "references", source: "/locations" },
+    ],
+  },
+  orders: {
+    endpoint: "/orders", singular: "order", searchable: true,
+    columns: [{ key: "order_number", label: "Order" }, { key: "order_type", label: "Order type" },
+      { key: "location", label: "Location", format: "reference" }, status,
+      { key: "payment_status", label: "Payment", format: "badge" }, { key: "created_time", label: "Created", format: "date" }],
+  },
+  inventory: {
+    endpoint: "/stock_ledger", singular: "stock movement", searchable: true,
+    columns: [{ key: "product", label: "Product", format: "reference" }, { key: "delta", label: "Change" },
+      { key: "after", label: "Balance" }, { key: "reason", label: "Reason" }, { key: "created_time", label: "Recorded", format: "date" }],
+  },
+  locations: {
+    endpoint: "/locations", singular: "location", unpaginated: true,
+    columns: [name, { key: "code", label: "Code" }, { key: "address", label: "Address" },
+      { key: "is_default", label: "Default", format: "badge" }, { key: "is_active", label: "Active", format: "badge" }],
+  },
+  analytics: {
+    endpoint: "/analytics", singular: "sales summary", unpaginated: true,
+    columns: [{ key: "currency_code", label: "Currency" }, { key: "order_count", label: "Paid orders" },
+      { key: "paid_minor", label: "Paid sales", format: "money" }, { key: "refund_minor", label: "Returns", format: "money" }],
+  },
+  cash: {
+    endpoint: "/cash_sessions", singular: "cash session", searchable: true,
+    columns: [{ key: "drawer", label: "Drawer" }, { key: "reference", label: "Reference" },
+      { key: "opened_at", label: "Opened", format: "date" }, { key: "closed_at", label: "Closed", format: "date" }],
+  },
+  devices: {
+    endpoint: "/devices", singular: "device", searchable: true,
+    columns: [name, status, { key: "ready_at", label: "Ready since", format: "date" },
+      { key: "last_received_at", label: "Last sync", format: "date" }],
+  },
+  imports: {
+    endpoint: "/import_batches", singular: "import", searchable: true,
+    columns: [{ key: "filename", label: "File" }, { key: "entity", label: "Data type", format: "badge" },
+      status, { key: "finished_at", label: "Finished", format: "date" }],
+  },
+  reconciliation: {
+    endpoint: "/reconciliation_exceptions", singular: "exception", searchable: true,
+    columns: [{ key: "kind", label: "Exception", format: "badge" },
+      { key: "created_time", label: "Reported", format: "date" }, { key: "resolved_at", label: "Resolved", format: "date" },
+      { key: "resolution", label: "Resolution" }],
+  },
+  notifications: {
+    endpoint: "/notifications", singular: "notification", searchable: true,
+    columns: [{ key: "text", label: "Notification" }, { key: "read_at", label: "Read", format: "date" },
+      { key: "created_time", label: "Received", format: "date" }],
+  },
+  audit: {
+    endpoint: "/audit_events", singular: "audit event", searchable: true,
+    columns: [{ key: "action", label: "Action" }, { key: "entity", label: "Record", format: "reference" },
+      { key: "actor", label: "User", format: "reference" }, { key: "created_time", label: "Time", format: "date" }],
+  },
+}
+
+export const analyticsPeriods = {
+  today: "Today", last_2_days: "Last 2 Days", last_7_days: "Last 7 Days", this_week: "This Week", this_month: "This Month",
+}
+
+export function recordLabel(value: string) {
+  return value.replaceAll("_", " ").replace(/^[a-z]/, char => char.toUpperCase())
+}
+
+export function editorValues(form: FormData, fields: EditorField[], staff: boolean) {
+  const output: RecordRow = staff ? { permissions: form.getAll("permissions").map(String) } : {}
+  for (const field of fields) {
+    const raw = form.get(field.key)
+    if (field.type === "checkbox") output[field.key] = form.has(field.key)
+    else if (field.type === "references" && form.has(field.key + "_loaded")) {
+      const refs = form.getAll(field.key).map(value => JSON.parse(String(value)) as { id: string; name: string })
+      output[field.key] = field.key === "items" ? refs.map(({ id, name }, display_order) =>
+        ({ product_id: id, name, price_minor: null, display_order })) : refs
+    } else if (raw !== null && field.type !== "references") {
+      const value = String(raw).trim()
+      if (value || !field.required && ["description", "sku"].includes(field.key)) {
+        output[field.key] = field.type === "number" ? Number(value) : value || null
+      }
+    }
+  }
+  return output
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Link,
   Outlet,
@@ -7,10 +7,9 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router"
-import { menuItems } from "@/config/menu"
+import { canOpenPage, vendorPages, workspaceIcon, workspacePage } from "@/config/menu"
 import { ensureSession, getUserById, logout } from "@/lib/api"
 import { describeInstant, readSession, signInPath } from "@/lib/session"
-import type { User } from "@/lib/types"
 import {
   Sidebar,
   SidebarContent,
@@ -36,9 +35,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
+import { PlatformPageError } from "@/components/pages/platform-page-state"
 
 export const Route = createFileRoute("/__mainLayout")({
   component: RouteComponent,
+  errorComponent: props => <PlatformPageError {...props} workspace="vendor" />,
   // The app is only reachable with a live session. `ensureSession` rather than a
   // plain read, so an access token that aged out while the tab was closed is
   // refreshed here instead of bouncing the user out of a week-old login.
@@ -46,9 +47,19 @@ export const Route = createFileRoute("/__mainLayout")({
   // Only a *dead refresh token* redirects. The access token is short-lived by
   // design (1h against a 7d refresh), so treating an expired access token as
   // signed-out would throw people out every hour.
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     const path = signInPath()
     if (!(await ensureSession())) throw redirect({ to: path })
+    const session = readSession()
+    if (!session || !["VENDOR_OWNER", "VENDOR_STAFF"].includes(session.user_data.role_code)) {
+      throw redirect({ to: path })
+    }
+    const account = await getUserById(session.user_uuid).catch(() => session.user_data)
+    const page = workspacePage(vendorPages, location.pathname)
+    if (location.pathname !== "/" && (!page || !canOpenPage(account, page))) {
+      throw redirect({ to: "/home", replace: true })
+    }
+    return { account }
   },
 })
 
@@ -79,50 +90,12 @@ function AppSidebar() {
   // this renders, and a refresh can move the clock under us mid-render.
   // ponytail: no subscription or interval — the label refreshes on navigation.
   // Add one if the countdown ever needs to tick live.
-  const [session] = useState(() => readSession())
-  const [user, setUser] = useState<User | null>(null)
-
-  // Fetch the signed-in user by the id in the session (taken from the token's
-  // `sub`) so the footer shows a real name and role instead of placeholders.
-  //
-  // `role_name` is display only — the server authorises on `role_code`. Failures
-  // are swallowed on purpose: a sidebar is not worth an error boundary, and the
-  // footer falls back to the token's own claims.
-  useEffect(() => {
-    const userUuid = session?.user_uuid
-    if (!userUuid) return
-
-    let cancelled = false
-    getUserById(userUuid)
-      .then((record) => {
-        if (!cancelled) setUser(record)
-      })
-      .catch(() => {
-        if (!cancelled) setUser(null)
-      })
-
-    return () => {
-      cancelled = true
-    }
-    // Re-fetch when the id changes, not on every render — `session` is captured
-    // once above, so this runs once per mount.
-  }, [session?.user_uuid])
-
-  // Prefer the fetched record; fall back to the token's own claims so the footer
-  // shows the right person immediately rather than "User" for a few hundred ms.
-  const claims = session?.user_data
-  const name =
-    user?.name ||
-    claims?.name ||
-    [user?.first_name, user?.last_name].filter(Boolean).join(" ") ||
-    [claims?.first_name, claims?.last_name].filter(Boolean).join(" ") ||
-    user?.user_name ||
-    claims?.user_name ||
-    "User"
-  const email = user?.email ?? claims?.email ?? ""
-  // `role_name` is the label joined from `role_id`; older users have no role_id,
-  // so fall back to the raw code rather than showing nothing.
-  const role = user?.role_name ?? claims?.role_name ?? user?.role_code ?? claims?.role_code ?? ""
+  const session = readSession()
+  const { account } = Route.useRouteContext()
+  const menuItems = vendorPages.filter(page => !page.hidden && canOpenPage(account, page))
+  const name = account.name || [account.first_name, account.last_name].filter(Boolean).join(" ") || account.user_name
+  const email = account.email ?? ""
+  const role = account.role_name ?? account.role_code
   const initial = name.trim().charAt(0).toUpperCase() || "U"
 
   const onLogout = async () => {
@@ -169,19 +142,20 @@ function AppSidebar() {
           <SidebarGroupLabel>Navigation</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {menuItems.map((item) => (
-                <SidebarMenuItem key={item.to}>
+              {menuItems.map(item => {
+                const Icon = workspaceIcon(item)
+                return <SidebarMenuItem key={item.path}>
                   <SidebarMenuButton
-                    render={<Link to={item.to} />}
+                    render={<Link to={item.path} />}
                     onClick={() => setOpenMobile(false)}
-                    tooltip={item.title}
-                    isActive={pathname === item.to || pathname.startsWith(item.to + "/")}
+                    tooltip={item.label}
+                    isActive={pathname === item.path || pathname.startsWith(item.path + "/")}
                   >
-                    <item.icon />
-                    <span>{item.title}</span>
+                    <Icon aria-hidden />
+                    <span>{item.label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-              ))}
+              })}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -231,18 +205,14 @@ function AppSidebar() {
                     </div>
                   </div>
                   <Separator />
-                  <Button
-                    variant="ghost"
-                    className="h-auto w-full justify-start p-2 text-sm font-normal"
-                  >
-                    Profile
-                  </Button>
-                  <Button
+                  {account.role_code === "VENDOR_OWNER" && <Button
+                    render={<Link to="/settings" />}
+                    nativeButton={false}
                     variant="ghost"
                     className="h-auto w-full justify-start p-2 text-sm font-normal"
                   >
                     Settings
-                  </Button>
+                  </Button>}
                   <Separator />
                   {/* Expiry on the user's own clock, from the stored zone. */}
                   {session && (

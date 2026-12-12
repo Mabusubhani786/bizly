@@ -1,0 +1,5 @@
+[
+  { "id": "overview", "label": "Overview", "path": "/platform/overview", "icon": "dashboard", "roles": ["SUPER_ADMIN"] },
+  { "id": "vendors", "label": "Vendors", "path": "/platform/vendors", "icon": "building", "roles": ["SUPER_ADMIN"] },
+  { "id": "plans", "label": "Plans", "path": "/platform/plans", "icon": "layers", "roles": ["SUPER_ADMIN"] }
+]

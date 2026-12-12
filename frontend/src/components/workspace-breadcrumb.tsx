@@ -1,5 +1,6 @@
 import { Fragment } from "react"
 import { Link, useMatches } from "@tanstack/react-router"
+import { vendorPages, workspacePage } from "@/config/menu"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -17,9 +18,11 @@ declare module "@tanstack/react-router" {
 
 export function WorkspaceBreadcrumb() {
   const routes = useMatches({
-    select: matches => matches.flatMap(({ routeId, pathname, staticData }) =>
-      staticData.breadcrumb ? [{ routeId, pathname, label: staticData.breadcrumb }] : []
-    ),
+    select: matches => matches.flatMap(({ routeId, pathname, staticData }) => {
+      const label = staticData.breadcrumb ?? (routeId.endsWith("/workspace/$section")
+        ? workspacePage(vendorPages, pathname)?.label : undefined)
+      return label ? [{ routeId, pathname, label }] : []
+    }),
   })
   const current = routes.at(-1)
   if (!current) return null

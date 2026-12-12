@@ -31,6 +31,9 @@ import pricingRuleController from "@/controllers/pricing-rule.controller.ts";
 import productController from "@/controllers/product.controller.ts";
 import stockLedgerController from "@/controllers/stock-ledger.controller.ts";
 import userController from "@/controllers/user.controller.ts";
+import {
+  workspaceAnalytics, workspaceCashSessions, workspaceDevices, workspaceExceptions, workspaceImports, workspaceLocations,
+} from "@/controllers/workspace.controller.ts";
 
 /**
  * Every route is mounted under this one prefix. Change it here and the whole
@@ -145,6 +148,8 @@ const registerRoutes = async (server: FastifyInstance) => {
     // produce its own 401, so it would work either way — registered here so "who am
     // I" cannot be asked anonymously.
     api.get(route("/auth/me"), authController.me);
+    api.get(route("/locations"), workspaceLocations);
+    api.get(route("/analytics"), workspaceAnalytics);
     api.post(route("/vendor/deletion-requests"), requestVendorDeletion);
     api.post(route("/vendor/device-grants"), issueDeviceLifecycleGrant);
     api.get(route("/vendor/held-uploads"), listHeldReceipts);
@@ -181,6 +186,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     // the PostgreSQL transaction engine. These are declared after `mountRest` on
     // purpose so `/orders/:id` (the CRUD wildcard) cannot shadow them.
     api.post(route("/orders/:id/confirm"), orderController.confirm);
+    api.post(route("/orders/:id/complete"), orderController.complete);
     api.post(route("/orders/:id/payments"), orderController.recordPayment);
     api.post(route("/orders/:id/cancel"), orderController.cancel);
     api.post(route("/orders/:id/returns"), orderController.returnItems);
@@ -188,6 +194,10 @@ const registerRoutes = async (server: FastifyInstance) => {
     // Append-only history. GET only — see mountReadOnly.
     mountReadOnly(api, "/stock_ledger", stockLedgerController);
     mountReadOnly(api, "/audit_events", auditEventController);
+    mountReadOnly(api, "/devices", workspaceDevices);
+    mountReadOnly(api, "/import_batches", workspaceImports);
+    mountReadOnly(api, "/reconciliation_exceptions", workspaceExceptions);
+    mountReadOnly(api, "/cash_sessions", workspaceCashSessions);
 
     // Notifications: list + mark read. POST is refused by the controller — the
     // write comes from whichever action raised the notification, not a client.

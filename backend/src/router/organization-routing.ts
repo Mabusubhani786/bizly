@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { organizationDatabases, withTradingDatabase } from "../../drizzle/index.ts";
+import { getTradingDatabase, organizationDatabases, withTradingDatabase } from "../../drizzle/index.ts";
 import { users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, DatabaseSetupError } from "../db/database-address.ts";
 import { type AuthedRequest } from "../helper/auth.guard.ts";
@@ -9,6 +9,7 @@ import { isObject, isUuid } from "../helper/rest.controller.ts";
 import { formatFailResponse, formatSuccessResponse } from "../helper/response-formatter.ts";
 import { planIsReadOnly } from "../db/vendor-policy.ts";
 import type { TradingDb } from "../db/workflow-connections.ts";
+import { setTenantAccount, tenantRouteAllowed } from "./tenant-access.ts";
 
 type Selection = "sign-in" | "refresh" | "revoke" | "protected";
 
@@ -40,11 +41,25 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
     selection === "refresh" && typeof body.refresh_token === "string" ? verifyJwt(body.refresh_token.trim(), "refresh") :
     selection === "revoke" && typeof body.access_token === "string" ? verifyJwt(body.access_token.trim(), "access") : undefined;
   const fail = (code: number, message: string) => reply.code(code).send({ status: "fail", data: [], message });
+  const execute = async (trading: TradingDb, code?: string, staffLimit?: number) => {
+    if (selection === "protected") {
+      if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
+      const [account] = await trading.select({
+        uuid: users.uuid, role_code: users.role_code, permissions: users.permissions, locations: users.locations,
+        revenue_visible: users.revenue_visible, discount_limit_bps: users.discount_limit_bps,
+        discount_max_minor: users.discount_max_minor,
+      }).from(users).where(and(eq(users.uuid, claims.sub), eq(users.status, "active")));
+      if (!account || !tenantRouteAllowed(request, account)) return fail(403, "Workspace access denied.");
+      setTenantAccount(request, account);
+    }
+    return code ? withTradingDatabase(trading, code, run, staffLimit) : run();
+  };
   if (!organizationDatabases && selection === "sign-in" && body.customer_code !== undefined) {
     return fail(503, "Customer sign-in is unavailable.");
   }
-  if (!organizationDatabases && !claims?.organization_code) return run();
-  if (!organizationDatabases) return fail(401, "Sign in again for this API.");
+  if (!organizationDatabases && !claims?.organization_code && selection !== "protected") return run();
+  if (!organizationDatabases) return claims?.organization_code
+    ? fail(401, "Sign in again for this API.") : execute(getTradingDatabase());
 
   const hints = [body.customer_code, body.organization_code, request.headers["x-organization-code"]]
     .filter((value) => value !== undefined)
@@ -57,26 +72,16 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
 
   try {
     const registry = organizationDatabases;
-    const execute = async (trading: TradingDb, staffLimit?: number) => {
-      if (selection === "protected") {
-        if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
-        const [account] = await trading.select({ role: users.role_code }).from(users).where(and(
-          eq(users.uuid, claims.sub), eq(users.status, "active"),
-        ));
-        if (account?.role !== "VENDOR_OWNER" && account?.role !== "VENDOR_STAFF") return fail(403, "Organization access denied.");
-      }
-      return withTradingDatabase(trading, code, run, staffLimit);
-    };
     if (selection === "protected" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
         request.routeOptions.url !== "/api/v1/vendor/deletion-requests") {
       return await registry.withVendorMutation(code, async ({ expiry, staff }, trading) => {
         if (planIsReadOnly(expiry)) {
           return reply.code(403).send({ ...formatFailResponse({ message: "The subscription expired. This workspace is read-only." }), code: "PLAN_READ_ONLY" });
         }
-        return execute(trading, staff);
+        return execute(trading, code, staff);
       });
     }
-    return await execute(await registry.activeDatabase(code));
+    return await execute(await registry.activeDatabase(code), code);
   } catch (error) {
     if (error instanceof DatabaseSetupError) return fail(403, "Organization is unavailable.");
     request.log.error({ event: "db.organization.unavailable", operation: selection, databaseCode: databaseErrorCode(error) },
