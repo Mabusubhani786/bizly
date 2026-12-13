@@ -7,6 +7,7 @@ import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
 import { business, orders, pricingRules, products, type NamedRef } from "../../drizzle/schema.ts";
+import { locations } from "../../drizzle/workflow-schema.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 import { computeOrderTotals } from "../helper/order-totals.ts";
@@ -72,12 +73,23 @@ class OrderController extends RestController<typeof orders> {
       writeFilter: eq(orders.status, "draft"),
       filter: staffOrderLocation,
       async preSave(values, operation, { request, tx, existing }) {
-        if (operation === "create") values.creator = actorFrom(request);
+        if (operation === "create") {
+          const [profile] = await tx.select({ required: business.setup_required, complete: business.setup_completed })
+            .from(business).where(eq(business.business_key, "business"));
+          if (profile?.required && !profile.complete) throw new RequestError("Complete workspace setup in Settings before starting orders.", 409);
+          values.creator = actorFrom(request);
+        }
         if (values.location !== undefined) values.location = namedRef(values.location);
         const account = tenantAccount(request);
         if (account?.role_code === "VENDOR_STAFF" && values.location &&
             !account.locations.some(location => String(location.id) === String(values.location!.id))) {
           throw new RequestError("Order location is unavailable.", 403);
+        }
+        if (values.location) {
+          const [site] = await tx.select({ uuid: locations.uuid, name: locations.name }).from(locations)
+            .where(and(recordIdentity(locations, String(values.location.id)), eq(locations.is_active, true))).for("share");
+          if (!site) throw new RequestError("Choose an active order location.", 409);
+          values.location = { id: site.uuid, name: site.name };
         }
         if (values.menu != null) values.menu = namedRef(values.menu);
         if (values.currency_code !== undefined) values.currency_code = values.currency_code.toUpperCase();

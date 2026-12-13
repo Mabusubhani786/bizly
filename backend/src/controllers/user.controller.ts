@@ -18,8 +18,8 @@ export default new RestController(users, {
     "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
   present: publicUser,
   async preSave(values, operation, { tx, existing }) {
-    if (operation === "create" && (!values.name || !values.email || !values.password || !values.role_code)) {
-      throw new RequestError("Name, email, password and role are required");
+    if (operation === "create" && (!values.name || !values.email || (!values.password && values.status !== "invited") || !values.role_code)) {
+      throw new RequestError("Name, email and role are required. Active accounts also require a password.");
     }
     if ("name" in values && !values.name?.trim()) throw new RequestError("Name is required");
     if ("user_name" in values) {

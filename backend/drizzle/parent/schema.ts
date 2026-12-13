@@ -52,6 +52,8 @@ export type OrganizationDetails = {
   timezone: string;
   currency_code: string;
   currency_exponent: number;
+  initial_sites?: string[];
+  setup_required?: boolean;
   business_description?: string | null;
   business_type?: string | null;
   business_type_label?: string | null;
@@ -188,6 +190,8 @@ export const platformSessions = pgTable("platform_session", {
   expires_at: timestamp({ withTimezone: true }).notNull(),
   revoked_at: timestamp({ withTimezone: true }),
   ...auditFields(),
+  refresh_token_hash: varchar({ length: 64 }).unique(),
+  refresh_expires_at: timestamp({ withTimezone: true }),
 }, (t) => [index("platform_sessions_expires_idx").on(t.expires_at)]).enableRLS();
 
 export const platformJobs = pgTable("platform_job", {

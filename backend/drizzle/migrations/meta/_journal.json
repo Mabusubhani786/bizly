@@ -85,6 +85,20 @@
       "when": 1797139933157,
       "tag": "0011_receipt_delivery_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797145388770,
+      "tag": "0012_vendor_setup_gate",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797145431497,
+      "tag": "0013_menu_publication_currency",
+      "breakpoints": true
     }
   ]
 }

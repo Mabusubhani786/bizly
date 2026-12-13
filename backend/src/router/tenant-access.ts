@@ -24,6 +24,7 @@ export function tenantRouteAllowed(request: FastifyRequest, account: TenantAccou
   const path = request.routeOptions.url?.replace(/^\/api\/v1/, "");
   const read = request.method === "GET" || request.method === "HEAD";
   if (path === "/auth/me") return read;
+  if (path === "/auth/change-password") return request.method === "POST";
   if (path === "/users/:id") {
     return read && (request.params as { id?: string }).id === account.uuid;
   }

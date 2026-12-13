@@ -7,6 +7,7 @@ import { postCashMovement } from "./sync-cash.ts";
 import { boolean, int, list, object, text, uuid } from "./sync-input.ts";
 import { applyStock, flagReceipt, ReceiptIssue, type Receipt } from "./sync-stock.ts";
 import type { TradingTransaction } from "./workflow-connections.ts";
+import { queueTradingNotice } from "./workflow-delivery.ts";
 
 type User = typeof users.$inferSelect;
 type Order = typeof orders.$inferSelect;
@@ -65,6 +66,9 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
   if (!location) throw new ReceiptIssue("invalid_location", "Location is unavailable.");
   const [settings] = await tx.select().from(business).where(eq(business.uuid, location.business_id));
   if (!settings) throw new ReceiptIssue("invalid_settings", "Trading settings are unavailable.");
+  if (settings.setup_required && !settings.setup_completed) {
+    throw new ReceiptIssue("setup_incomplete", "Complete workspace setup before recording sales.");
+  }
   const currency = text(data.currencyCode, "currency code", 3);
   if (!/^[A-Z]{3}$/.test(currency)) throw new ReceiptIssue("invalid_currency", "Currency code must use three letters.");
   const currencyExponent = int(data.currencyExponent, "currency exponent", 0, 4);
@@ -285,6 +289,9 @@ async function applyReversal(tx: TradingTransaction, receipt: Receipt, order: Or
     status: cancel ? "cancelled" : [...remaining.values()].every((remaining) => remaining === 0) ? "fully_returned" : "partially_returned",
     refund_pending: order.refund_pending || (!settled && refund > 0), updated_by: receipt.user_id,
   }).where(eq(orders.uuid, order.uuid));
+  const reference = { kind: "order", id: order.uuid };
+  if (cancel && user.role_code === "VENDOR_STAFF") await queueTradingNotice(tx, "staff_cancellation", receipt.uuid, reference);
+  if (!settled && refund > 0) await queueTradingNotice(tx, "refund_due", receipt.uuid, reference);
   await projectSale(tx, receipt, order, settings.timezone, { kind: cancel ? "cancel" : "return", amount: reversed });
 }
 

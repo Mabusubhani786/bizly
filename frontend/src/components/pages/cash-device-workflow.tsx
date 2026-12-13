@@ -1,0 +1,232 @@
+import { useEffect, useRef, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Drawer } from "@/components/ui/drawer"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
+import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, listWorkspaceRecords, registerCashDevice } from "@/lib/api"
+import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
+import { readSession } from "@/lib/session"
+
+type Binding = { device: string; vendor?: string; deadline?: string }
+type DrawerSession = { key: string; reference: string; name: string; closed: boolean }
+type Panel = "register" | "open" | "move" | "close"
+type DeviceDb = Awaited<ReturnType<typeof openDeviceDatabase>>
+
+function readBinding(key: string): Binding | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "null") as Binding | null
+    return typeof value?.device === "string" ? value : undefined
+  } catch { return undefined }
+}
+
+export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: number) => number) => void }) {
+  const session = readSession()
+  const storageKey = `bizly:cash-device:${session?.customer_code ?? ""}:${session?.user_uuid ?? ""}`
+  const [binding, setBinding] = useState(() => readBinding(storageKey))
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [sites, setSites] = useState<{ uuid: string; name: string; is_active: boolean }[]>([])
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState("")
+  const [outbox, setOutbox] = useState({ waiting: 0, held: 0 })
+  const [drawers, setDrawers] = useState<DrawerSession[]>([])
+  const [mode, setMode] = useState("Checking device")
+  const db = useRef<DeviceDb | undefined>(undefined)
+
+  async function run(work: () => Promise<void>) {
+    setBusy(true)
+    setProblem("")
+    try { await work() }
+    catch (error) { setProblem(error instanceof Error ? error.message : "The device request failed.") }
+    finally { setBusy(false) }
+  }
+
+  function remember(next: Binding) {
+    localStorage.setItem(storageKey, JSON.stringify(next))
+    setBinding(next)
+  }
+
+  useEffect(() => {
+    if (panel !== "register") return
+    const abort = new AbortController()
+    void listWorkspaceRecords<{ uuid: string; name: string; is_active: boolean }>("/locations", abort.signal)
+      .then(response => setSites(response.data.filter(site => site.is_active)))
+      .catch(error => { if (!abort.signal.aborted) setProblem(String(error.message ?? error)) })
+    return () => abort.abort()
+  }, [panel])
+
+  useEffect(() => {
+    if (!binding?.vendor || !binding.deadline) return
+    let stopped = false
+    let syncing = false
+    let store: DeviceDb | undefined
+    let grant: string | undefined
+    let acknowledgedSnapshot: string | undefined
+    const local = openDeviceDatabase(binding.vendor, binding.device)
+    let previousCount: number | undefined
+    async function sync() {
+      if (stopped || syncing) return
+      syncing = true
+      try {
+        store = await local
+        if (stopped) return
+        db.current = store
+        if (navigator.onLine) {
+          grant ??= (await getDeviceGrant(binding!.device)).device_grant
+          const state = await flushDeviceQueue(store, grant)
+          if (!stopped) setMode(state === "active" ? "Online" : state === "read_only" ? "Read-only" : "Device unavailable")
+          if (state === "purged") return
+          if (state === "active" && !stopped) {
+            const snapshot = await getDeviceSnapshot(binding!.device)
+            if (!stopped && snapshot.uuid !== acknowledgedSnapshot) {
+              await store.storeSnapshot(snapshot)
+              await acknowledgeDeviceSnapshot(binding!.device, snapshot.uuid)
+              acknowledgedSnapshot = snapshot.uuid
+            }
+          }
+        } else if (!stopped) setMode(Date.parse(binding!.deadline!) > Date.now() ? "Offline" : "Approval expired")
+      } catch (error) {
+        grant = undefined
+        if (!stopped) setMode(navigator.onLine && error instanceof Error && "status" in error ? "Needs attention" : "Offline")
+      } finally {
+        syncing = false
+        if (!stopped && store) {
+          try {
+            const [pending, sessions] = await Promise.all([store.waiting(2000), store.projections<DrawerSession>("cash:")])
+            if (!stopped) {
+              const held = pending.filter(record => record.status === "needs_attention").length
+              if (previousCount !== undefined && previousCount !== pending.length) refresh(current => current + 1)
+              previousCount = pending.length
+              setOutbox({ waiting: pending.length - held, held })
+              setDrawers(sessions)
+            }
+          } catch { /* The local database may have been cleared after purge. */ }
+        }
+      }
+    }
+    void sync()
+    window.addEventListener("online", sync)
+    window.addEventListener("bizly-cash-saved", sync)
+    const timer = window.setInterval(sync, 15000)
+    return () => {
+      stopped = true
+      window.removeEventListener("online", sync)
+      window.removeEventListener("bizly-cash-saved", sync)
+      window.clearInterval(timer)
+      db.current = undefined
+      void local.then(store => store.close()).catch(() => {})
+    }
+  }, [binding, refresh])
+
+  function prepare() {
+    if (!binding) return
+    void run(async () => {
+      const snapshot = await getDeviceSnapshot(binding.device)
+      const grant = await getDeviceGrant(binding.device)
+      const store = await openDeviceDatabase(grant.vendor_uuid, binding.device)
+      try {
+        await store.storeSnapshot(snapshot)
+        await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
+        remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until })
+      } finally { store.close() }
+    })
+  }
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const values = new FormData(event.currentTarget)
+    void run(async () => {
+      if (panel === "register") {
+        const device = await registerCashDevice(String(values.get("name") ?? ""), String(values.get("location") ?? ""))
+        remember({ device: device.uuid })
+      } else {
+        if (!db.current || !binding?.deadline || Date.parse(binding.deadline) <= Date.now()) {
+          throw new Error("Connect and prepare this approved device before recording cash.")
+        }
+        const amount = Number(values.get("amount"))
+        if (!Number.isSafeInteger(amount) || amount < (panel === "move" ? 1 : 0)) throw new Error("Enter a valid amount in minor units.")
+        const reference = crypto.randomUUID()
+        const selected = drawers.find(drawer => drawer.reference === values.get("session") && !drawer.closed)
+        const name = String(values.get("drawer") ?? "").trim()
+        const active = panel === "open" ? { key: "cash:" + reference, reference, name, closed: false } : selected
+        if (!active || (panel === "open" && (!name || drawers.some(drawer => !drawer.closed && drawer.name === name)))) {
+          throw new Error("Choose a valid drawer without an open session.")
+        }
+        const note = String(values.get("note") ?? "").trim()
+        let kind: DeviceEvent["kind"]
+        let payload: DeviceEvent["payload"]
+        if (panel === "open") {
+          kind = "cash_open"
+          payload = { drawer: active.name, openingMinor: amount }
+        } else if (panel === "move") {
+          kind = "cash_movement"
+          payload = { session: active.reference, direction: values.get("direction"), amountMinor: amount, reason: note }
+        } else {
+          kind = "cash_close"
+          payload = { session: active.reference, countedMinor: amount, ...(note ? { note } : {}) }
+        }
+        await db.current.save({ reference, kind, payload, occurredAt: new Date().toISOString() },
+          [{ key: active.key, value: { ...active, closed: panel === "close" } }])
+        const next = { ...active, closed: panel === "close" }
+        setDrawers(current => [...current.filter(drawer => drawer.key !== active.key), next])
+        setOutbox(current => ({ ...current, waiting: current.waiting + 1 }))
+        window.dispatchEvent(new Event("bizly-cash-saved"))
+      }
+      setPanel(null)
+    })
+  }
+
+  const ready = !!binding?.deadline && ["Online", "Offline"].includes(mode)
+  const openDrawers = drawers.filter(drawer => !drawer.closed)
+  const label = panel === "register" ? "Register this browser" : panel === "open" ? "Open cash drawer"
+    : panel === "move" ? "Record cash movement" : "Close cash drawer"
+  return <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => { if (!open && !busy) setPanel(null) }}>
+    <Card><CardContent className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Unregistered"}</Badge>
+        {!!binding?.deadline && <span className="text-sm">{outbox.waiting} waiting · {outbox.held} need attention</span>}
+        {!binding && <Button size="sm" variant="outline" onClick={() => { setProblem(""); setPanel("register") }}>Register this browser</Button>}
+        {binding && !ready && <Button size="sm" variant="outline" disabled={busy} onClick={prepare}>Prepare approved device</Button>}
+        {ready && <>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setProblem(""); setPanel("open") }}>Open drawer</Button>
+          <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("move") }}>Cash in or out</Button>
+          <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("close") }}>Close drawer</Button>
+        </>}
+      </div>
+      {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
+    </CardContent></Card>
+    {panel && <WorkspaceDrawer title={label} description="Use this device and assigned location." busy={busy}
+      actions={<Button type="submit" form="cash-device-form" disabled={busy}>Save</Button>}>
+      <form id="cash-device-form" onSubmit={submit} className="space-y-3">
+        {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
+        {panel === "register" ? <>
+          <Field><FieldLabel htmlFor="cash-device-name">Device name</FieldLabel><Input id="cash-device-name" name="name" required maxLength={200} /></Field>
+          <Field><FieldLabel htmlFor="cash-device-site">Location</FieldLabel>
+            <NativeSelect id="cash-device-site" name="location" required className="w-full">
+              {sites.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
+            </NativeSelect></Field>
+        </> : <>
+          {panel === "open" ? <Field><FieldLabel htmlFor="cash-drawer-name">Drawer name</FieldLabel>
+            <Input id="cash-drawer-name" name="drawer" required maxLength={64} /></Field>
+            : <Field><FieldLabel htmlFor="cash-session-reference">Drawer</FieldLabel>
+              <NativeSelect id="cash-session-reference" name="session" required className="w-full">
+                {openDrawers.map(drawer => <NativeSelectOption key={drawer.reference} value={drawer.reference}>{drawer.name}</NativeSelectOption>)}
+              </NativeSelect></Field>}
+          {panel === "move" && <Field><FieldLabel htmlFor="cash-direction">Direction</FieldLabel>
+            <NativeSelect id="cash-direction" name="direction" required className="w-full">
+              <NativeSelectOption value="in">Cash in</NativeSelectOption><NativeSelectOption value="out">Cash out</NativeSelectOption>
+            </NativeSelect></Field>}
+          <Field><FieldLabel htmlFor="cash-device-amount">
+            {panel === "open" ? "Opening float" : panel === "close" ? "Counted cash" : "Amount"} in minor units
+          </FieldLabel><Input id="cash-device-amount" name="amount" type="number" min={panel === "move" ? 1 : 0} step={1} required /></Field>
+          {panel !== "open" && <Field><FieldLabel htmlFor="cash-device-note">{panel === "move" ? "Reason" : "Closing note"}</FieldLabel>
+            <Input id="cash-device-note" name="note" required={panel === "move"} maxLength={500} /></Field>}
+        </>}
+      </form>
+    </WorkspaceDrawer>}
+  </Drawer>
+}

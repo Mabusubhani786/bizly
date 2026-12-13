@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import countryToCurrency, { type Countries } from "country-to-currency";
 import { and, eq } from "drizzle-orm";
 import { currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
 import { vendorDeletionRequests, vendors } from "../../drizzle/parent/schema.ts";
@@ -72,18 +73,31 @@ function vendorInput(value: Record<string, unknown>): VendorInput {
   const email = text(value.owner_email, "Owner email", 320).toLowerCase();
   const phone = text(value.owner_phone, "Owner phone", 32);
   const country = text(value.country, "country", 2).toUpperCase();
-  const currency = text(value.currency_code, "currency", 3).toUpperCase();
+  const currency = countryToCurrency[country as Countries];
   const timezone = text(value.timezone, "time zone", 64);
+  const initialSites = value.initial_sites === undefined ? [] : value.initial_sites;
+  if (!Array.isArray(initialSites) || initialSites.length > 100 ||
+      initialSites.some(site => typeof site !== "string" || !site.trim() || site.trim().length > 200)) {
+    throw new RequestError("Enter valid initial site names.");
+  }
+  const siteNames = initialSites.map(site => (site as string).trim());
+  if (new Set(siteNames.map(site => site.toLocaleLowerCase("en"))).size !== siteNames.length) {
+    throw new RequestError("Initial site names must be distinct.");
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\+?[\d ()-]{7,32}$/.test(phone) ||
-      phone.replace(/\D/g, "").length < 7 || !/^[A-Z]{2}$/.test(country) || !/^[A-Z]{3}$/.test(currency)) {
+      phone.replace(/\D/g, "").length < 7 || !/^[A-Z]{2}$/.test(country) || !currency) {
     throw new RequestError("Check the Owner contact, country, and currency.");
+  }
+  if (value.currency_code !== undefined && text(value.currency_code, "currency", 3).toUpperCase() !== currency) {
+    throw new RequestError("Use the default currency for the selected country.");
   }
   const currencyExponent = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
   try { new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { throw new RequestError("Invalid time zone."); }
   return {
     business_name: text(value.business_name, "business name", 200), owner_name: text(value.owner_name, "Owner name", 200),
     owner_email: email, owner_phone: phone, plan_id: integer(value.plan_id, "plan", 1),
-    organization_details: { country, timezone, currency_code: currency, currency_exponent: currencyExponent,
+    organization_details: { country, timezone, currency_code: currency, currency_exponent: currencyExponent, setup_required: true,
+      ...(siteNames.length ? { initial_sites: siteNames } : {}),
       ...parseVendorProfile(value) },
   };
 }
@@ -123,6 +137,11 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
     platform.addHook("preHandler", requirePlatformAdmin);
     platform.get("/auth/me", platformMe);
     platform.post("/auth/sign-out", platformSignOut);
+    platform.get("/countries", api(() => {
+      const names = new Intl.DisplayNames(["en"], { type: "region" });
+      return { countries: Object.entries(countryToCurrency).map(([code, currency]) => ({ code, currency, name: names.of(code) ?? code }))
+        .sort((left, right) => left.name.localeCompare(right.name, "en")) };
+    }));
     platform.get("/overview", api(async db => ({ ...await getPlatformOverview(db), api_health: apiHealth() })));
     platform.get("/vendors", api((db, request) => {
       const query = isObject(request.query) ? request.query : {};

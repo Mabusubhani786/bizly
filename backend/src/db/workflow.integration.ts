@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import fastify from "fastify";
+import ExcelJS from "exceljs";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { business, categories, products, orders, users } from "../../drizzle/schema.ts";
+import { business, categories, notifications, products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
-import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
+import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, readDeviceSnapshot, refreshDeviceSnapshots, registerDevice } from "./device-setup.ts";
 import { cashReview } from "./sync-cash.ts";
 import { findVendorReceipt } from "./receipt-lookup.ts";
-import { deliverInboxNotifications, publishReceiptUpdates } from "./workflow-delivery.ts";
+import { deliverAccountLinks, deliverInboxNotifications, publishReceiptUpdates } from "./workflow-delivery.ts";
 import { ClusterConnections } from "./database-address.ts";
 import { connectOrganizationDatabases } from "./organization-connections.ts";
 import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
@@ -273,6 +274,67 @@ try {
     assert.deepEqual(publicMenu.json().data, [{ name: "Public menu fixture", description: null, price_minor: 400, image_url: null }]);
     assert.equal((await api.inject({ method: "DELETE", url: menuPath + "/publication", headers })).statusCode, 200);
     assert.equal((await api.inject(publicLink.public_path)).statusCode, 404);
+    const submitFile = (filename: string, entity: string, file: Buffer) => api.inject({
+      method: "POST", url: "/api/v1/import_batches", headers,
+      payload: { filename, entity, content: file.toString("base64") },
+    });
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Categories");
+    sheet.addRow(["name", "active"]);
+    sheet.addRow(["Imported snacks", "true"]);
+    sheet.addRow(["Broken category", "maybe"]);
+    const workbookFile = Buffer.from(await workbook.xlsx.writeBuffer());
+    const result = await submitFile("categories.xlsx", "categories", workbookFile);
+    assert.equal(result.statusCode, 201, result.body);
+    const [batch] = result.json().data;
+    assert.deepEqual([batch.total, batch.failed], [2, 1]);
+    assert.equal(batch.rows[1].error, "Invalid active.");
+    const report = await api.inject({ url: `/api/v1/import_batches/${batch.uuid}/rows`, headers });
+    assert.equal(report.json().data.length, 2);
+    assert.equal((await submitFile("categories.xlsx", "categories", workbookFile)).json().data[0].uuid, batch.uuid);
+    const invalid = await submitFile("categories.csv", "categories", Buffer.from("description\nInvalid header\n"));
+    assert.equal(invalid.statusCode, 400, invalid.body);
+    const catalogImport = await submitFile("products.csv", "products",
+      Buffer.from('name,price,sku,category\n"Snack, salted",12.34,IMPORT-SNACK,Imported snacks\nToo precise,12.345,IMPORT-BAD,Imported snacks\n'));
+    assert.equal(catalogImport.statusCode, 201, catalogImport.body);
+    assert.equal(catalogImport.json().data[0].failed, 1);
+    const imported = await api.inject({ url: "/api/v1/products?q=IMPORT-SNACK", headers });
+    assert.equal(imported.json().data[0].price_minor, 1234);
+
+    const invitedEmail = "invited-workflow@example.test";
+    const invitedStaff = await api.inject({ method: "POST", url: "/api/v1/users", headers,
+      payload: { name: "Invited staff", email: invitedEmail, user_name: "invited_workflow", role_code: "VENDOR_STAFF",
+        status: "invited", locations: [{ id: existingSite.uuid, name: existingSite.name }] } });
+    assert.equal(invitedStaff.statusCode, 201, invitedStaff.body);
+    const invitedUuid = invitedStaff.json().data[0].uuid;
+    assert.equal((await api.inject({ method: "POST", url: `/api/v1/users/${invitedUuid}/invite`, headers })).statusCode, 200);
+    const accountLinks: string[] = [];
+    const deliverLinks = () => withVendorDatabase(db, vendor.uuid, credentials, tenant =>
+      deliverAccountLinks(tenant, new Date(), "https://example.test", async mail => {
+        assert.equal(mail.to, invitedEmail);
+        accountLinks.push(mail.text.match(/https:\/\/\S+/)![0]);
+      }));
+    await deliverLinks();
+    const finish = (path: string, link: string, password: string, customer_code = vendor.organization_code) =>
+      api.inject({ method: "POST", url: "/api/v1/auth/" + path,
+        payload: { customer_code, token: new URL(link).hash.slice(1), password } });
+    const accepted = await finish("activate-staff", accountLinks[0]!, "LocalInviteFixture!26");
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal((await finish("activate-staff", accountLinks[0]!, "LocalInviteFixture!26")).statusCode, 400);
+    const staffLogin = await api.inject({ method: "POST", url: "/api/v1/auth/sign-in",
+      payload: { customer_code: vendor.organization_code, email: invitedEmail, password: "LocalInviteFixture!26" } });
+    assert.equal(staffLogin.statusCode, 200, staffLogin.body);
+    const [invitedSession] = staffLogin.json().data;
+    const requestReset = (email: string) => api.inject({ method: "POST", url: "/api/v1/auth/password-reset/request",
+      payload: { customer_code: vendor.organization_code, email } });
+    assert.deepEqual((await requestReset(invitedEmail)).json(), (await requestReset("unknown@example.test")).json());
+    await deliverLinks();
+    assert.equal((await finish("password-reset/confirm", accountLinks[1]!, "LocalResetFixture!26", bravo.organization_code)).statusCode, 400);
+    const reset = await finish("password-reset/confirm", accountLinks[1]!, "LocalResetFixture!26");
+    assert.equal(reset.statusCode, 200, reset.body);
+    assert.equal((await api.inject({ url: "/api/v1/products", headers: {
+      authorization: `Bearer ${invitedSession.access_token}`,
+    } })).statusCode, 401);
     const [alphaProfile, bravoProfile] = await Promise.all([
       profile(alphaSession.access_token), profile(bravoSession.access_token),
     ]);
@@ -368,9 +430,18 @@ try {
     await approveDevice(tenant, owner.uuid, b.uuid, [staff.uuid], until);
     const snapshot = await createWorkspaceSnapshot(tenant, owner.uuid, location.uuid);
     assert.deepEqual((snapshot.payload.settings as { payment_methods: string[] }).payment_methods, ["Cash", "UPI", "Card"]);
+    await refreshDeviceSnapshots(tenant);
+    assert.equal((await readDeviceSnapshot(tenant, a.uuid, owner.uuid))?.uuid, snapshot.uuid);
+    const [newProduct] = await tenant.insert(products).values({ name: "Snapshot fixture", price_minor: 250 }).returning();
+    await Promise.all([refreshDeviceSnapshots(tenant), refreshDeviceSnapshots(tenant)]);
+    const updated = await readDeviceSnapshot(tenant, a.uuid, owner.uuid);
+    assert.ok(updated?.payload.products && newProduct);
+    assert.equal(updated.version, snapshot.version + 1);
+    assert.ok((updated.payload.products as { uuid: string }[]).some(entry => entry.uuid === newProduct.uuid));
     await assert.rejects(confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, randomUUID()), /current snapshot/);
-    await confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, snapshot.uuid);
-    await confirmDeviceSnapshot(tenant, b.uuid, staff.uuid, snapshot.uuid);
+    await assert.rejects(confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, snapshot.uuid), /current snapshot/);
+    await confirmDeviceSnapshot(tenant, a.uuid, owner.uuid, updated.uuid);
+    await confirmDeviceSnapshot(tenant, b.uuid, staff.uuid, updated.uuid);
     return [a, b];
   });
 
@@ -537,6 +608,9 @@ try {
     const delivered = await deliverInboxNotifications(tenant, deliveryTime);
     assert.ok(delivered > 0);
     assert.equal(await deliverInboxNotifications(tenant, deliveryTime), 0);
+    const inbox = await tenant.select().from(notifications).where(eq(notifications.user_id, owner.uuid));
+    assert.equal(inbox.filter(notice => notice.type === "stock_shortage").length, 2);
+    assert.ok(inbox.some(notice => notice.type === "refund_due" && notice.ref?.id === ownerPaid.orderUuid));
     const [failedEmail] = await tenant.insert(notificationOutbox).values({
       recipient_id: owner.uuid, event_key: "test.failed-mail", channel: "email", payload: {},
       attempts: 3, failed_at: new Date(), last_error_code: "ETIMEDOUT",

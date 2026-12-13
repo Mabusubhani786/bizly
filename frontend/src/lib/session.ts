@@ -8,7 +8,8 @@ const legacyUserId = "user_id"
 const platformAudience = "bizly-platform"
 
 const platformFields = [
-  "decode_token", "user_data", "user_uuid", "logged_in_at", "access_expires_in", "access_expires_at", "access_token",
+  "refresh_token", "refresh_expires_at", "decode_token", "user_data", "user_uuid", "logged_in_at",
+  "access_expires_in", "access_expires_at", "access_token",
 ] as const
 
 const vendorFields = [
@@ -69,7 +70,7 @@ export interface Session extends AccessSession<User> {
   time_zone: string
 }
 
-export type PlatformSession = AccessSession<PlatformUser>
+export type PlatformSession = AccessSession<PlatformUser> & { refresh_token?: string; refresh_expires_at?: number }
 
 const record = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -247,10 +248,15 @@ export const clearSession = (): void => {
   clearLegacyVendorStorage()
 }
 
-export const buildPlatformSession = (token: unknown, loggedInAt?: unknown): PlatformSession | null => {
+export const buildPlatformSession = (token: unknown, loggedInAt?: unknown, refreshToken?: unknown): PlatformSession | null => {
   const session = buildAccessSession<PlatformUser>(token, platformAudience, loggedInAt)
-  return session && session.access_expires_at > Date.now() &&
-    session.decode_token.organization_code === undefined && session.user_data.role_code === "SUPER_ADMIN" ? session : null
+  if (!session || session.decode_token.organization_code !== undefined || session.user_data.role_code !== "SUPER_ADMIN") return null
+  const refresh = typeof refreshToken === "string" ? decodeClaims(refreshToken) : null
+  if (refresh && refresh.type === "refresh" && refresh.aud === platformAudience && refresh.sub === session.user_uuid &&
+      validTimestamp(refresh.exp) && refresh.exp * 1000 > Date.now()) {
+    return { ...session, refresh_token: String(refreshToken), refresh_expires_at: refresh.exp * 1000 }
+  }
+  return session.access_expires_at > Date.now() ? session : null
 }
 
 const clearLegacyPlatformStorage = () => {
@@ -278,7 +284,7 @@ export const readPlatformSession = (): PlatformSession | null => {
     sessionStorage.getItem(legacyPlatformTokenKey)
   const loggedInAt = readField("platform", "logged_in_at") ??
     sessionStorage.getItem(legacyPlatformPrefix + "logged_in_at") ?? legacy?.logged_in_at
-  const session = buildPlatformSession(token, loggedInAt)
+  const session = buildPlatformSession(token, loggedInAt, readField("platform", "refresh_token"))
   if (!session) clearPlatformSession()
   else if (!accessToken) savePlatformSession(session)
   return syncAccessMetadata("platform", session)

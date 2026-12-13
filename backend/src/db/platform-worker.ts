@@ -19,10 +19,11 @@ import { lockVendorMutation } from "./vendor-policy.ts";
 import { provisionVendor } from "./tenant-provisioning.ts";
 import { decryptVendorPassword, encryptVendorPassword, storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
 import { issueOwnerActivation } from "./vendor-lifecycle.ts";
+import { refreshDeviceSnapshots } from "./device-setup.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { eraseVendorImages } from "./vendor-images.ts";
 import { acknowledgeVendorProfile, pendingVendorProfile, publishVendorProfile, publishVendorSites } from "./vendor-profile.ts";
-import { deliverInboxNotifications, publishReceiptUpdates, supabaseReceiptBroadcast, type ReceiptBroadcast } from "./workflow-delivery.ts";
+import { deliverAccountLinks, deliverInboxNotifications, publishReceiptUpdates, supabaseReceiptBroadcast, type ReceiptBroadcast } from "./workflow-delivery.ts";
 
 const day = 86400000;
 type Job = typeof platformJobs.$inferSelect;
@@ -238,7 +239,9 @@ async function sampleTrading(worker: Worker, now: Date) {
       });
       if (token) await acknowledgeVendorProfile(trading, token);
       if (vendor.status === "active") {
+        await refreshDeviceSnapshots(trading);
         await deliverInboxNotifications(trading, now);
+        await deliverAccountLinks(trading, now, worker.frontendOrigin, worker.sendMail);
         if (worker.broadcast) await publishReceiptUpdates(trading, uuid, worker.broadcast, now);
       }
       return vendor.status === "active" ? {

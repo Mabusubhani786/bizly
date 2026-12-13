@@ -8,6 +8,7 @@ export interface TokenPayload {
   user_name?: string;
   aud?: "bizly-platform";
   organization_code?: string;
+  sid?: string;
   user_data?: Record<string, unknown>;
   type: "access" | "refresh";
   iat: number;
@@ -154,7 +155,7 @@ const generateToken = (
   };
 };
 
-type TokenIdentity = Pick<TokenPayload, "sub" | "email" | "user_name" | "organization_code">;
+type TokenIdentity = Pick<TokenPayload, "sub" | "email" | "user_name" | "organization_code" | "sid">;
 
 export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, "aud" | "user_data">): GeneratedToken => {
   // JWT holders can read user_data, so remove credentials before signing.
@@ -163,7 +164,7 @@ export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, 
   // exactOptionalPropertyTypes is on, so omit the key rather than set undefined.
   const base = { sub: payload.sub, email: payload.email,
     ...(payload.user_name ? { user_name: payload.user_name } : {}),
-    ...(payload.aud ? { aud: payload.aud } : {}),
+    ...(payload.aud ? { aud: payload.aud } : {}), ...(payload.sid ? { sid: payload.sid } : {}),
     ...(payload.organization_code ? { organization_code: payload.organization_code } : {}) };
   const hasUserData = Object.keys(safeUserData).length > 0;
 
@@ -173,4 +174,4 @@ export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, 
   );
 };
 
-export const generateRefreshToken = (payload: TokenIdentity): GeneratedToken => generateToken(payload, "refresh");
+export const generateRefreshToken = (payload: TokenIdentity & Pick<TokenPayload, "aud">): GeneratedToken => generateToken(payload, "refresh");

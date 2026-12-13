@@ -7,13 +7,14 @@ import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import {
   ApiError, getHeldVendorUploads, readVendorImages, readVendorImageTargets, readVendorImageUrl, readVendorProfile,
-  requestVendorDeletion, retryVendorUpload, updateVendorProfile, uploadVendorImage,
+  listWorkspaceRecords, requestVendorDeletion, retryVendorUpload, saveWorkspaceRecord, updateVendorProfile, uploadVendorImage,
 } from "@/lib/api"
 import type { VendorImageTargets, VendorProfile } from "@/lib/platform-types"
 import { vendorProfilePayload } from "@/lib/vendor-media"
@@ -25,8 +26,9 @@ export const Route = createFileRoute("/__mainLayout/settings/")({
 
 function Settings() {
   const owner = readSession()?.user_data.role_code === "VENDOR_OWNER"
-  const [panel, setPanel] = useState<"profile" | "images" | "uploads" | "deletion" | null>(null)
+  const [panel, setPanel] = useState<"profile" | "images" | "uploads" | "deletion" | "setup" | null>(null)
   const [profile, setProfile] = useState<VendorProfile | null>(null)
+  const [templates, setTemplates] = useState<{ code: string; version: number; defaults: { label: string; categories: string[] } }[]>([])
   const [targets, setTargets] = useState<VendorImageTargets>()
   const [uploads, setUploads] = useState<Awaited<ReturnType<typeof getHeldVendorUploads>>["receipts"] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,6 +87,15 @@ function Settings() {
         }}>
           {!panel && message && <p role="status">{message}</p>}
           <Card className="w-full max-w-xl">
+            <CardHeader><CardTitle><h2>Workspace setup</h2></CardTitle></CardHeader>
+            <CardContent>
+              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+                setPanel("setup")
+                void run(async () => setTemplates((await listWorkspaceRecords<typeof templates[number]>("/vendor/templates")).data))
+              }}>Review setup</DrawerTrigger>
+            </CardContent>
+          </Card>
+          <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Business profile</h2></CardTitle></CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
@@ -121,12 +132,14 @@ function Settings() {
           </Card>
           {panel && (
             <WorkspaceDrawer
-              title={{ profile: "Business profile", images: "Vendor images", uploads: "Held uploads", deletion: "Request account deletion" }[panel]}
+              title={{ profile: "Business profile", images: "Vendor images", uploads: "Held uploads", deletion: "Request account deletion",
+                setup: "Workspace setup" }[panel]}
               description={{
                 profile: "Update your business description, type, and logo.",
                 images: "Upload or preview images for this vendor.",
                 uploads: "Review uploads that need owner action.",
                 deletion: "Submit a reason for the platform administrator to review.",
+                setup: "Review the profile and default location. Add starter categories if needed.",
               }[panel]}
               busy={busy}
               closeLabel={panel === "deletion" ? "Cancel" : "Close"}
@@ -135,7 +148,29 @@ function Settings() {
               <div className="flex flex-col gap-3">
                 {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
                 {message && <p role="status">{message}</p>}
-                {panel === "profile" ? profile ? (
+                {panel === "setup" ? <>
+                  <Link to="/workspace/$section" params={{ section: "locations" }} className="underline">Review locations</Link>
+                  {!!templates.length && <form className="space-y-3" onSubmit={event => {
+                    event.preventDefault()
+                    const code = String(new FormData(event.currentTarget).get("template") ?? "")
+                    void run(async () => {
+                      const applied = await saveWorkspaceRecord("/vendor/templates/" + encodeURIComponent(code) + "/apply", "POST")
+                      setMessage(String(applied.categories_added) + " starter categories added.")
+                    })
+                  }}>
+                    <Field><FieldLabel htmlFor="vendor-template">Starter template</FieldLabel>
+                      <NativeSelect id="vendor-template" name="template" className="w-full" required>
+                        {templates.map(template => <NativeSelectOption key={template.code} value={template.code}>
+                          {template.defaults.label}
+                        </NativeSelectOption>)}
+                      </NativeSelect></Field>
+                    <Button type="submit" variant="outline" disabled={busy}>Add starter categories</Button>
+                  </form>}
+                  <Button disabled={busy} onClick={() => void run(async () => {
+                    await saveWorkspaceRecord("/vendor/setup/complete", "POST")
+                    setMessage("Workspace is ready for orders.")
+                  })}>Complete setup</Button>
+                </> : panel === "profile" ? profile ? (
                   <form id="vendor-profile-form" onSubmit={submitProfile}>
                     <FieldGroup>
                       <VendorProfileFields key={profile.logo_url ?? ""} profile={profile} />

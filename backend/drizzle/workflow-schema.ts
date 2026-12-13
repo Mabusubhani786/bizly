@@ -296,6 +296,8 @@ export const menuPublications = pgTable("menu_publication", {
   items: jsonb().$type<{ name: string; description: string | null; price_minor: number; image_url: string | null }[]>().notNull(),
   revoked_at: time(),
   ...auditFields(),
+  currency_code: varchar({ length: 3 }),
+  currency_exponent: integer(),
 }, (t) => [
   uniqueIndex("menu_publications_one_active").on(t.menu_id).where(sql`${t.revoked_at} is null`),
   check("menu_publications_items_check", sql`jsonb_typeof(${t.items}) = 'array'`),

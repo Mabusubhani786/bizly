@@ -18,8 +18,9 @@ import {
 import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, vendorCredentialKey } from "./vendor-credentials.ts";
 import { applyColumnLayout } from "./column-layout.ts";
 import { vendorProfile, withoutVendorProfile } from "./vendor-profile.ts";
+import { starterVendorTemplates } from "./vendor-templates.ts";
 
-const { platformAdmins, platformSite, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials } = parentSchema;
+const { platformAdmins, platformSite, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials, vendorTemplates } = parentSchema;
 type Parent = ReturnType<typeof openParent>;
 type Vendor = typeof vendors.$inferSelect;
 type Plan = Pick<typeof plans.$inferInsert, "code" | "name" | "staff_limit" | "location_limit">;
@@ -101,6 +102,8 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
         }
         await tx.insert(platformSite).values({ code: "platform", name: "Bizly Platform" })
           .onConflictDoNothing({ target: platformSite.code });
+        await tx.insert(vendorTemplates).values(starterVendorTemplates)
+          .onConflictDoNothing({ target: [vendorTemplates.code, vendorTemplates.version] });
         if (!admin) return;
         const [existing] = await tx.select({ email: platformAdmins.email }).from(platformAdmins);
         if (existing && existing.email !== admin.email) {
@@ -172,8 +175,11 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration, datab
           (registered.name !== owner.name && registered.name !== previousSeedOwnerName) ||
           registered.phone !== owner.phone || plan?.code !== planCode ||
           existing.business_name !== business_name ||
-          Object.entries(regionalDefaults).some(([key, value]) =>
-            existing.organization_details[key as keyof typeof regionalDefaults] !== value)) {
+          Object.entries(regionalDefaults).some(([key, value]) => {
+            const saved = existing.organization_details[key as keyof typeof regionalDefaults];
+            return Array.isArray(value) ? !Array.isArray(saved) || saved.length !== value.length ||
+              saved.some((entry, index) => entry !== value[index]) : saved !== value;
+          })) {
         throw new DatabaseSetupError("The vendor code is already registered with different details.");
       }
       if (existing.status !== "pending" && existing.status !== "active") {
@@ -274,15 +280,17 @@ async function migrateVendor(
     const { business, users, locations } = tenantSchema;
     const { country, timezone, currency_code, currency_exponent, business_description } = vendor.organization_details;
     return await db.transaction(async (tx) => {
-      const location = {
-        id: randomUUID(), code: "LOC01", name: "Main",
-        is_default: true, is_active: true, is_deleted: false,
-      };
+      const initialSites = vendor.organization_details.initial_sites?.length ? vendor.organization_details.initial_sites : ["Main"];
+      const initialLocations = initialSites.map((name, index) => ({
+        id: randomUUID(), code: "LOC" + String(index + 1).padStart(2, "0"), name,
+        is_default: index === 0, is_active: true, is_deleted: false,
+      }));
       await tx.insert(business).values({
         organization_code: vendor.organization_code,
         name: vendor.business_name, country, timezone, currency_code, currency_exponent,
+        setup_required: vendor.organization_details.setup_required ?? false,
         ...vendorProfile(vendor.organization_details),
-        locations: [location],
+        locations: initialLocations,
       }).onConflictDoNothing({ target: business.business_key });
       await tx.update(business).set({ organization_code: vendor.organization_code })
         .where(and(eq(business.business_key, "business"), isNull(business.organization_code)));
@@ -309,13 +317,22 @@ async function migrateVendor(
         }).returning();
       }
       if (!primarySite) throw new DatabaseSetupError("The vendor default location could not be created.");
+      const secondary = profile.locations.filter(site => !site.is_default && !site.is_deleted && typeof site.id === "string");
+      if (secondary.length) {
+        await tx.insert(locations).values(secondary.map(site => ({
+          uuid: String(site.id), business_id: profile.uuid, name: site.name, code: site.code,
+          is_active: site.is_active, is_default: false,
+          ...(site.address ? { address: site.address } : {}), ...(site.phone ? { phone: site.phone } : {}),
+        }))).onConflictDoNothing();
+      }
       const siteGrant = [{ id: primarySite.uuid, name: primarySite.name }];
+      const ownerSites = [...siteGrant, ...secondary.filter(site => site.is_active).map(site => ({ id: String(site.id), name: site.name }))];
       await tx.insert(users).values({
         uuid: owner.uuid, name: owner.name, user_name: owner.user_name, email: owner.email, phone: owner.phone,
-        role_code: ROLE_VENDOR_OWNER, status: "invited", locations: siteGrant,
+        role_code: ROLE_VENDOR_OWNER, status: "invited", locations: ownerSites,
         permissions: [...getRoleDefinition(ROLE_VENDOR_OWNER).permissions], revenue_visible: true,
       }).onConflictDoNothing({ target: users.uuid });
-      await tx.update(users).set({ locations: siteGrant }).where(and(
+      await tx.update(users).set({ locations: ownerSites }).where(and(
         eq(users.uuid, owner.uuid), eq(users.role_code, ROLE_VENDOR_OWNER),
         statement`jsonb_array_length(${users.locations}) = 0`,
       ));

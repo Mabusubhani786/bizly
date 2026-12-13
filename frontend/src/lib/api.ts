@@ -19,6 +19,7 @@ import {
   readSession,
   savePlatformSession,
   saveSession,
+  type PlatformSession,
   type Session,
 } from "./session"
 
@@ -36,6 +37,7 @@ interface SuccessEnvelope<T> {
   data: T[]
   message: string
   pagination?: Record<string, number>
+  key_value?: Record<string, unknown>
 }
 
 interface FailEnvelope {
@@ -168,38 +170,78 @@ const platformAccount = async (token: string, signal?: AbortSignal) => {
   return user
 }
 
-export const readPlatformAccount = async (signal?: AbortSignal) => {
+let platformRefreshInFlight: { token: string; promise: Promise<PlatformSession | null> } | undefined
+function activePlatformSession(): Promise<PlatformSession | null> {
   const session = readPlatformSession()
+  if (!session?.refresh_token || session.access_expires_at - Date.now() > 300000) return Promise.resolve(session)
+  const token = session.refresh_token
+  if (platformRefreshInFlight?.token === token) return platformRefreshInFlight.promise
+  const promise = (async () => {
+    try {
+      const tokens = await postAuth<Pick<Tokens, "access_token" | "refresh_token" | "logged_in_at">>("/platform/auth/refresh", {
+        refresh_token: token,
+      })
+      if (readPlatformSession()?.refresh_token !== token) return null
+      const refreshed = buildPlatformSession(tokens.access_token, tokens.logged_in_at, tokens.refresh_token)
+      if (!refreshed || refreshed.user_uuid !== session.user_uuid) {
+        clearPlatformSession()
+        return null
+      }
+      savePlatformSession(refreshed)
+      return refreshed
+    } catch (error) {
+      if (readPlatformSession()?.refresh_token !== token) return null
+      if (!(error instanceof ApiError) || error.status !== 401) throw error
+      clearPlatformSession()
+      return null
+    }
+  })()
+  platformRefreshInFlight = { token, promise }
+  void promise.finally(() => {
+    if (platformRefreshInFlight?.promise === promise) platformRefreshInFlight = undefined
+  }).catch(() => {})
+  return promise
+}
+
+export const readPlatformAccount = async (signal?: AbortSignal) => {
+  const session = await activePlatformSession()
   if (!session) return null
   try {
     return await platformAccount(session.access_token, signal)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error
-    if (readPlatformSession()?.access_token === session.access_token) clearPlatformSession()
+    const current = readPlatformSession()
+    if (current?.user_uuid === session.user_uuid && current.access_token !== session.access_token) {
+      return platformAccount(current.access_token, signal)
+    }
+    if (current?.access_token === session.access_token) clearPlatformSession()
     return null
   }
 }
 
 export const signInPlatform = async (identifier: string, password: string) => {
-  const tokens = await postAuth<Pick<Tokens, "access_token" | "logged_in_at">>("/platform/auth/sign-in", credentials(identifier, password))
-  const session = buildPlatformSession(tokens.access_token, tokens.logged_in_at)
+  const tokens = await postAuth<Pick<Tokens, "access_token" | "refresh_token" | "logged_in_at">>("/platform/auth/sign-in", credentials(identifier, password))
+  const session = buildPlatformSession(tokens.access_token, tokens.logged_in_at, tokens.refresh_token)
   if (!session) throw new ApiError(502, "We could not start your session. Please try again.")
   savePlatformSession(session)
 }
 
 export async function platformRequest<T>(path: string, init?: { method?: "POST" | "PATCH"; body?: Record<string, unknown>; signal?: AbortSignal }) {
-  const session = readPlatformSession()
+  const session = await activePlatformSession()
   if (!session) throw new ApiError(401, "Sign in to the platform again.")
+  const send = (token: string) => request<T>("/platform" + path, {
+    headers: { Authorization: `Bearer ${token}` },
+    method: init?.method,
+    signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)]) : undefined,
+    ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
+  }, false)
   try {
-    return await request<T>("/platform" + path, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-      method: init?.method,
-      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)]) : undefined,
-      ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
-    }, false)
+    return await send(session.access_token)
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401 && readPlatformSession()?.access_token === session.access_token) {
-      clearPlatformSession()
+    if (error instanceof ApiError && error.status === 401) {
+      const current = readPlatformSession()
+      if (current?.user_uuid === session.user_uuid && current.access_token !== session.access_token) return send(current.access_token)
+      if (current?.access_token === session.access_token) clearPlatformSession()
     }
     throw error
   }
@@ -216,9 +258,34 @@ export async function signOutPlatform() {
 export const activateOwner = (token: string, password: string) =>
   postAuth<{ customer_code: string }>("/auth/activate-owner", { token, password })
 
+export const requestVendorPasswordReset = (customer_code: string, email: string) =>
+  postAuth<{ success: boolean }>("/auth/password-reset/request", { customer_code, email })
+export const saveVendorAccountPassword = (customer_code: string, token: string, password: string, invite: boolean) =>
+  postAuth<{ success: boolean }>(invite ? "/auth/activate-staff" : "/auth/password-reset/confirm", { customer_code, token, password })
+export const changeAccountPassword = (current_password: string, password: string) =>
+  request<{ success: boolean }>("/auth/change-password", { method: "POST", body: JSON.stringify({ current_password, password }) })
+
 export const deviceLifecycleStatus = (grant: string) => request<{
   vendor_uuid: string; device_uuid: string; status: "active" | "pending" | "suspended" | "pending_deletion" | "purged" | "read_only"
 }>("/device/lifecycle", { headers: { "X-Device-Grant": grant } }, false)
+
+export const registerCashDevice = (name: string, location_uuid: string) =>
+  request<{ uuid: string }>("/devices", { method: "POST", body: JSON.stringify({ name, location_uuid }) })
+export const getDeviceSnapshot = (id: string) => request<{
+  uuid: string; version: number; payload: Record<string, unknown>; location_id: string; offline_until: string;
+}>(`/devices/${encodeURIComponent(id)}/snapshot`)
+export const acknowledgeDeviceSnapshot = (id: string, snapshot_uuid: string) =>
+  request<{ ready: boolean }>(`/devices/${encodeURIComponent(id)}/snapshot/acknowledge`, {
+    method: "POST", body: JSON.stringify({ snapshot_uuid }),
+  })
+export const getDeviceGrant = (device_uuid: string) => request<{ vendor_uuid: string; device_grant: string }>("/vendor/device-grants", {
+  method: "POST", body: JSON.stringify({ device_uuid }),
+})
+export const uploadDeviceReceipt = (grant: string, event: {
+  reference: string; sequence: number; version: number; kind: string; occurredAt: string; payload: Record<string, unknown>;
+}) => request<{ status: "received" | "needs_attention" | "applied" }>("/device/receipts", {
+  method: "POST", body: JSON.stringify(event), headers: { "X-Device-Grant": grant }, signal: AbortSignal.timeout(10000),
+}, false)
 
 export const getReceiptRealtimeAccess = (location?: string, signal?: AbortSignal) =>
   request<{ token: string; expires_at: string; topics: string[]; project_url: string; publishable_key: string }>("/realtime/token", {
@@ -243,6 +310,23 @@ export const listWorkspaceRecords = <T>(path: string, signal?: AbortSignal) =>
   requestEnvelope<T>(path, { signal })
 export const saveWorkspaceRecord = (path: string, method: "POST" | "PATCH" | "DELETE", values?: Record<string, unknown>) =>
   request<Record<string, unknown>>(path, { method, ...(values ? { body: JSON.stringify(values) } : {}) })
+
+type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null }
+export async function getPublicMenu(token: string) {
+  const { data, key_value } = await requestEnvelope<PublicMenuItem>("/public/menus/" + encodeURIComponent(token), {}, false)
+  return { items: data, name: String(key_value?.name ?? "Menu"), description: key_value?.description as string | null,
+    currency: String(key_value?.currency_code ?? ""), exponent: Number(key_value?.currency_exponent ?? 0) }
+}
+
+export type VendorReceipt = {
+  number: string; confirmedAt: string; orderType: string; status: string; settlementStatus: string
+  currencyCode: string; currencyExponent: number; location: { name: string }
+  items: { id: string; name: string; qty: number; total_minor: number }[]
+  totals: { grand_minor: number; subtotal_minor: number; discount_minor: number; tax_minor: number; charge_minor: number } | null
+  paymentMethods: string[]
+}
+
+export const getVendorReceipt = (code: string) => request<VendorReceipt>("/receipts/" + encodeURIComponent(code))
 
 export const retryVendorUpload = (id: string) =>
   request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`, { method: "POST" })

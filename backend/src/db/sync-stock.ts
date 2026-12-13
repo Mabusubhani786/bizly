@@ -1,8 +1,9 @@
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { products } from "../../drizzle/schema.ts";
-import { notificationOutbox, reconciliationExceptions, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, notificationOutbox, reconciliationExceptions, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import type { TradingTransaction } from "./workflow-connections.ts";
+import { queueTradingNotice } from "./workflow-delivery.ts";
 
 export type Receipt = typeof syncReceipts.$inferSelect;
 export class ReceiptIssue extends Error {
@@ -10,9 +11,12 @@ export class ReceiptIssue extends Error {
 }
 
 export async function flagReceipt(tx: TradingTransaction, receipt: Receipt, kind: string, detail: Record<string, unknown>, dedupe = kind + ":" + receipt.reference) {
-  await tx.insert(reconciliationExceptions).values({
+  const [exception] = await tx.insert(reconciliationExceptions).values({
     kind, receipt_id: receipt.uuid, dedupe_key: dedupe, detail, created_by: receipt.user_id,
-  }).onConflictDoNothing();
+  }).onConflictDoNothing().returning({ uuid: reconciliationExceptions.uuid });
+  if (exception && kind === "negative_stock") {
+    await queueTradingNotice(tx, "stock_shortage", exception.uuid, { kind: "reconciliation_exception", id: exception.uuid });
+  }
 }
 
 export async function applyStock(
@@ -39,6 +43,12 @@ export async function applyStock(
     .from(stockMovements).where(and(stream, baseline ? gt(stockMovements.occurred_at, baseline.at) : undefined));
   const quantity = (baseline?.counted ?? 0) + (movement?.delta ?? 0);
   await tx.update(stockBalances).set({ quantity, updated_by: receipt.user_id }).where(key);
+  if (balance && balance.quantity > 0 && quantity === 0) {
+    const onShift = await tx.selectDistinct({ uuid: cashSessions.opened_by }).from(cashSessions)
+      .where(and(eq(cashSessions.location_id, receipt.location_id), isNull(cashSessions.closed_at)));
+    await queueTradingNotice(tx, "out_of_stock", receipt.uuid + ":" + productUuid, { kind: "product", id: productUuid },
+      onShift.map(user => user.uuid));
+  }
   if (quantity < 0) {
     await flagReceipt(tx, receipt, "negative_stock", { productUuid, locationUuid: receipt.location_id, quantity },
       "negative_stock:" + receipt.location_id + ":" + productUuid);

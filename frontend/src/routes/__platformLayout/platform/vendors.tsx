@@ -8,6 +8,7 @@ import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -40,11 +41,12 @@ export const Route = createFileRoute("/__platformLayout/platform/vendors")({
     if (deps.status) query.set("status", deps.status)
     if (deps.plan) query.set("plan_id", deps.plan)
     if (deps.businessType) query.set("business_type", deps.businessType)
-    const [directory, { plans }] = await Promise.all([
+    const [directory, { plans }, { countries }] = await Promise.all([
       platformRequest<{ vendors: PlatformVendor[]; more: boolean }>("/vendors?" + query, { signal: abortController.signal }),
       platformRequest<{ plans: PlatformPlan[] }>("/plans", { signal: abortController.signal }),
+      platformRequest<{ countries: { code: string; currency: string; name: string }[] }>("/countries", { signal: abortController.signal }),
     ])
-    return { ...directory, plans }
+    return { ...directory, plans, countries }
   },
   component: Vendors,
 })
@@ -62,11 +64,12 @@ function PlansSelect({ id, plans, initial }: { id: string; plans: PlatformPlan[]
 }
 
 function Vendors() {
-  const { vendors, more, plans } = Route.useLoaderData()
+  const { vendors, more, plans, countries } = Route.useLoaderData()
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const router = useRouter()
   const [createKey, setCreateKey] = useState("")
+  const [country, setCountry] = useState("IN")
   const [viewId, setViewId] = useState("")
   const [detail, setDetail] = useState<VendorDetail | null>(null)
   const [busy, setBusy] = useState(false)
@@ -118,9 +121,13 @@ function Vendors() {
   function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const initialSites = String(form.get("initial_sites") ?? "").split(/\r?\n/).map(site => site.trim()).filter(Boolean)
+    form.delete("initial_sites")
     void run(async () => {
       const values = await vendorProfilePayload(form)
-      const vendor = await platformRequest<VendorDetail>("/vendors", { method: "POST", body: { ...values, request_id: createKey } })
+      const vendor = await platformRequest<VendorDetail>("/vendors", { method: "POST", body: {
+        ...values, request_id: createKey, ...(initialSites.length ? { initial_sites: initialSites } : {}),
+      } })
       setCreateKey("")
       setViewId(vendor.uuid)
       setDetail(vendor)
@@ -144,7 +151,7 @@ function Vendors() {
         <div className="flex gap-2">
           <Button variant="outline" disabled={busy} onClick={() => void run(refresh)}>Refresh</Button>
           <DrawerTrigger render={<Button disabled={busy || !plans.some(plan => plan.is_active)} />}
-            onClick={() => { closeDrawer(); setCreateKey(crypto.randomUUID()); setStatus("") }}>
+            onClick={() => { closeDrawer(); setCountry("IN"); setCreateKey(crypto.randomUUID()); setStatus("") }}>
             Create vendor
           </DrawerTrigger>
         </div>
@@ -172,9 +179,20 @@ function Vendors() {
                   <FormField name="owner_name" label="Owner name" />
                   <FormField name="owner_email" label="Owner email" type="email" />
                   <FormField name="owner_phone" label="Owner phone" type="tel" />
-                  <FormField name="country" label="Country code" initial="IN" />
+                  <Field>
+                    <FieldLabel htmlFor="country">Country code</FieldLabel>
+                    <NativeSelect className="w-full" id="country" name="country" value={country} onChange={event => setCountry(event.target.value)} required>
+                      {countries.map(item => <NativeSelectOption key={item.code} value={item.code}>{item.name} ({item.code})</NativeSelectOption>)}
+                    </NativeSelect>
+                  </Field>
                   <FormField name="timezone" label="Time zone" initial={Intl.DateTimeFormat().resolvedOptions().timeZone} />
-                  <FormField name="currency_code" label="Currency code" initial="INR" />
+                  <Field>
+                    <FieldLabel htmlFor="currency_code">Currency code</FieldLabel>
+                    <Input id="currency_code" name="currency_code" value={countries.find(item => item.code === country)?.currency ?? ""} readOnly />
+                  </Field>
+                  <Field><FieldLabel htmlFor="initial-sites">Initial sites</FieldLabel>
+                    <Textarea id="initial-sites" name="initial_sites" placeholder="One per line. The first becomes the default." />
+                  </Field>
                   <Field>
                     <FieldLabel htmlFor="vendor-plan">Plan</FieldLabel>
                     <PlansSelect id="vendor-plan" plans={plans} />

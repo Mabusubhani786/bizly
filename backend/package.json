@@ -38,17 +38,22 @@
     "@aws-sdk/s3-request-presigner": "3.1189.0",
     "@fastify/cors": "^11.3.0",
     "bcryptjs": "^3.0.3",
+    "country-to-currency": "3.0.1",
+    "csv-parse": "6.1.0",
     "dotenv": "^16.3.1",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.8.4",
     "nodemailer": "10.6.6",
     "postgres": "^4.3.0",
+    "read-excel-file": "9.3.25",
+    "saxes": "5.0.1",
     "tsconfig-paths": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
     "@types/nodemailer": "8.0.2",
     "drizzle-kit": "^0.31.11",
+    "exceljs": "4.4.0",
     "pino-pretty": "^13.2.0",
     "tsx": "^4.12.0",
     "typescript": "^6.0.2"

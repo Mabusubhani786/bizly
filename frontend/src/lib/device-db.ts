@@ -1,5 +1,5 @@
 /** Device-local store. It never stores credentials. */
-import { deviceLifecycleStatus } from "./api"
+import { deviceLifecycleStatus, uploadDeviceReceipt } from "./api"
 
 export interface DeviceEvent {
   reference: string
@@ -9,7 +9,7 @@ export interface DeviceEvent {
   payload: Record<string, unknown>
 }
 
-interface WaitingEvent extends DeviceEvent {
+export interface WaitingEvent extends DeviceEvent {
   sequence: number
   version: number
   status: "waiting" | "received" | "needs_attention" | "applied"
@@ -115,6 +115,22 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       return await result<WaitingEvent[]>(transaction.objectStore("outbox").index("sequence").getAll(undefined, limit))
     },
 
+    async projections<T>(prefix: string) {
+      const transaction = db.transaction("projections")
+      const values = await result<LocalProjection[]>(transaction.objectStore("projections")
+        .getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")))
+      return values.map(value => value.value as T)
+    },
+
+    async storeSnapshot(snapshot: { uuid: string; version: number; payload: Record<string, unknown> }) {
+      const transaction = db.transaction("meta", "readwrite", { durability: "strict" })
+      const complete = completion(transaction)
+      const meta = transaction.objectStore("meta")
+      const current = await result<{ version: number } | undefined>(meta.get("workspace-snapshot"))
+      if (!current || current.version < snapshot.version) meta.put(snapshot, "workspace-snapshot")
+      await complete
+    },
+
     async acknowledge(reference: string, status: "received" | "needs_attention" | "applied", reason?: string) {
       const transaction = db.transaction(["events", "outbox"], "readwrite", { durability: "strict" })
       const complete = completion(transaction)
@@ -141,4 +157,16 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       }
     },
   }
+}
+
+export async function flushDeviceQueue(db: Awaited<ReturnType<typeof openDeviceDatabase>>, grant: string) {
+  const status = await db.checkLifecycle(grant)
+  if (status !== "active") return status
+  // A held record remains visible locally. It must not prevent later receipts uploading.
+  for (const record of await db.waiting(2000)) {
+    if (record.status === "needs_attention") continue
+    const acknowledgement = await uploadDeviceReceipt(grant, record)
+    await db.acknowledge(record.reference, acknowledgement.status)
+  }
+  return status
 }

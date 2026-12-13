@@ -82,7 +82,7 @@ const logoContent = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP
 const vendorInput = { request_id: randomUUID(), business_name: "Platform Fixture", owner_name: "Fixture Owner",
   owner_email: "owner-platform@example.test", owner_phone: "+919876543210", country: "IN", timezone: "Asia/Kolkata", currency_code: "INR",
   business_description: "Independent café", business_type: "cafe", logo_upload: logoContent };
-const planInput = { code: "fixture", name: "Fixture plan", staff_limit: 2, location_limit: 1, is_active: true,
+const planInput = { code: "fixture", name: "Fixture plan", staff_limit: 2, location_limit: 2, is_active: true,
   price_minor: 2500, price_currency: "INR", billing_period: "monthly" };
 const browser = process.env.BIZLY_PLATFORM_BROWSER === "1";
 const storageOrigin = "https://storage-fixture.example.test";
@@ -194,18 +194,33 @@ async function runBrowser() {
 try {
   await api.register(cors, { origin: "http://127.0.0.1:4178", methods: ["GET", "HEAD", "POST", "PATCH"] });
   if (browser) {
-    api.get("/_fixture/platform-mail", (request) => {
+    api.get("/_fixture/platform-mail", async (request) => {
       const { email } = request.query as { email: string };
+      await refreshPlatformHealth(worker);
       return mail.filter(message => message.to === email).map(message => message.text);
     });
   }
   await registerRoutes(api);
   if (browser) await api.listen({ host: "127.0.0.1", port: 41097 });
   const admin = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
+  const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
+  const refreshed = await check(200, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
+  assert.equal(refreshed.logged_in_at, separate.logged_in_at);
+  await check(401, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
+  await check(401, "GET", "/platform/auth/me", undefined, separate.access_token);
+  await check(200, "GET", "/platform/auth/me", undefined, refreshed.access_token);
+  await check(200, "POST", "/platform/auth/sign-out", undefined, refreshed.access_token);
+  await check(401, "POST", "/platform/auth/refresh", { refresh_token: refreshed.refresh_token });
   await check(401, "GET", "/platform/vendors");
+  await check(401, "GET", "/platform/countries");
+  const { countries } = await check(200, "GET", "/platform/countries", undefined, admin.access_token);
+  assert.ok(countries.some((item: { code: string; currency: string }) => item.code === "IN" && item.currency === "INR"));
+  assert.ok(countries.some((item: { code: string; currency: string }) => item.code === "JP" && item.currency === "JPY"));
   const plan = await check(201, "POST", "/platform/plans", planInput, admin.access_token);
-  const request = { ...vendorInput, plan_id: plan.id };
+  const request = { ...vendorInput, plan_id: plan.id, initial_sites: ["Main", "Patio"] };
+  await check(400, "POST", "/platform/vendors", { ...request, currency_code: "USD" }, admin.access_token);
   await check(409, "POST", "/platform/vendors", { ...request, plan_id: 2147483647 }, admin.access_token);
+  await check(409, "POST", "/platform/vendors", { ...request, initial_sites: ["Main", "Patio", "Annex"] }, admin.access_token);
   s3Fixture.listen(0, "127.0.0.1");
   await once(s3Fixture, "listening");
   const s3Address = s3Fixture.address();
@@ -277,6 +292,13 @@ try {
   const owner = await check(200, "POST", "/auth/sign-in", ownerCredentials);
   const vendorPath = `/platform/vendors/${vendor.uuid}`;
   const tenantProfile = await check(200, "GET", "/business", undefined, owner.access_token);
+  assert.equal(tenantProfile.setup_required, true);
+  assert.equal(tenantProfile.setup_completed, false);
+  await check(409, "POST", "/orders", { order_type: "take_away" }, owner.access_token);
+  const template = await check(200, "POST", "/vendor/templates/services/apply", {}, owner.access_token);
+  assert.equal(template.categories_added, 1);
+  assert.equal((await check(200, "POST", "/vendor/templates/services/apply", {}, owner.access_token)).categories_added, 0);
+  assert.equal((await check(200, "POST", "/vendor/setup/complete", {}, owner.access_token)).setup_completed, true);
   assert.equal(tenantProfile.business_description, "Independent café");
   assert.equal(tenantProfile.business_type, "cafe");
   assert.equal(tenantProfile.logo_url, vendor.organization_details.logo_url);
@@ -310,7 +332,9 @@ try {
 
   const [ownerRecord] = await parent.db.select().from(vendorOwners).where(eq(vendorOwners.vendor_id, stored!.id));
   const deviceUuid = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
-    const [site] = await trading.select().from(locations);
+    const sites = await trading.select().from(locations);
+    assert.deepEqual(sites.map(site => [site.name, site.is_default]).sort(), [["Main", true], ["Patio", false]]);
+    const site = sites.find(row => row.is_default);
     const device = await registerDevice(trading, ownerRecord!.uuid, site!.uuid, "Test device");
     await approveDevice(trading, ownerRecord!.uuid, device.uuid, [ownerRecord!.uuid], new Date(Date.now() + 86400000));
     const snapshot = await createWorkspaceSnapshot(trading, ownerRecord!.uuid, site!.uuid);
@@ -321,8 +345,16 @@ try {
   const staffLogin = { email: "fixture-staff@example.test", password: "StaffFixture!2026", customer_code: vendor.customer_code };
   const staffRecord = await check(201, "POST", "/users", {
     name: "Fixture staff", user_name: "fixture_staff", email: staffLogin.email, password: staffLogin.password,
-    role_code: "VENDOR_STAFF", status: "active", locations: [{ id: site.uuid, name: site.name }],
+    role_code: "VENDOR_STAFF", status: "active", must_change_password: false, locations: [{ id: site.uuid, name: site.name }],
   }, owner.access_token);
+  const contenders = await Promise.all(["one", "two"].map(identifier => api.inject({
+    method: "POST", url: "/api/v1/users", headers: { authorization: "Bearer " + owner.access_token },
+    payload: { name: "Concurrent staff " + identifier, user_name: "concurrent_" + identifier,
+      email: "concurrent-" + identifier + "@example.test", role_code: "VENDOR_STAFF", status: "invited" },
+  })));
+  assert.deepEqual(contenders.map(result => result.statusCode).sort(), [201, 409]);
+  const [createdContender] = contenders.find(result => result.statusCode === 201)!.json().data;
+  await check(200, "PATCH", `/users/${createdContender.uuid}`, { status: "deactivated" }, owner.access_token);
   const staffSession = await check(200, "POST", "/auth/sign-in", staffLogin);
   await check(200, "GET", "/products", undefined, staffSession.access_token);
   await check(200, "GET", "/locations", undefined, staffSession.access_token);

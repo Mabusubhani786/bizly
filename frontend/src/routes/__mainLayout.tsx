@@ -8,7 +8,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router"
 import { canOpenPage, vendorPages, workspaceIcon, workspacePage } from "@/config/menu"
-import { ensureSession, getUserById, logout } from "@/lib/api"
+import { ensureSession, getUserById, logout, readVendorProfile } from "@/lib/api"
 import { describeInstant, readSession, signInPath } from "@/lib/session"
 import {
   Sidebar,
@@ -54,7 +54,14 @@ export const Route = createFileRoute("/__mainLayout")({
     if (!session || !["VENDOR_OWNER", "VENDOR_STAFF"].includes(session.user_data.role_code)) {
       throw redirect({ to: path })
     }
+    if (session.user_data.must_change_password) {
+      throw redirect({ to: "/account-password", search: { customer: session.customer_code ?? "", mode: "change" } })
+    }
     const account = await getUserById(session.user_uuid).catch(() => session.user_data)
+    if (account.role_code === "VENDOR_OWNER" && location.pathname === "/home") {
+      const profile = await readVendorProfile().catch(() => null)
+      if (profile?.setup_required && !profile.setup_completed) throw redirect({ to: "/settings", replace: true })
+    }
     const page = workspacePage(vendorPages, location.pathname)
     if (location.pathname !== "/" && (!page || !canOpenPage(account, page))) {
       throw redirect({ to: "/home", replace: true })
@@ -214,6 +221,10 @@ function AppSidebar() {
                     Settings
                   </Button>}
                   <Separator />
+                  <Button render={<Link to="/account-password" search={{ customer: session?.customer_code ?? "", mode: "change" }} />}
+                    nativeButton={false} variant="ghost" className="h-auto w-full justify-start p-2 text-sm font-normal">
+                    Change password
+                  </Button>
                   {/* Expiry on the user's own clock, from the stored zone. */}
                   {session && (
                     <p className="px-2 text-xs text-muted-foreground">

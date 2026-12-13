@@ -93,6 +93,9 @@ export async function reservePlatformVendor(
     }
     const [plan] = await tx.select().from(plans).where(eq(plans.id, input.plan_id)).for("share");
     if (!plan?.is_active) throw new RequestError("Choose an active plan.", 409);
+    if ((input.organization_details.initial_sites?.length ?? 1) > plan.location_limit) {
+      throw new RequestError("The initial sites exceed the selected plan's location limit.", 409);
+    }
     const [vendor] = await tx.insert(vendors).values({
       business_name: input.business_name, organization_details: input.organization_details, plan_id: plan.id,
       organization_code: newOrganizationCode(), database_name: database, runtime_role: vendorRuntimeRole(database),

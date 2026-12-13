@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as _authLayoutRouteImport } from './routes/__authLayout'
 import { Route as _mainLayoutRouteImport } from './routes/__mainLayout'
 import { Route as _platformLayoutRouteImport } from './routes/__platformLayout'
+import { Route as AccountPasswordRouteImport } from './routes/account-password'
 import { Route as ColorPaletteRouteImport } from './routes/color-palette'
 import { Route as _authLayoutActivateRouteImport } from './routes/__authLayout/activate'
 import { Route as _authLayoutPlatformRouteImport } from './routes/__authLayout/platform'
@@ -22,6 +23,8 @@ import { Route as _mainLayoutIndexRouteImport } from './routes/__mainLayout/inde
 import { Route as _mainLayoutAboutRouteImport } from './routes/__mainLayout/about'
 import { Route as _mainLayoutHomeRouteImport } from './routes/__mainLayout/home'
 import { Route as _mainLayoutSettingsRouteImport } from './routes/__mainLayout/settings'
+import { Route as BillCodeRouteImport } from './routes/bill.$code'
+import { Route as PublicMenuTokenRouteImport } from './routes/public-menu.$token'
 import { Route as _authLayoutCustomer_codeSignInRouteImport } from './routes/__authLayout/$customer_code/sign-in'
 import { Route as _mainLayoutSettingsIndexRouteImport } from './routes/__mainLayout/settings/index'
 import { Route as _mainLayoutSettingsColorPaletteRouteImport } from './routes/__mainLayout/settings/color-palette'
@@ -40,6 +43,11 @@ const _mainLayoutRoute = _mainLayoutRouteImport.update({
 } as any)
 const _platformLayoutRoute = _platformLayoutRouteImport.update({
   id: '/__platformLayout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountPasswordRoute = AccountPasswordRouteImport.update({
+  id: '/account-password',
+  path: '/account-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ColorPaletteRoute = ColorPaletteRouteImport.update({
@@ -92,6 +100,16 @@ const _mainLayoutSettingsRoute = _mainLayoutSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => _mainLayoutRoute,
 } as any)
+const BillCodeRoute = BillCodeRouteImport.update({
+  id: '/bill/$code',
+  path: '/bill/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PublicMenuTokenRoute = PublicMenuTokenRouteImport.update({
+  id: '/public-menu/$token',
+  path: '/public-menu/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const _authLayoutCustomer_codeSignInRoute =
   _authLayoutCustomer_codeSignInRouteImport.update({
     id: '/$customer_code/sign-in',
@@ -137,6 +155,7 @@ const _platformLayoutPlatformVendorsRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
+  '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
@@ -146,6 +165,8 @@ export interface FileRoutesByFullPath {
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRouteWithChildren
+  '/bill/$code': typeof BillCodeRoute
+  '/public-menu/$token': typeof PublicMenuTokenRoute
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
   '/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
   '/workspace/$section': typeof _mainLayoutWorkspaceSectionRoute
@@ -156,6 +177,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
+  '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
@@ -164,6 +186,8 @@ export interface FileRoutesByTo {
   '/validate': typeof _authLayoutValidateRoute
   '/about': typeof _mainLayoutAboutRoute
   '/home': typeof _mainLayoutHomeRoute
+  '/bill/$code': typeof BillCodeRoute
+  '/public-menu/$token': typeof PublicMenuTokenRoute
   '/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
   '/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
   '/workspace/$section': typeof _mainLayoutWorkspaceSectionRoute
@@ -177,6 +201,7 @@ export interface FileRoutesById {
   '/__authLayout': typeof _authLayoutRouteWithChildren
   '/__mainLayout': typeof _mainLayoutRouteWithChildren
   '/__platformLayout': typeof _platformLayoutRouteWithChildren
+  '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
   '/__authLayout/activate': typeof _authLayoutActivateRoute
   '/__authLayout/platform': typeof _authLayoutPlatformRoute
@@ -186,6 +211,8 @@ export interface FileRoutesById {
   '/__mainLayout/about': typeof _mainLayoutAboutRoute
   '/__mainLayout/home': typeof _mainLayoutHomeRoute
   '/__mainLayout/settings': typeof _mainLayoutSettingsRouteWithChildren
+  '/bill/$code': typeof BillCodeRoute
+  '/public-menu/$token': typeof PublicMenuTokenRoute
   '/__mainLayout/': typeof _mainLayoutIndexRoute
   '/__authLayout/$customer_code/sign-in': typeof _authLayoutCustomer_codeSignInRoute
   '/__mainLayout/settings/color-palette': typeof _mainLayoutSettingsColorPaletteRoute
@@ -199,6 +226,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/account-password'
     | '/color-palette'
     | '/activate'
     | '/platform'
@@ -208,6 +236,8 @@ export interface FileRouteTypes {
     | '/about'
     | '/home'
     | '/settings'
+    | '/bill/$code'
+    | '/public-menu/$token'
     | '/$customer_code/sign-in'
     | '/settings/color-palette'
     | '/workspace/$section'
@@ -218,6 +248,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account-password'
     | '/color-palette'
     | '/activate'
     | '/platform'
@@ -226,6 +257,8 @@ export interface FileRouteTypes {
     | '/validate'
     | '/about'
     | '/home'
+    | '/bill/$code'
+    | '/public-menu/$token'
     | '/$customer_code/sign-in'
     | '/settings/color-palette'
     | '/workspace/$section'
@@ -238,6 +271,7 @@ export interface FileRouteTypes {
     | '/__authLayout'
     | '/__mainLayout'
     | '/__platformLayout'
+    | '/account-password'
     | '/color-palette'
     | '/__authLayout/activate'
     | '/__authLayout/platform'
@@ -247,6 +281,8 @@ export interface FileRouteTypes {
     | '/__mainLayout/about'
     | '/__mainLayout/home'
     | '/__mainLayout/settings'
+    | '/bill/$code'
+    | '/public-menu/$token'
     | '/__mainLayout/'
     | '/__authLayout/$customer_code/sign-in'
     | '/__mainLayout/settings/color-palette'
@@ -261,7 +297,10 @@ export interface RootRouteChildren {
   _authLayoutRoute: typeof _authLayoutRouteWithChildren
   _mainLayoutRoute: typeof _mainLayoutRouteWithChildren
   _platformLayoutRoute: typeof _platformLayoutRouteWithChildren
+  AccountPasswordRoute: typeof AccountPasswordRoute
   ColorPaletteRoute: typeof ColorPaletteRoute
+  BillCodeRoute: typeof BillCodeRoute
+  PublicMenuTokenRoute: typeof PublicMenuTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -285,6 +324,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof _platformLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account-password': {
+      id: '/account-password'
+      path: '/account-password'
+      fullPath: '/account-password'
+      preLoaderRoute: typeof AccountPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/color-palette': {
@@ -356,6 +402,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof _mainLayoutSettingsRouteImport
       parentRoute: typeof _mainLayoutRoute
+    }
+    '/bill/$code': {
+      id: '/bill/$code'
+      path: '/bill/$code'
+      fullPath: '/bill/$code'
+      preLoaderRoute: typeof BillCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/public-menu/$token': {
+      id: '/public-menu/$token'
+      path: '/public-menu/$token'
+      fullPath: '/public-menu/$token'
+      preLoaderRoute: typeof PublicMenuTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/__authLayout/$customer_code/sign-in': {
       id: '/__authLayout/$customer_code/sign-in'
@@ -484,7 +544,10 @@ const rootRouteChildren: RootRouteChildren = {
   _authLayoutRoute: _authLayoutRouteWithChildren,
   _mainLayoutRoute: _mainLayoutRouteWithChildren,
   _platformLayoutRoute: _platformLayoutRouteWithChildren,
+  AccountPasswordRoute: AccountPasswordRoute,
   ColorPaletteRoute: ColorPaletteRoute,
+  BillCodeRoute: BillCodeRoute,
+  PublicMenuTokenRoute: PublicMenuTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

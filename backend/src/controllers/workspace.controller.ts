@@ -154,7 +154,7 @@ export async function saveWorkspaceLocation(request: FastifyRequest, reply: Fast
       if (!profile) throw new RequestError("Business profile not found.", 404);
       const scope = eq(locations.business_id, profile.uuid);
       const id = creating ? undefined : (request.params as { id?: string }).id;
-      const [current] = creating ? [] : await tx.select().from(locations).where(and(scope, recordIdentity(locations, id)));
+      const [current] = creating ? [] : await tx.select().from(locations).where(and(scope, recordIdentity(locations, id))).for("update");
       if (!creating && !current) throw new RequestError("Location not found.", 404);
       const active = values.is_active ?? current?.is_active ?? true;
       const defaultLocation = values.is_default ?? current?.is_default ?? false;
@@ -162,6 +162,10 @@ export async function saveWorkspaceLocation(request: FastifyRequest, reply: Fast
         throw new RequestError("Choose another default location first.", 409);
       }
       if (defaultLocation && !active) throw new RequestError("The default location must be active.");
+      if (!active && current?.is_active && await tx.$count(orders, and(inArray(orders.status, ["draft", "confirmed"]),
+        inArray(sql`${orders.location}->>'id'`, [current.uuid, String(current.id)]))) > 0) {
+        throw new RequestError("Finish the open orders at this location before deactivating it.", 409);
+      }
       const limit = currentLocationLimit();
       if (active && !current?.is_active && limit !== undefined &&
           await tx.$count(locations, and(scope, eq(locations.is_active, true))) >= limit) {
@@ -222,6 +226,11 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       refund_minor: sql`0::numeric`,
       gross_minor: sql`coalesce(sum((${orders.totals}->>'subtotal_minor')::numeric), 0)`,
       discount_minor: sql`coalesce(sum((${orders.totals}->>'discount_minor')::numeric), 0)`,
+      tax_minor: sql`coalesce(sum((${orders.totals}->>'tax_minor')::numeric), 0)`,
+      charge_minor: sql`coalesce(sum((${orders.totals}->>'charge_minor')::numeric), 0)`,
+      dine_in_count: sql`count(*) filter (where ${orders.order_type} = 'dine_in')`,
+      takeaway_count: sql`count(*) filter (where ${orders.order_type} = 'take_away')`,
+      return_count: sql`0::bigint`,
     }).from(orders).where(and(
       scope, withinPeriod(sql`${orders.confirmed_at}`),
       inArray(orders.status, ["confirmed", "completed", "partially_returned", "fully_returned"]),
@@ -230,6 +239,8 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
       order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
       refund_minor: sql`sum(${reversals.refund_due_minor})::numeric`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
+      tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
+      return_count: sql`count(*)`,
     }).from(reversals).innerJoin(orders, eq(orders.uuid, reversals.order_id))
       .innerJoin(syncReceipts, eq(syncReceipts.uuid, reversals.receipt_id))
       .where(and(scope, eq(reversals.kind, "return"), withinPeriod(sql`${syncReceipts.occurred_at}`)))
@@ -238,18 +249,33 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
       order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
       refund_minor: sql`sum((return_entry.value->>'refund_minor')::numeric)`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
+      tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
+      return_count: sql`count(*)`,
     }).from(orders).crossJoin(sql`lateral jsonb_array_elements(${orders.returns}) as return_entry(value)`)
       .where(and(scope, withinPeriod(sql`(return_entry.value->>'at')::timestamptz`)))
       .groupBy(orders.currency_code, orders.currency_exponent);
     const rows = await db.execute(sql`
       select currency_code, currency_exponent, sum(order_count)::integer as order_count,
         sum(paid_minor)::text as paid_minor, sum(refund_minor)::text as refund_minor,
-        sum(gross_minor)::text as gross_minor, sum(discount_minor)::text as discount_minor
+        sum(gross_minor)::text as gross_minor, sum(discount_minor)::text as discount_minor,
+        sum(tax_minor)::text as tax_minor, sum(charge_minor)::text as charge_minor,
+        sum(dine_in_count)::integer as dine_in_count, sum(takeaway_count)::integer as takeaway_count,
+        sum(return_count)::integer as return_count
       from (${sales} union all ${offlineRefunds} union all ${legacyRefunds})
-        as report(currency_code, currency_exponent, order_count, paid_minor, refund_minor, gross_minor, discount_minor)
+        as report(currency_code, currency_exponent, order_count, paid_minor, refund_minor, gross_minor, discount_minor,
+          tax_minor, charge_minor, dine_in_count, takeaway_count, return_count)
       group by currency_code, currency_exponent order by currency_code, currency_exponent
     `);
-    return reply.send(formatSuccessResponse({ message: "Analytics fetched.", data: [...rows] }));
+    const actor = tenantAccount(request);
+    const [visibility] = await db.select({
+      last_applied_at: sql<string | null>`max(${syncReceipts.applied_at})::text`,
+      waiting_devices: sql<number>`count(distinct ${syncReceipts.device_id}) filter (where ${syncReceipts.status} = 'received')::integer`,
+    }).from(syncReceipts).where(and(
+      actor?.role_code === "VENDOR_STAFF" ? inArray(sql`${syncReceipts.location_id}::text`, actor.locations.map(({ id }) => String(id))) : undefined,
+      query.location ? sql`${syncReceipts.location_id}::text = ${query.location}` : undefined,
+    ));
+    return reply.send(formatSuccessResponse({ message: "Analytics fetched.", data: [...rows],
+      keyValue: { as_of: new Date().toISOString(), ...visibility } }));
   } catch (error) {
     return respondToError(reply, "analytics", error);
   }

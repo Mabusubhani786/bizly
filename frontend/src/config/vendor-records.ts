@@ -61,8 +61,8 @@ export const vendorRecords: Record<string, VendorRecords> = {
       { key: "revenue_visible", label: "Revenue access", format: "badge" }],
     fields: [
       label("name", "Full name"), label("user_name", "Username"), { key: "email", label: "Email", type: "email", required: true },
-      { key: "password", label: "Password", type: "password", required: true, createOnly: true },
-      { key: "status", label: "Status", type: "select", choices: ["active", "deactivated"], initial: "active" },
+      { key: "password", label: "Password for active accounts", type: "password", createOnly: true },
+      { key: "status", label: "Status", type: "select", choices: ["invited", "active", "deactivated"], initial: "invited" },
       { key: "discount_limit_bps", label: "Discount limit in basis points", type: "number", max: 10000, initial: 0 },
       { key: "revenue_visible", label: "View revenue", type: "checkbox" },
       { key: "locations", label: "Assigned locations", type: "references", source: "/locations" },
@@ -94,7 +94,11 @@ export const vendorRecords: Record<string, VendorRecords> = {
   analytics: {
     endpoint: "/analytics", singular: "sales summary", unpaginated: true,
     columns: [{ key: "currency_code", label: "Currency" }, { key: "order_count", label: "Orders" },
-      { key: "paid_minor", label: "Paid sales", format: "money" }, { key: "refund_minor", label: "Returns", format: "money" }],
+      { key: "gross_minor", label: "Gross sales", format: "money" },
+      { key: "discount_minor", label: "Discounts", format: "money" },
+      { key: "tax_minor", label: "Tax", format: "money" }, { key: "charge_minor", label: "Charges", format: "money" },
+      { key: "paid_minor", label: "Paid sales", format: "money" }, { key: "refund_minor", label: "Refunds", format: "money" },
+      { key: "dine_in_count", label: "Dine-in" }, { key: "takeaway_count", label: "Takeaway" }],
   },
   cash: {
     endpoint: "/cash_sessions", singular: "cash session", searchable: true,

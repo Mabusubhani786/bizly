@@ -1,7 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { getTradingDatabase, organizationDatabases, withTradingDatabase } from "../../drizzle/index.ts";
-import { users } from "../../drizzle/schema.ts";
+import { userAuthTokens, users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, DatabaseSetupError } from "../db/database-address.ts";
 import { type AuthedRequest } from "../helper/auth.guard.ts";
 import { verifyJwt } from "../helper/jwtTokenGenerater.ts";
@@ -44,12 +44,24 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
   const execute = async (trading: TradingDb, code?: string, staffLimit?: number, locationLimit?: number) => {
     if (selection === "protected") {
       if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
+      if (claims.sid !== undefined) {
+        if (!isUuid(claims.sid)) return fail(401, "Invalid session.");
+        const [session] = await trading.select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
+          eq(userAuthTokens.uuid, claims.sid), eq(userAuthTokens.user_id, claims.sub), eq(userAuthTokens.is_revoked, false),
+          gt(userAuthTokens.refresh_expires_at, new Date()),
+        ));
+        if (!session) return fail(401, "Session revoked or expired.");
+      }
       const [account] = await trading.select({
         uuid: users.uuid, role_code: users.role_code, permissions: users.permissions, locations: users.locations,
         revenue_visible: users.revenue_visible, discount_limit_bps: users.discount_limit_bps,
-        discount_max_minor: users.discount_max_minor,
+        discount_max_minor: users.discount_max_minor, must_change_password: users.must_change_password,
       }).from(users).where(and(eq(users.uuid, claims.sub), eq(users.status, "active")));
       if (!account || !tenantRouteAllowed(request, account)) return fail(403, "Workspace access denied.");
+      if (claims.sid && account.must_change_password &&
+          !["/api/v1/auth/me", "/api/v1/auth/change-password"].includes(request.routeOptions.url ?? "")) {
+        return fail(403, "Change your password before using this workspace.");
+      }
       setTenantAccount(request, account);
     }
     return code ? withTradingDatabase(trading, code, run, staffLimit, locationLimit) : run();
@@ -73,7 +85,7 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
   try {
     const registry = organizationDatabases;
     if (selection === "protected" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
-        !["/api/v1/vendor/deletion-requests", "/api/v1/realtime/token"].includes(request.routeOptions.url ?? "")) {
+        !["/api/v1/vendor/deletion-requests", "/api/v1/realtime/token", "/api/v1/auth/change-password"].includes(request.routeOptions.url ?? "")) {
       return await registry.withVendorMutation(code, async ({ expiry, staff, locations }, trading) => {
         if (planIsReadOnly(expiry)) {
           return reply.code(403).send({ ...formatFailResponse({ message: "The subscription expired. This workspace is read-only." }), code: "PLAN_READ_ONLY" });

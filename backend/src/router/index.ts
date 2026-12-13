@@ -12,7 +12,7 @@ import { requireAuth } from "@/helper/auth.guard.ts";
  */
 type Handler = (request: any, reply: any) => unknown;
 import authController from "@/controllers/auth.controller.ts";
-import { platformSignIn } from "@/controllers/platform-auth.controller.ts";
+import { platformRefresh, platformSignIn } from "@/controllers/platform-auth.controller.ts";
 import { activateOwner, requestVendorDeletion, registerPlatformRoutes, observePlatformRequest } from "@/controllers/platform.controller.ts";
 import {
   acknowledgeWorkspaceSnapshot, approveWorkspaceDevice, deviceLifecycleStatus, downloadWorkspaceSnapshot, issueDeviceLifecycleGrant,
@@ -31,6 +31,9 @@ import categoryController from "@/controllers/category.controller.ts";
 import menuController from "@/controllers/menu.controller.ts";
 import { readPublicMenu, saveMenuPublication } from "@/controllers/menu-publication.controller.ts";
 import { issueRealtimeToken } from "@/controllers/realtime.controller.ts";
+import { importBodyLimit, importReport, submitImport } from "@/controllers/import.controller.ts";
+import { activateStaff, changeVendorPassword, confirmPasswordReset, requestPasswordReset, sendStaffInvite } from "@/controllers/account-recovery.controller.ts";
+import { applyVendorTemplate, completeVendorSetup, listVendorTemplates } from "@/controllers/vendor-setup.controller.ts";
 import notificationController from "@/controllers/notification.controller.ts";
 import orderController from "@/controllers/order.controller.ts";
 import pricingRuleController from "@/controllers/pricing-rule.controller.ts";
@@ -125,7 +128,11 @@ const registerRoutes = async (server: FastifyInstance) => {
   mountAuth("/jwt_user/token", "sign-in", jwtUserController.createToken);
   mountAuth("/jwt_user/refresh", "refresh", jwtUserController.refreshToken);
   mountAuth("/jwt_user/revoke", "revoke", jwtUserController.revokeToken);
+  mountAuth("/auth/password-reset/request", "sign-in", requestPasswordReset);
+  mountAuth("/auth/password-reset/confirm", "sign-in", confirmPasswordReset);
+  mountAuth("/auth/activate-staff", "sign-in", activateStaff);
   server.post(route("/platform/auth/sign-in"), platformSignIn);
+  server.post(route("/platform/auth/refresh"), platformRefresh);
   server.post(route("/auth/activate-owner"), activateOwner);
   server.get(route("/device/lifecycle"), deviceLifecycleStatus);
   server.post(route("/device/receipts"), syncDeviceReceipt);
@@ -157,7 +164,11 @@ const registerRoutes = async (server: FastifyInstance) => {
     // produce its own 401, so it would work either way — registered here so "who am
     // I" cannot be asked anonymously.
     api.get(route("/auth/me"), authController.me);
+    api.post(route("/auth/change-password"), changeVendorPassword);
     api.get(route("/locations"), workspaceLocations);
+    api.get(route("/vendor/templates"), listVendorTemplates);
+    api.post(route("/vendor/templates/:code/apply"), applyVendorTemplate);
+    api.post(route("/vendor/setup/complete"), completeVendorSetup);
     api.post(route("/locations"), saveWorkspaceLocation);
     api.patch(route("/locations/:id"), saveWorkspaceLocation);
     api.get(route("/analytics"), workspaceAnalytics);
@@ -192,6 +203,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.get(route("/users"), userController.getAll);
     api.get(route("/users/:id"), userController.getById);
     api.post(route("/users"), userController.create);
+    api.post(route("/users/:id/invite"), sendStaffInvite);
     api.put(route("/users/:id"), userController.update);
     api.patch(route("/users/:id"), userController.update);
 
@@ -220,6 +232,8 @@ const registerRoutes = async (server: FastifyInstance) => {
     mountReadOnly(api, "/audit_events", auditEventController);
     mountReadOnly(api, "/devices", workspaceDevices);
     mountReadOnly(api, "/import_batches", workspaceImports);
+    api.post(route("/import_batches"), { bodyLimit: importBodyLimit }, submitImport);
+    api.get(route("/import_batches/:id/rows"), importReport);
     mountReadOnly(api, "/reconciliation_exceptions", workspaceExceptions);
     api.post(route("/reconciliation_exceptions/:id/resolve"), resolveWorkspaceException);
     mountReadOnly(api, "/cash_sessions", workspaceCashSessions);

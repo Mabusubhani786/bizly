@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { Plus } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -11,10 +12,12 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
+import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
 import { type WorkspacePage } from "@/config/menu"
 import { analyticsPeriods, editorValues, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, listWorkspaceRecords, saveWorkspaceRecord } from "@/lib/api"
@@ -50,7 +53,7 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: { code: stri
   return typeof raw === "string" || typeof raw === "number" ? String(raw) : "—"
 }
 
-type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
+type RecordPanel = { mode: "create" } | { mode: "import" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 export function VendorWorkspacePage({ workspace, account }: { workspace: WorkspacePage; account: User }) {
@@ -58,6 +61,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
   const analytics = workspace.id === "analytics"
+  const importing = workspace.id === "imports"
   const [page, setPage] = useState(1)
   const [query, setQuery] = useState("")
   const [period, setPeriod] = useState("today")
@@ -66,11 +70,12 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const [currency, setCurrency] = useState<{ code: string; exponent: number }>()
   const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
-  const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pages: number; error?: string }>()
+  const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pages: number; details?: RecordRow; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState("")
   const [problem, setProblem] = useState("")
+  const [menuLink, setMenuLink] = useState<{ menu: string; token: string }>()
   const canEdit = owner && !!config.fields?.length
   const cashReviewId = workspace.id === "cash" && panel?.mode === "view" ? String(panel.row.uuid) : ""
   useReceiptRealtime(orderPage || analytics || ["cash", "inventory", "reconciliation"].includes(workspace.id),
@@ -94,7 +99,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     const abort = new AbortController()
     void listWorkspaceRecords<RecordRow>(url, abort.signal).then(
       response => {
-        if (!abort.signal.aborted) setResult({ key, rows: response.data, pages: response.pagination?.total_page_count ?? 1 })
+        if (!abort.signal.aborted) setResult({ key, rows: response.data, pages: response.pagination?.total_page_count ?? 1,
+          details: response.key_value })
       },
       error => {
         if (!abort.signal.aborted) setResult({ key, rows: [], pages: 0, error: errorText(error) })
@@ -105,7 +111,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
 
   useEffect(() => {
     const abort = new AbortController()
-    if (analytics) {
+    if (analytics || importing) {
       void listWorkspaceRecords<{ uuid: string; id: number; name: string }>("/locations", abort.signal)
         .then(response => { if (!abort.signal.aborted) setLocations(response.data) }).catch(() => {})
     }
@@ -117,7 +123,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
         }).catch(() => {})
     }
     return () => abort.abort()
-  }, [analytics, workspace.id])
+  }, [analytics, importing, workspace.id])
 
   useEffect(() => {
     if (!cashReviewId) return
@@ -165,7 +171,61 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     run(async () => { await saveWorkspaceRecord(path, method, values) }, message)
   }
 
-  const row = panel && panel.mode !== "create" ? panel.row : undefined
+  function importFile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const file = fields.get("file")
+    if (!(file instanceof File) || !file.size || file.size > 512 * 1024) {
+      setProblem("Choose a CSV or XLSX file up to 512 KB.")
+      return
+    }
+    const site = fields.get("location_uuid")
+    run(async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const content = btoa(Array.from(bytes, value => String.fromCharCode(value)).join(""))
+      await saveWorkspaceRecord("/import_batches", "POST", {
+        entity: fields.get("entity"), filename: file.name, content, ...(site ? { location_uuid: site } : {}),
+      })
+    }, "Import completed. Open the batch to download its row report.")
+  }
+
+  async function downloadImportReport(record: RecordRow) {
+    setBusy(true)
+    setProblem("")
+    try {
+      const response = await listWorkspaceRecords<RecordRow>("/import_batches/" + encodeURIComponent(String(record.uuid)) + "/rows")
+      const columns = ["row_number", "natural_key", "target_id", "error"]
+      const cell = (value: unknown) => {
+        const text = String(value ?? "")
+        return '"' + (/^[=+@\-\s]/.test(text) ? "'" : "") + text.replaceAll('"', '""') + '"'
+      }
+      const report = [columns.join(","), ...response.data.map(row => columns.map(key => cell(row[key])).join(","))].join("\r\n")
+      const url = URL.createObjectURL(new Blob([report], { type: "text/csv;charset=utf-8" }))
+      const link = document.createElement("a")
+      link.download = "import-report.csv"
+      link.href = url
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) { setProblem(errorText(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function publishMenu(record: RecordRow) {
+    setBusy(true)
+    setProblem("")
+    try {
+      const menu = String(record.uuid)
+      const publication = await saveWorkspaceRecord("/menus/" + encodeURIComponent(menu) + "/publish", "POST")
+      const token = String(publication.public_path).split("/").at(-1)
+      if (!token) throw new Error("Missing publication token")
+      setMenuLink({ menu, token })
+      setPanel({ mode: "view", row: { ...record, is_published: true } })
+      setRevision(current => current + 1)
+    } catch (error) { setProblem(errorText(error)) }
+    finally { setBusy(false) }
+  }
+
+  const row = panel && "row" in panel ? panel.row : undefined
   const orderItems = orderPage && Array.isArray(row?.items) ? row.items as OrderLine[] : []
   const returnable = orderItems.filter(item => item.qty > item.returned_qty)
   const pendingRefunds = orderPage && owner && row ? [
@@ -175,7 +235,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       Number((row.cancellation as RecordRow).refund_due_minor) > 0 && !(row.cancellation as RecordRow).refund_settled_at
       ? [{ id: "cancellation", refund_minor: Number((row.cancellation as RecordRow).refund_due_minor) }] : []),
   ] : []
-  const title = panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
+  const title = panel?.mode === "import" ? "Import catalog or stock" : panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
     : panel?.mode === "edit" ? "Edit " + config.singular : panel?.mode === "delete" ? "Delete " + config.singular
       : panel?.mode === "payment" ? "Record payment" : panel?.mode === "cancel" ? "Cancel order"
         : panel?.mode === "return" ? "Return items" : panel?.mode === "resolve" ? "Resolve exception"
@@ -195,7 +255,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold">{workspace.label}</h1>
-        {canEdit || orderPage ? <Button onClick={() => show({ mode: "create" })}>
+        {importing && owner ? <Button onClick={() => show({ mode: "import" })}>Import file</Button>
+          : canEdit || orderPage ? <Button onClick={() => show({ mode: "create" })}>
           <Plus /> Create {config.singular}
         </Button> : workspace.id === "notifications" ? <Button variant="outline" disabled={busy} onClick={() => run(async () => {
           await saveWorkspaceRecord("/notifications/read-all", "PATCH")
@@ -203,6 +264,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       </div>
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
+      {workspace.id === "cash" && <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />}
       {config.searchable && <form className="flex max-w-md items-end gap-2" onSubmit={event => {
         event.preventDefault()
         setQuery(String(new FormData(event.currentTarget).get("q") ?? "").trim())
@@ -223,6 +285,9 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
             {locations.map(item => <NativeSelectOption key={item.uuid} value={item.uuid}>{item.name}</NativeSelectOption>)}
           </NativeSelect></Field>
       </div>}
+      {analytics && typeof loaded?.details?.as_of === "string" && <p className="text-sm text-muted-foreground">
+        As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
+      </p>}
       {!loaded ? <div role="status" aria-label={`Loading ${workspace.label}`} className="space-y-3">
         {[0, 1, 2].map(index => <Skeleton key={index} className="h-10" />)}
       </div> : loaded.error ? <Alert variant="destructive">
@@ -252,12 +317,28 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     {panel && <WorkspaceDrawer title={title} description={dialogDescription} busy={busy}
       actions={panel.mode === "view" ? undefined : <Button disabled={busy} type="submit" form="vendor-record-form"
         variant={panel.mode === "delete" ? "destructive" : "default"}>
-        {{ create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
+        {{ import: "Import", create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
           cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-        {panel.mode === "create" && orderPage ? <VendorOrderForm formId="vendor-record-form"
+        {panel.mode === "import" ? <form id="vendor-record-form" onSubmit={importFile} className="space-y-3">
+          <Field><FieldLabel htmlFor="import-entity">Data type</FieldLabel>
+            <NativeSelect id="import-entity" name="entity" className="w-full" required>
+              {["categories", "products", "menus", "inventory"].map(value =>
+                <NativeSelectOption key={value} value={value}>{recordLabel(value)}</NativeSelectOption>)}
+            </NativeSelect>
+          </Field>
+          <Field><FieldLabel htmlFor="import-location">Stock location</FieldLabel>
+            <NativeSelect id="import-location" name="location_uuid" className="w-full">
+              <NativeSelectOption value="">Default location</NativeSelectOption>
+              {locations.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
+            </NativeSelect>
+          </Field>
+          <Field><FieldLabel htmlFor="import-file">CSV or XLSX file</FieldLabel>
+            <Input id="import-file" name="file" type="file" accept=".csv,.xlsx" required />
+          </Field>
+        </form> : panel.mode === "create" && orderPage ? <VendorOrderForm formId="vendor-record-form"
           onSave={work => run(work, "Order draft saved.")} />
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
@@ -334,6 +415,38 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                         { key: "total", label: "Total", format: "money" })}</p>}
                   </div>}
                   <div className="flex flex-wrap gap-2">
+                    {workspace.id === "devices" && owner && panel.row.status === "pending" &&
+                      typeof panel.row.created_by === "string" && typeof panel.row.location_id === "string" &&
+                      <Button disabled={busy} onClick={() => run(async () => {
+                        await saveWorkspaceRecord("/devices/" + encodeURIComponent(String(panel.row.uuid)) + "/approve", "POST", {
+                          user_uuids: [panel.row.created_by], offline_until: new Date(Date.now() + 7 * 86400000).toISOString(),
+                        })
+                        await saveWorkspaceRecord("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
+                      }, "Device approved. Prepare the browser from Cash sessions.")}>Approve for registrant</Button>}
+                    {workspace.id === "devices" && owner && panel.row.status === "active" &&
+                      <Button disabled={busy} variant="outline" onClick={() => run(async () => {
+                        await saveWorkspaceRecord("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
+                      }, "Workspace snapshot published.")}>Publish snapshot</Button>}
+                    {workspace.id === "devices" && owner && panel.row.status === "active" &&
+                      <Button disabled={busy} variant="outline" onClick={() =>
+                        runRowAction(panel.row, "/status", "PATCH", "Device suspended.", { status: "suspended" })}>Suspend device</Button>}
+                    {workspace.id === "devices" && owner && panel.row.status !== "retired" &&
+                      <Button disabled={busy} variant="outline" onClick={() =>
+                        runRowAction(panel.row, "/status", "PATCH", "Device retired.", { status: "retired" })}>Retire device</Button>}
+                    {workspace.id === "staff" && owner && panel.row.status === "invited" &&
+                      <Button disabled={busy} onClick={() => runRowAction(panel.row, "/invite", "POST", "Invitation queued.")}>Send invitation</Button>}
+                    {importing && <Button disabled={busy} variant="outline" onClick={() => void downloadImportReport(panel.row)}>Download row report</Button>}
+                    {orderPage && panel.row.status !== "draft" && typeof panel.row.receipt_code === "string" &&
+                      <Link to="/bill/$code" params={{ code: panel.row.receipt_code }} className="inline-flex items-center px-2 underline">View bill</Link>}
+                    {workspace.id === "menus" && owner && panel.row.is_active === true &&
+                      <Button disabled={busy} variant="outline" onClick={() => void publishMenu(panel.row)}>
+                        {panel.row.is_published ? "Replace menu link" : "Publish menu"}
+                      </Button>}
+                    {workspace.id === "menus" && owner && !!panel.row.is_published &&
+                      <Button disabled={busy} variant="outline" onClick={() => {
+                        setMenuLink(undefined)
+                        runRowAction(panel.row, "/publication", "DELETE", "Menu link revoked.")
+                      }}>Unpublish menu</Button>}
                     {canEdit && <Button variant="outline" onClick={() => show({ mode: "edit", row: panel.row })}>Edit</Button>}
                     {canEdit && config.deletable && <Button variant="destructive" onClick={() => show({ mode: "delete", row: panel.row })}>Delete</Button>}
                     {canToggleAvailability && !owner && <Button variant="outline" disabled={busy} onClick={() =>
@@ -360,6 +473,11 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                     {workspace.id === "notifications" && !panel.row.read_at &&
                       <Button disabled={busy} onClick={() => runRowAction(panel.row, "/read", "PATCH", "Notification marked as read.")}>Mark as read</Button>}
                   </div>
+                  {workspace.id === "menus" && menuLink && menuLink.menu === panel.row.uuid &&
+                    <div className="space-y-2">
+                      <Link to="/public-menu/$token" params={{ token: menuLink.token }} className="underline">Open public menu</Link>
+                      <ShareQr value={window.location.origin + "/public-menu/" + encodeURIComponent(menuLink.token)} label="Public menu QR code" />
+                    </div>}
                 </div>}
       </div>
     </WorkspaceDrawer>}

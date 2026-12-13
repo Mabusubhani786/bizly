@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { business, categories, menus, pricingRules, products, users } from "../../drizzle/schema.ts";
 import { devices, deviceUsers, locations, stockBalances, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "./database-address.ts";
@@ -53,14 +53,14 @@ export async function approveDevice(db: TradingDb, ownerUuid: string, deviceUuid
   });
 }
 
-export async function createWorkspaceSnapshot(db: TradingDb, ownerUuid: string, locationUuid: string) {
+export async function createWorkspaceSnapshot(db: TradingDb, ownerUuid: string, locationUuid: string, onlyIfChanged = false) {
   return db.transaction(async (tx) => {
     await requireOwner(tx, ownerUuid);
     const [location] = await tx.select().from(locations).where(and(
       eq(locations.uuid, locationUuid), eq(locations.is_active, true),
     )).for("update");
     if (!location) throw new DatabaseSetupError("Active location required.");
-    const [latest] = await tx.select({ version: workspaceSnapshots.version }).from(workspaceSnapshots)
+    const [latest] = await tx.select({ uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version }).from(workspaceSnapshots)
       .where(eq(workspaceSnapshots.location_id, locationUuid)).orderBy(desc(workspaceSnapshots.version)).limit(1);
     const [settings] = await tx.select({
       currency_code: business.currency_code, currency_exponent: business.currency_exponent,
@@ -70,20 +70,38 @@ export async function createWorkspaceSnapshot(db: TradingDb, ownerUuid: string, 
     const catalog = await tx.select({
       uuid: products.uuid, name: products.name, is_available: products.is_available, price_minor: products.price_minor,
       track_inventory: products.track_inventory, is_taxable: products.is_taxable, category_refs: products.categories,
-    }).from(products).where(eq(products.is_deleted, false));
+    }).from(products).where(eq(products.is_deleted, false)).orderBy(products.uuid);
     const activeCategories = await tx.select().from(categories)
-      .where(and(eq(categories.is_deleted, false), eq(categories.is_active, true)));
+      .where(and(eq(categories.is_deleted, false), eq(categories.is_active, true))).orderBy(categories.uuid);
     const activeMenus = await tx.select({ uuid: menus.uuid, name: menus.name, items: menus.items }).from(menus)
-      .where(and(eq(menus.is_deleted, false), eq(menus.is_active, true)));
-    const rules = await tx.select().from(pricingRules).where(and(eq(pricingRules.is_deleted, false), eq(pricingRules.is_active, true)));
+      .where(and(eq(menus.is_deleted, false), eq(menus.is_active, true))).orderBy(menus.uuid);
+    const rules = await tx.select().from(pricingRules).where(and(eq(pricingRules.is_deleted, false), eq(pricingRules.is_active, true)))
+      .orderBy(pricingRules.uuid);
+    const payload = { settings, products: catalog, categories: activeCategories, menus: activeMenus, rules };
+    if (onlyIfChanged && latest) {
+      const [unchanged] = await tx.select().from(workspaceSnapshots).where(and(
+        eq(workspaceSnapshots.uuid, latest.uuid), sql`${workspaceSnapshots.payload} - 'stock' = ${JSON.stringify(payload)}::jsonb`,
+      ));
+      if (unchanged) return unchanged;
+    }
     const stock = await tx.select({ product_id: stockBalances.product_id, quantity: stockBalances.quantity })
       .from(stockBalances).where(eq(stockBalances.location_id, locationUuid));
     const [snapshot] = await tx.insert(workspaceSnapshots).values({
       location_id: locationUuid, version: (latest?.version ?? 0) + 1, created_by: ownerUuid,
-      payload: { settings, products: catalog, categories: activeCategories, menus: activeMenus, rules, stock },
+      payload: { ...payload, stock },
     }).returning();
     return snapshot!;
   });
+}
+
+export async function refreshDeviceSnapshots(db: TradingDb) {
+  const [owner] = await db.select({ uuid: users.uuid }).from(users)
+    .where(and(eq(users.role_code, "VENDOR_OWNER"), eq(users.status, "active"))).orderBy(users.id).limit(1);
+  if (!owner) return;
+  const sites = await db.selectDistinct({ uuid: locations.uuid }).from(locations)
+    .innerJoin(devices, eq(devices.location_id, locations.uuid))
+    .where(and(eq(locations.is_active, true), eq(devices.status, "active")));
+  for (const site of sites) await createWorkspaceSnapshot(db, owner.uuid, site.uuid, true);
 }
 
 export async function confirmDeviceSnapshot(db: TradingDb, deviceUuid: string, userUuid: string, snapshotUuid: string) {

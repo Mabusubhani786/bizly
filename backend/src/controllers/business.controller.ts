@@ -25,7 +25,7 @@ export default new RestController(business, {
   writable: ["name", "business_description", "business_type", "business_type_label", "logo_url", "owner_image_url", "background_image_url",
     "address", "phone", "email", "country", "timezone", "currency_code",
     "currency_exponent", "tax_registration_number", "receipt_header", "receipt_footer",
-    "week_starts_on", "negative_stock_policy", "return_window_days", "setup_completed"],
+    "week_starts_on", "negative_stock_policy", "return_window_days"],
   async preSave(values, _operation, { request, tx, existing }) {
     const changes = parseVendorProfile(values, existing);
     if (Object.keys(changes).length) {

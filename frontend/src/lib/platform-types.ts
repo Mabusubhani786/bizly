@@ -18,6 +18,8 @@ export const businessTypeLabel = (type?: string | null, label?: string | null) =
   type === "other" && label ? label : typeLabels[type as keyof typeof typeLabels] ?? "—"
 
 export interface VendorProfile {
+  setup_required?: boolean
+  setup_completed?: boolean
   business_description?: string | null
   business_type?: string | null
   business_type_label?: string | null

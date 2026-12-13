@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
-import { menus, products } from "../../drizzle/schema.ts";
+import { business, menus, products } from "../../drizzle/schema.ts";
 import { menuPublications } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "../db/database-address.ts";
 import { formatSuccessResponse } from "../helper/response-formatter.ts";
@@ -49,8 +49,11 @@ export async function saveMenuPublication(request: FastifyRequest, reply: Fastif
           price_minor: item.price_minor ?? product.price, image_url: publicImage(product.image) }] : [];
       });
       if (!items.length) throw new RequestError("Add an available item before publishing.", 409);
+      const [currency] = await tx.select({ currency_code: business.currency_code, currency_exponent: business.currency_exponent })
+        .from(business).where(eq(business.business_key, "business"));
+      if (!currency) throw new RequestError("Business currency is unavailable.", 409);
       const token = code + "." + randomBytes(32).toString("base64url");
-      await tx.insert(menuPublications).values({ menu_id: menu.uuid, token_hash: hashToken(token), items, created_by: actor.uuid });
+      await tx.insert(menuPublications).values({ menu_id: menu.uuid, token_hash: hashToken(token), items, ...currency, created_by: actor.uuid });
       return { published: true, public_path: "/api/v1/public/menus/" + token };
     });
     return reply.send(formatSuccessResponse({ message: "Menu publication saved.", data }));
@@ -65,14 +68,22 @@ export async function readPublicMenu(request: FastifyRequest, reply: FastifyRepl
     const code = token?.match(/^([a-z][a-z0-9_]{2,23})\.[A-Za-z0-9_-]{43}$/)?.[1];
     if (!token || !code || !organizationDatabases) throw new RequestError("Menu not found.", 404);
     const db = await organizationDatabases.activeDatabase(code);
-    const [publication] = await db.select({ items: menuPublications.items }).from(menuPublications)
+    const [publication] = await db.select({ items: menuPublications.items, name: menus.name, description: menus.description,
+      currency_code: menuPublications.currency_code, currency_exponent: menuPublications.currency_exponent })
+      .from(menuPublications)
       .innerJoin(menus, eq(menus.uuid, menuPublications.menu_id))
       .where(and(eq(menuPublications.token_hash, hashToken(token)), isNull(menuPublications.revoked_at),
         eq(menus.is_deleted, false), eq(menus.is_active, true), eq(menus.is_published, true)));
     if (!publication) throw new RequestError("Menu not found.", 404);
+    const [legacyCurrency] = publication.currency_code === null ? await db.select({
+      currency_code: business.currency_code, currency_exponent: business.currency_exponent,
+    }).from(business).where(eq(business.business_key, "business")) : [];
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({
       message: "Menu fetched.", data: publication.items.map(({ name, description, price_minor, image_url }) =>
         ({ name, description, price_minor, image_url })),
+      keyValue: { name: publication.name, description: publication.description,
+        currency_code: publication.currency_code ?? legacyCurrency?.currency_code,
+        currency_exponent: publication.currency_exponent ?? legacyCurrency?.currency_exponent },
     }));
   } catch (error) {
     return respondToError(reply, "public menu", error instanceof DatabaseSetupError ? new RequestError("Menu not found.", 404) : error);

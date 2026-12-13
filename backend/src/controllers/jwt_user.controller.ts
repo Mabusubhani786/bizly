@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, eq, gt } from "drizzle-orm";
 import { currentOrganizationCode, getTradingDatabase } from "../../drizzle/index.ts";
@@ -135,10 +136,12 @@ class JwtUserController {
 
       const userSnapshot = publicUser(user);
       const userId = String(user.uuid);
+      const sessionId = randomUUID();
 
       const accessToken = generateAccessToken({
         ...organizationClaim(),
         sub: userId,
+        sid: sessionId,
         email: user.email,
         user_name: user.user_name,
         user_data: userSnapshot,
@@ -154,6 +157,7 @@ class JwtUserController {
       const ipAddress = request.ip;
 
       await getTradingDatabase().insert(userAuthTokens).values({
+        uuid: sessionId,
         user_id: user.uuid,
         created_time: accessToken.issuedAt,
         created_by: user.uuid,
@@ -253,6 +257,7 @@ class JwtUserController {
       const accessToken = generateAccessToken({
         ...organizationClaim(),
         sub: String(user.uuid),
+        sid: tokenRecord.uuid,
         email: user.email,
         user_name: user.user_name,
         user_data: userSnapshot,
