@@ -9,6 +9,22 @@ One PostgreSQL cluster hosts two kinds of application database.
 
 The Owner and Staff of one vendor share its database. The parent directory stores the Owner's email and UUID for discovery. The corresponding tenant account uses that UUID. Credentials for tenant users belong in the tenant database, while the Super Admin credential stays in the parent.
 
+## Consolidated SQL
+
+| File | Database structure |
+|---|---|
+| [parent.sql](./parent.sql) | Platform users and sessions, vendor registry and sites, plans and subscriptions, activation, images, lifecycle, and platform jobs |
+| [vendor.sql](./vendor.sql) | The schema shared by every vendor, including users, locations, catalog, orders, payments, inventory, devices, cash sessions, reporting, and audit |
+
+Each file contains the current table definitions, types, defaults, indexes, and row-level security settings. Primary keys, unique constraints, checks, and foreign keys appear inside their `CREATE TABLE` definitions. Tables are ordered so referenced tables exist before their foreign keys are declared. To regenerate the files after a Drizzle migration, run these commands from `backend/` with PostgreSQL 19 tools. Set `PG_BIN` if the binaries are outside the path returned by `pg_config --bindir`.
+
+```sh
+npm run db:sql:export
+npm run db:sql:export -- --check
+```
+
+The exporter applies the Drizzle migrations and column layout in a disposable local cluster, restores each SQL file into an empty database, and compares the restored schema with the source. The files contain schema only. Application provisioning handles data seeds, migration tracking, per-vendor roles, and runtime grants. Continue using the existing Drizzle commands to install or upgrade application databases. The [Supabase Realtime policy](../supabase/realtime.sql) runs in its dedicated Realtime database.
+
 ## Check organization connections
 
 Run these commands from `backend/` using `DATABASE_URL` and the `VENDOR_DB_ENCRYPTION_KEY` used during provisioning.

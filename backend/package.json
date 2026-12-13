@@ -12,6 +12,7 @@
     "platform:worker": "node --import tsx src/db/platform-worker.ts",
     "test": "node --import tsx src/helper/order-totals.test.ts",
     "test:db:workflows": "bash scripts/test-db-workflows.sh",
+    "db:sql:export": "node --import tsx scripts/export-database-sql.ts",
     "verify:auth": "node --import tsx src/helper/auth.guard.verify.ts",
     "db:setup": "npm run db:postgres:migrate && node --import tsx src/db/post-install.ts",
     "db:drop": "node --import tsx src/db/database-maintenance.ts drop",

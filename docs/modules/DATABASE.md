@@ -26,6 +26,8 @@ The database workflow suite uses two vendors on a disposable PostgreSQL cluster.
 
 ## Provisioning and maintenance
 
+- The consolidated [parent SQL](../../backend/drizzle/parent.sql) and [vendor SQL](../../backend/drizzle/vendor.sql) show the current schema in one file per database type. The vendor file covers every child database. [Export and verification commands](../../backend/drizzle/README.md#consolidated-sql).
+
 - Apply parent migration `0012_platform_refresh_sessions` and vendor migrations `0012_vendor_setup_gate` and `0013_menu_publication_currency` before deploying this version. Existing parent access tokens can expire normally. Existing vendor profiles retain their previous readiness behavior. Newly published menus store their currency with the published items.
 
 - `npm run db:post-install` validates the JSON configuration, applies parent migrations, and provisions or upgrades the listed vendor databases. Unlisted vendor databases are skipped. Existing vendors retain their codes and database names. New vendors get a generated eight-character `organization_code` and a database name derived from the business name. [Post-install configuration](../../backend/drizzle/post-install.json) · [Installer](../../backend/src/db/cluster-post-install.ts).
