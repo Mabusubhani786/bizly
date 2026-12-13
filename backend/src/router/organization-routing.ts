@@ -41,7 +41,7 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
     selection === "refresh" && typeof body.refresh_token === "string" ? verifyJwt(body.refresh_token.trim(), "refresh") :
     selection === "revoke" && typeof body.access_token === "string" ? verifyJwt(body.access_token.trim(), "access") : undefined;
   const fail = (code: number, message: string) => reply.code(code).send({ status: "fail", data: [], message });
-  const execute = async (trading: TradingDb, code?: string, staffLimit?: number) => {
+  const execute = async (trading: TradingDb, code?: string, staffLimit?: number, locationLimit?: number) => {
     if (selection === "protected") {
       if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
       const [account] = await trading.select({
@@ -52,7 +52,7 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
       if (!account || !tenantRouteAllowed(request, account)) return fail(403, "Workspace access denied.");
       setTenantAccount(request, account);
     }
-    return code ? withTradingDatabase(trading, code, run, staffLimit) : run();
+    return code ? withTradingDatabase(trading, code, run, staffLimit, locationLimit) : run();
   };
   if (!organizationDatabases && selection === "sign-in" && body.customer_code !== undefined) {
     return fail(503, "Customer sign-in is unavailable.");
@@ -73,12 +73,12 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
   try {
     const registry = organizationDatabases;
     if (selection === "protected" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
-        request.routeOptions.url !== "/api/v1/vendor/deletion-requests") {
-      return await registry.withVendorMutation(code, async ({ expiry, staff }, trading) => {
+        !["/api/v1/vendor/deletion-requests", "/api/v1/realtime/token"].includes(request.routeOptions.url ?? "")) {
+      return await registry.withVendorMutation(code, async ({ expiry, staff, locations }, trading) => {
         if (planIsReadOnly(expiry)) {
           return reply.code(403).send({ ...formatFailResponse({ message: "The subscription expired. This workspace is read-only." }), code: "PLAN_READ_ONLY" });
         }
-        return execute(trading, code, staff);
+        return execute(trading, code, staff, locations);
       });
     }
     return await execute(await registry.activeDatabase(code), code);

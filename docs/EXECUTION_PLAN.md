@@ -1,8 +1,10 @@
 # Bizly module execution plan
 
+See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+
 Baseline 2026-12-11, commit `c4f4c3f`. The [PRD](../PRD/Bizly_Product_Requirements_Specification_v3.md) defines M1–M16, the [flow review](./E2E_REVIEW.md) records observed behavior, and the [pending tracker](./TASK_PENDING.md) owns task checkboxes. Rows below assign work to frontend, backend, and database and give one shared completion gate.
 
-Use the [technology stack](./TECH_STACK.md) for the runtime and tenant boundaries and the [module worklists](./modeule/README.md) for the detailed Backend, Frontend, Database and Security checklists and the PRD flow index.
+Use the [technology stack](./TECH_STACK.md) for the runtime and tenant boundaries and the [module worklists](./modules/README.md) for the detailed Backend, Frontend, Database and Security checklists and the PRD flow index.
 
 ## Delivery sequence
 

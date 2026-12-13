@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { products } from "../../drizzle/schema.ts";
 import { notificationOutbox, reconciliationExceptions, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { users } from "../../drizzle/schema.ts";
@@ -42,6 +42,11 @@ export async function applyStock(
   if (quantity < 0) {
     await flagReceipt(tx, receipt, "negative_stock", { productUuid, locationUuid: receipt.location_id, quantity },
       "negative_stock:" + receipt.location_id + ":" + productUuid);
+  } else if (balance && balance.quantity < 0) {
+    // Recovery ends the shortage; the next one raises its own exception.
+    await tx.update(reconciliationExceptions).set({ resolved_at: new Date(), resolution: "stock_recovered" })
+      .where(and(eq(reconciliationExceptions.dedupe_key, "negative_stock:" + receipt.location_id + ":" + productUuid),
+        isNull(reconciliationExceptions.resolved_at)));
   }
   if (balance && balance.quantity > product.low_stock_threshold && quantity <= product.low_stock_threshold) {
     const owners = await tx.select({ uuid: users.uuid }).from(users)

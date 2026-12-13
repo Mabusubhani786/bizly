@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { business, orders, pricingRules, products, type OrderItem, users } from "../../drizzle/schema.ts";
 import { dailySales, locations, paymentRecords, receiptOrders, reversals, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { parsePaymentMethod } from "../helper/payment-method.ts";
+import { reconcileSaleTotals } from "../helper/order-totals.ts";
 import { postCashMovement } from "./sync-cash.ts";
 import { boolean, int, list, object, text, uuid } from "./sync-input.ts";
 import { applyStock, flagReceipt, ReceiptIssue, type Receipt } from "./sync-stock.ts";
@@ -13,15 +14,20 @@ const money = (value: unknown, key: string) => int(value, key, 0, Number.MAX_SAF
 const amountShare = (amount: number, numerator: number, denominator: number) =>
   denominator === 0 ? 0 : Number((BigInt(amount) * BigInt(numerator) * 2n + BigInt(denominator)) / (2n * BigInt(denominator)));
 
-async function projectSale(tx: TradingTransaction, receipt: Receipt, order: Order, timezone: string, reversal?: number) {
-  // An adjustment belongs to the original sale's business day even if it is uploaded later.
+async function projectSale(tx: TradingTransaction, receipt: Receipt, order: Order, timezone: string,
+  reversal?: { kind: "cancel" | "return"; amount: number }) {
+  // A sale counts on its confirmation day. A return reduces revenue on the day it is
+  // recorded (RULE-07). A cancellation corrects the original sale day, because a
+  // cancelled order never counts as a sale.
+  const at = reversal?.kind === "return" ? receipt.occurred_at : order.confirmed_at ?? receipt.occurred_at;
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(order.confirmed_at ?? receipt.occurred_at);
+  }).formatToParts(at);
   const day = ["year", "month", "day"].map((field) => parts.find((part) => part.type === field)?.value).join("-");
-  const sales = reversal === undefined ? (order.totals?.grand_minor ?? 0) : 0;
-  const reversed = reversal ?? 0;
-  const count = reversal === undefined ? 1 : 0;
+  const grand = order.totals?.grand_minor ?? 0;
+  const sales = reversal === undefined ? grand : reversal.kind === "cancel" ? -grand : 0;
+  const count = reversal === undefined ? 1 : reversal.kind === "cancel" ? -1 : 0;
+  const reversed = reversal?.kind === "return" ? reversal.amount : 0;
   await tx.insert(dailySales).values({
     location_id: receipt.location_id, day, currency_code: order.currency_code, order_type: order.order_type,
     sales_minor: sales, sales_count: count, reversed_minor: reversed, last_applied_at: new Date(),
@@ -124,6 +130,16 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
       (totals.discount_minor > amountShare(totals.subtotal_minor, user.discount_limit_bps, 10000) ||
        (user.discount_max_minor !== null && totals.discount_minor > user.discount_max_minor))) {
     await flagReceipt(tx, receipt, "discount_limit", { discountMinor: totals.discount_minor });
+  }
+  // The sale is kept even when a component disagrees; the Owner reviews the exception.
+  const mismatched = reconcileSaleTotals(
+    items.map((line) => ({ unit_price_minor: line.unit_price_minor, qty: line.qty, discount_minor: line.discount_minor,
+      tax_minor: line.tax_minor, total_minor: line.total_minor })),
+    rules.map((rule) => ({ kind: rule.kind, value_type: rule.value_type, value: rule.value, is_inclusive: rule.is_inclusive })),
+    totals,
+  );
+  if (mismatched.length) {
+    await flagReceipt(tx, receipt, "totals_mismatch", { fields: mismatched }, "totals_mismatch:" + receipt.reference);
   }
   const [order] = await tx.insert(orders).values({
     uuid: orderUuid, order_number: number, bill_code: number, receipt_code: orderUuid, idempotency_key: receipt.reference,
@@ -269,7 +285,7 @@ async function applyReversal(tx: TradingTransaction, receipt: Receipt, order: Or
     status: cancel ? "cancelled" : [...remaining.values()].every((remaining) => remaining === 0) ? "fully_returned" : "partially_returned",
     refund_pending: order.refund_pending || (!settled && refund > 0), updated_by: receipt.user_id,
   }).where(eq(orders.uuid, order.uuid));
-  await projectSale(tx, receipt, order, settings.timezone, reversed);
+  await projectSale(tx, receipt, order, settings.timezone, { kind: cancel ? "cancel" : "return", amount: reversed });
 }
 
 export async function applyOrderReceipt(tx: TradingTransaction, receipt: Receipt, user: User) {

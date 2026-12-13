@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import RestController, { isObject, isRecordReference, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { cancelOrder, completeOrder, confirmOrder, recordOrderPayment, returnOrderItems } from "@/helper/order-engine.ts";
+import { cancelOrder, completeOrder, confirmOrder, recordOrderPayment, returnOrderItems, settleOrderRefund } from "@/helper/order-engine.ts";
 import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
@@ -168,6 +168,17 @@ class OrderController extends RestController<typeof orders> {
   });
 
   readonly complete = orderAction("Order completed", (orderId, actor) => completeOrder({ orderId, actor }));
+
+  readonly settleRefund = async (request: FastifyRequest<{ Params: { id: string; refund_id: string } }>, reply: FastifyReply) => {
+    try {
+      if (tenantAccount(request)?.role_code !== "VENDOR_OWNER") throw new RequestError("Owner access required.", 403);
+      const { id, refund_id } = request.params;
+      const order = await settleOrderRefund(id, refund_id, actorFrom(request));
+      return reply.send(formatSuccessResponse({ message: "Refund settlement recorded.", data: order }));
+    } catch (error) {
+      return respondToError(reply, "orders", error);
+    }
+  };
 
   readonly recordPayment = orderAction("Payment recorded", (orderId, actor, body) => {
     const method = parsePaymentMethod(body.method);

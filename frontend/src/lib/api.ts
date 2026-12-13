@@ -220,6 +220,11 @@ export const deviceLifecycleStatus = (grant: string) => request<{
   vendor_uuid: string; device_uuid: string; status: "active" | "pending" | "suspended" | "pending_deletion" | "purged" | "read_only"
 }>("/device/lifecycle", { headers: { "X-Device-Grant": grant } }, false)
 
+export const getReceiptRealtimeAccess = (location?: string, signal?: AbortSignal) =>
+  request<{ token: string; expires_at: string; topics: string[]; project_url: string; publishable_key: string }>("/realtime/token", {
+    method: "POST", signal, body: JSON.stringify(location ? { location_uuid: location } : {}),
+  })
+
 export const requestVendorDeletion = (reason: string) =>
   request<{ uuid: string }>("/vendor/deletion-requests", { method: "POST", body: JSON.stringify({ reason }) })
 

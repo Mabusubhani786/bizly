@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
-import { vendors, type OrganizationDetails } from "../../drizzle/parent/schema.ts";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { vendors, vendorSites, type OrganizationDetails } from "../../drizzle/parent/schema.ts";
 import { business } from "../../drizzle/schema.ts";
+import { locations } from "../../drizzle/workflow-schema.ts";
 import { RequestError } from "../helper/rest.controller.ts";
 import type { ParentDb, TradingDb, TradingTransaction } from "./workflow-connections.ts";
 
@@ -68,6 +69,20 @@ export async function saveTenantProfile(db: TradingDb | TradingTransaction, inpu
 export async function publishVendorProfile(db: Pick<ParentDb, "update">, vendor: typeof vendors.$inferSelect, profile: Profile) {
   await db.update(vendors).set({ organization_details: { ...vendor.organization_details, ...vendorProfile(profile) } })
     .where(eq(vendors.id, vendor.id));
+}
+
+export async function publishVendorSites(db: Pick<ParentDb, "insert">, vendorId: number,
+  sites: Pick<typeof locations.$inferSelect, "uuid" | "code" | "name" | "is_default" | "is_active">[]) {
+  if (!sites.length) return;
+  await db.insert(vendorSites).values(sites.map(site => ({ vendor_id: vendorId, location_uuid: site.uuid,
+    code: site.code, name: site.name, is_default: site.is_default, is_active: site.is_active })))
+    .onConflictDoUpdate({
+      target: [vendorSites.vendor_id, vendorSites.location_uuid],
+      set: { code: sql`excluded.code`, name: sql`excluded.name`, is_default: sql`excluded.is_default`,
+        is_active: sql`excluded.is_active`, updated_time: new Date() },
+      setWhere: sql`(${vendorSites.code}, ${vendorSites.name}, ${vendorSites.is_default}, ${vendorSites.is_active})
+        is distinct from (excluded.code, excluded.name, excluded.is_default, excluded.is_active)`,
+    });
 }
 
 export async function pendingVendorProfile(db: TradingDb) {

@@ -125,11 +125,11 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     return (await open(code)).db;
   }
 
-  async function withVendorMutation<T>(code: string, work: (limits: { expiry: Date | null; staff: number }, trading: TradingDb) => Promise<T>) {
+  async function withVendorMutation<T>(code: string, work: (limits: { expiry: Date | null; staff: number; locations: number }, trading: TradingDb) => Promise<T>) {
     const trading = await activeDatabase(code);
     return registry.parent.transaction(async tx => {
       await lockVendorMutation(tx, validateVendorCode(code));
-      const [vendor] = await tx.select({ expiry: vendors.plan_expires_at, staff: plans.staff_limit })
+      const [vendor] = await tx.select({ expiry: vendors.plan_expires_at, staff: plans.staff_limit, locations: plans.location_limit })
         .from(vendors).innerJoin(plans, eq(vendors.plan_id, plans.id))
         .where(and(eq(vendors.organization_code, code), eq(vendors.status, "active"), eq(vendors.database_status, "ready")));
       if (!vendor) throw new DatabaseSetupError("Organization is unavailable.");

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { auditEvents, business, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
-import { receiptOrders } from "../../drizzle/workflow-schema.ts";
+import { receiptOrders, reversals } from "../../drizzle/workflow-schema.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
 
@@ -22,6 +22,45 @@ async function lockOrder(tx: Transaction, orderId: string) {
   const [order] = await tx.select().from(orders).where(recordIdentity(orders, orderId)).for("update");
   if (!order) throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
   return order;
+}
+
+export async function settleOrderRefund(orderId: string, refundId: string, actor: NamedRef) {
+  return getTradingDatabase().transaction(async tx => {
+    const order = await lockOrder(tx, orderId);
+    const now = new Date();
+    const entry = order.returns.find(item => item.id === refundId);
+    const cancellation = refundId === "cancellation" ? order.cancellation : null;
+    let changed = false;
+    if (entry && entry.refund_minor > 0 && !entry.refund_settled_at) {
+      entry.refund_settled_at = now.toISOString();
+      changed = true;
+    } else if (cancellation && cancellation.refund_due_minor > 0 && !cancellation.refund_settled_at) {
+      cancellation.refund_settled_at = now.toISOString();
+      changed = true;
+    } else if (!entry && !cancellation && isUuid(refundId)) {
+      const [reversal] = await tx.select().from(reversals)
+        .where(and(eq(reversals.order_id, order.uuid), eq(reversals.uuid, refundId)));
+      if (!reversal || !reversal.refund_due_minor) throw new OrderError("Refund not found", "REFUND_NOT_FOUND", 404);
+      if (!reversal.refund_settled_at) {
+        await tx.update(reversals).set({ refund_settled_at: now, updated_by: String(actor.id), updated_time: now })
+          .where(eq(reversals.id, reversal.id));
+        changed = true;
+      }
+    } else if (!(entry?.refund_minor || cancellation?.refund_due_minor)) {
+      throw new OrderError("Refund not found", "REFUND_NOT_FOUND", 404);
+    }
+    if (!changed) return order;
+    const outstanding = await tx.$count(reversals,
+      and(eq(reversals.order_id, order.uuid), isNull(reversals.refund_settled_at), gt(reversals.refund_due_minor, 0)));
+    const refund_pending = outstanding > 0 ||
+      order.returns.some(item => item.refund_minor > 0 && !item.refund_settled_at) ||
+      !!(order.cancellation?.refund_due_minor && !order.cancellation.refund_settled_at);
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: "VENDOR_OWNER" }, action: "order.refund.settled", entity: { type: "order", id: order.uuid },
+      after: { refund_id: refundId }, created_by: String(actor.id),
+    });
+    return saveOrder(tx, order.id, actor, { refund_pending, cancellation: order.cancellation, returns: order.returns });
+  });
 }
 
 async function lockProducts(tx: Transaction, order: Order) {

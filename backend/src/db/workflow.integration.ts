@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import fastify from "fastify";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
 import { business, categories, products, orders, users } from "../../drizzle/schema.ts";
-import { cashSessions, dailySales, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { cashReview } from "./sync-cash.ts";
 import { findVendorReceipt } from "./receipt-lookup.ts";
+import { deliverInboxNotifications, publishReceiptUpdates } from "./workflow-delivery.ts";
 import { ClusterConnections } from "./database-address.ts";
 import { connectOrganizationDatabases } from "./organization-connections.ts";
 import { processVendorReceipt, receiveVendorReceipt } from "./sync-receipts.ts";
@@ -181,6 +182,97 @@ try {
     assert.equal(settings.json().message, "Business updated successfully");
     assert.equal(settings.json().data[0].currency_code, "INR");
     assert.equal(settings.json().pagination, undefined);
+    const headers = { authorization: `Bearer ${alphaSession.access_token}` };
+    const listSites = await api.inject({ url: "/api/v1/locations", headers });
+    const [existingSite] = listSites.json().data;
+    const renamed = await api.inject({ method: "PATCH", url: "/api/v1/locations/" + existingSite.uuid,
+      headers, payload: { name: "Main Counter" } });
+    assert.equal(renamed.statusCode, 200, renamed.body);
+    assert.equal((await db.select().from(parentSchema.vendorSites)
+      .where(eq(parentSchema.vendorSites.location_uuid, existingSite.uuid)))[0]?.name, "Main Counter");
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/locations", headers,
+      payload: { name: "Second counter", code: "LOC02" } })).statusCode, 409);
+    const analytics = await api.inject({ url: "/api/v1/analytics", headers });
+    assert.equal(analytics.statusCode, 200, analytics.body);
+    assert.deepEqual(analytics.json().data, []);
+    const device = await api.inject({ method: "POST", url: "/api/v1/devices", headers,
+      payload: { name: "API Test Till", location_uuid: existingSite.uuid } });
+    assert.equal(device.statusCode, 200, device.body);
+    const [apiTill] = device.json().data;
+    const approved = await api.inject({ method: "POST", url: `/api/v1/devices/${apiTill.uuid}/approve`, headers,
+      payload: { user_uuids: [owner.uuid], offline_until: new Date(Date.now() + 86400000).toISOString() } });
+    assert.equal(approved.statusCode, 200, approved.body);
+    const published = await api.inject({ method: "POST", url: "/api/v1/workspace/snapshots", headers,
+      payload: { location_uuid: existingSite.uuid } });
+    assert.equal(published.statusCode, 200, published.body);
+    const downloaded = await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`, headers });
+    assert.equal(downloaded.statusCode, 200, downloaded.body);
+    const [snapshot] = downloaded.json().data;
+    const acknowledge = () => api.inject({ method: "POST", url: `/api/v1/devices/${apiTill.uuid}/snapshot/acknowledge`,
+      headers, payload: { snapshot_uuid: snapshot.uuid } });
+    assert.equal((await acknowledge()).statusCode, 200);
+    const readyAt = await withVendorDatabase(db, vendor.uuid, credentials, async tx =>
+      (await tx.select().from(devices).where(eq(devices.uuid, apiTill.uuid)))[0]?.ready_at);
+    assert.equal((await acknowledge()).statusCode, 200);
+    assert.deepEqual(await withVendorDatabase(db, vendor.uuid, credentials, async tx =>
+      (await tx.select().from(devices).where(eq(devices.uuid, apiTill.uuid)))[0]?.ready_at), readyAt);
+    const deniedDevice = await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`,
+      headers: { authorization: `Bearer ${bravoSession.access_token}` } });
+    assert.equal(deniedDevice.statusCode, 404);
+    const grant = await api.inject({ method: "POST", url: "/api/v1/vendor/device-grants", headers,
+      payload: { device_uuid: apiTill.uuid } });
+    assert.equal(grant.statusCode, 200, grant.body);
+    const deviceHeaders = { "x-device-grant": grant.json().data[0].device_grant };
+    const uploadAt = new Date().toISOString();
+    const uploadReceipt = (reference: string, sequence: number, kind: string, payload: object) =>
+      api.inject({ method: "POST", url: "/api/v1/device/receipts", headers: deviceHeaders,
+        payload: { reference, sequence, kind, version: 1, occurredAt: uploadAt, payload } });
+    assert.equal((await uploadReceipt("api-float", 2, "cash_movement", { session: "api-drawer",
+      direction: "in", amountMinor: 50, reason: "Float top-up" })).json().data[0].status, "received");
+    assert.equal((await uploadReceipt("api-drawer", 1, "cash_open", {
+      drawer: "API", openingMinor: 300 })).json().data[0].status, "applied");
+    const acknowledgement = await api.inject({ url: "/api/v1/device/receipts/api-float", headers: deviceHeaders });
+    assert.equal(acknowledgement.statusCode, 200, acknowledgement.body);
+    assert.equal(acknowledgement.json().data[0].status, "applied");
+    assert.equal((await api.inject({ method: "PATCH", url: `/api/v1/devices/${apiTill.uuid}/status`,
+      headers, payload: { status: "suspended" } })).statusCode, 200);
+    assert.equal((await api.inject({ url: "/api/v1/device/lifecycle", headers: deviceHeaders })).json().data[0].status, "suspended");
+    const signing = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    process.env.SUPABASE_REALTIME_URL = "https://realtime.example.test";
+    process.env.SUPABASE_REALTIME_PUBLISHABLE_KEY = "sb_publishable_fixture";
+    process.env.SUPABASE_REALTIME_SIGNING_JWK = JSON.stringify({ ...signing.privateKey.export({ format: "jwk" }), kid: "fixture" });
+    const realtimeAccess = (token: string) => api.inject({ method: "POST", url: "/api/v1/realtime/token",
+      headers: { authorization: `Bearer ${token}` }, payload: { location_uuid: existingSite.uuid } });
+    const realtime = await realtimeAccess(alphaSession.access_token);
+    assert.equal(realtime.statusCode, 200, realtime.body);
+    const [realtimeGrant] = realtime.json().data;
+    const [header, claims, signature] = (realtimeGrant.token as string).split(".");
+    assert.ok(verify("sha256", Buffer.from(header + "." + claims), { key: signing.publicKey, dsaEncoding: "ieee-p1363" },
+      Buffer.from(signature!, "base64url")));
+    const decoded = JSON.parse(Buffer.from(claims!, "base64url").toString());
+    assert.equal(decoded.exp - decoded.iat, 300);
+    assert.deepEqual(decoded.bizly_topics, [`vendor:${vendor.uuid}:location:${existingSite.uuid}`]);
+    assert.equal((await realtimeAccess(bravoSession.access_token)).statusCode, 404);
+    delete process.env.SUPABASE_REALTIME_SIGNING_JWK;
+    delete process.env.SUPABASE_REALTIME_PUBLISHABLE_KEY;
+    delete process.env.SUPABASE_REALTIME_URL;
+    const product = await api.inject({ method: "POST", url: "/api/v1/products", headers,
+      payload: { name: "Public menu fixture", price_minor: 450, sku: "PRIVATE-MENU-SKU" } });
+    assert.equal(product.statusCode, 201, product.body);
+    const [menuProduct] = product.json().data;
+    const menu = await api.inject({ method: "POST", url: "/api/v1/menus", headers,
+      payload: { name: "Public fixture", items: [{ product_id: menuProduct.uuid, name: menuProduct.name, price_minor: 400 }] } });
+    assert.equal(menu.statusCode, 201, menu.body);
+    const [menuRow] = menu.json().data;
+    const menuPath = `/api/v1/menus/${menuRow.uuid}`;
+    const publication = await api.inject({ method: "POST", url: menuPath + "/publish", headers });
+    assert.equal(publication.statusCode, 200, publication.body);
+    const [publicLink] = publication.json().data;
+    const publicMenu = await api.inject(publicLink.public_path);
+    assert.equal(publicMenu.statusCode, 200, publicMenu.body);
+    assert.deepEqual(publicMenu.json().data, [{ name: "Public menu fixture", description: null, price_minor: 400, image_url: null }]);
+    assert.equal((await api.inject({ method: "DELETE", url: menuPath + "/publication", headers })).statusCode, 200);
+    assert.equal((await api.inject(publicLink.public_path)).statusCode, 404);
     const [alphaProfile, bravoProfile] = await Promise.all([
       profile(alphaSession.access_token), profile(bravoSession.access_token),
     ]);
@@ -193,6 +285,18 @@ try {
     assert.equal(rotatedSession.logged_in_at, bravoSession.logged_in_at);
     assert.equal(Date.parse(rotatedSession.access_expires_at) / 1000, verifyJwt(rotatedSession.access_token, "access")?.exp);
     assert.equal((await profile(rotatedSession.access_token)).json().data[0].organization_code, bravo.organization_code);
+    const failedSignIn = () => api.inject({ method: "POST", url: "/api/v1/auth/sign-in",
+      payload: { customer_code: vendor.organization_code, email: owner.email, password: "incorrect-fixture-password" } });
+    const failures = await Promise.all(Array.from({ length: 5 }, failedSignIn));
+    assert.ok(failures.every(response => response.statusCode === 401));
+    assert.equal((await signIn(vendor.organization_code, owner.email)).statusCode, 401);
+    await withVendorDatabase(db, vendor.uuid, credentials, async tenant => {
+      const [account] = await tenant.select().from(users).where(eq(users.uuid, owner.uuid));
+      assert.equal(account?.failed_login_count, 5);
+      assert.ok((account?.locked_until?.getTime() ?? 0) > Date.now());
+      await tenant.update(users).set({ locked_until: new Date(Date.now() - 1000) }).where(eq(users.uuid, owner.uuid));
+    });
+    assert.equal((await signIn(vendor.organization_code, owner.email)).statusCode, 200);
   } finally {
     await api.close();
     await apiDatabases.close();
@@ -353,6 +457,55 @@ try {
   await upload(ownerTill, event("after-conflict", 13, 22, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "Correction" }));
   assert.equal(await stock(), 14);
 
+  // Cross-day attribution: a return reduces revenue on its own day, a cancellation corrects the sale day.
+  const dayMs = 86400000;
+  const at = (offsetMs: number) => new Date(Date.now() - offsetMs).toISOString();
+  const localDay = (date: Date) => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(date);
+  // Backdate the device so receipts from earlier days pass the offline grant check.
+  await withVendorDatabase(db, vendor.uuid, credentials, (tenant) =>
+    tenant.update(devices).set({ ready_at: new Date(Date.now() - 8 * dayMs) }).where(eq(devices.uuid, a!.uuid)));
+  const crossSale = sale("TILL-A-CROSS", 1);
+  await upload(ownerTill, { ...event("cross-sale", 14, 0, "sale", crossSale), occurredAt: at(5 * dayMs) });
+  await upload(ownerTill, { ...event("cross-pay", 15, 0, "settlement", { orderUuid: crossSale.orderUuid, method: "UPI" }),
+    occurredAt: at(5 * dayMs - 7200000) });
+  await upload(ownerTill, { ...event("cross-complete", 16, 0, "complete", { orderUuid: crossSale.orderUuid }),
+    occurredAt: at(5 * dayMs - 3600000) });
+  await upload(ownerTill, { ...event("cross-return", 17, 0, "return", {
+    orderUuid: crossSale.orderUuid, reason: "Cross-day return",
+    items: [{ lineUuid: crossSale.items[0]!.uuid, quantity: 1, restock: false }],
+  }), occurredAt: at(1 * dayMs) });
+  const crossCancelled = sale("TILL-A-CROSS-CANCEL", 2);
+  await upload(ownerTill, { ...event("cross-cancel-sale", 18, 0, "sale", crossCancelled), occurredAt: at(4 * dayMs) });
+  await upload(ownerTill, { ...event("cross-cancel", 19, 0, "cancel", {
+    orderUuid: crossCancelled.orderUuid, reason: "Cross-day cancellation", restock: false,
+  }), occurredAt: at(2 * dayMs) });
+  await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const rows = await tenant.select().from(dailySales);
+    const row = (offsetMs: number) => rows.find((entry) => entry.day === localDay(new Date(at(offsetMs))));
+    assert.equal(row(5 * dayMs)?.sales_minor, 100, "sale value on the sale day");
+    assert.equal(row(4 * dayMs)?.sales_minor, 0, "cancelled sale removed from its day");
+    assert.equal(row(4 * dayMs)?.sales_count, 0, "cancelled sale removed from its count");
+    assert.equal(row(2 * dayMs), undefined, "no row on the cancellation day");
+    assert.equal(row(1 * dayMs)?.reversed_minor, 100, "return value on the return day");
+  });
+
+  // A shortage that recovers and happens again raises a second exception; one shortage stays deduplicated.
+  await upload(ownerTill, event("shortage-2", 20, 23, "sale", sale("TILL-A-SHORT", 20)));
+  await upload(ownerTill, event("shortage-2-more", 21, 24, "sale", sale("TILL-A-SHORT-MORE", 1)));
+
+  // Two devices racing with the same bill number: one applies, the other is held, and neither sequence stalls.
+  const duplicateNumber = "TILL-DUP-1";
+  assert.equal((await receive(ownerTill, event("dup-a", 22, 25, "sale", sale(duplicateNumber, 1)))).status, "received");
+  assert.equal((await receive(staffTill, event("dup-b", 7, 25, "sale", sale(duplicateNumber, 1)))).status, "received");
+  const raced = await Promise.all([processReceipt(ownerTill), processReceipt(staffTill)]);
+  assert.deepEqual(raced.map((result) => result?.status).sort(), ["applied", "needs_attention"]);
+  await upload(ownerTill, event("after-dup-a", 23, 26, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "After duplicate A" }));
+  await withVendorDatabase(db, vendor.uuid, credentials, tenant =>
+    tenant.update(users).set({ permissions: ["tenant.inventory.adjust"] }).where(eq(users.uuid, staff.uuid)));
+  await upload(staffTill, event("after-dup-b", 8, 26, "stock_movement", { productUuid: product.uuid, delta: 1, reason: "After duplicate B" }));
+
   await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
     const [session] = await tenant.select().from(cashSessions).where(eq(cashSessions.reference, "drawer-b"));
     const blind = await cashReview(tenant, session!.uuid, staff.uuid);
@@ -361,15 +514,29 @@ try {
     assert.equal("expectedMinor" in full ? full.expectedMinor : null, 800);
     assert.equal("differenceMinor" in full ? full.differenceMinor : null, -10);
     const refundRows = await tenant.select().from(reversals);
-    assert.deepEqual(refundRows.map((row) => row.refund_due_minor).sort((a, b) => a - b), [0, 100]);
+    assert.deepEqual(refundRows.map((row) => row.refund_due_minor).sort((a, b) => a - b), [0, 0, 100, 100]);
     const paymentRows = await tenant.select().from(paymentRecords);
-    assert.equal(paymentRows.length, 2);
+    assert.equal(paymentRows.length, 3);
     assert.equal(paymentRows.find((row) => row.order_id === ownerPaid.orderUuid)?.method, "UPI");
     assert.equal(paymentRows.find((row) => row.order_id === staffSale.orderUuid)?.method, "Cash");
     const liveUpdates = await tenant.select({ status: realtimeOutbox.status, location: realtimeOutbox.location_id })
       .from(realtimeOutbox).innerJoin(syncReceipts, eq(syncReceipts.uuid, realtimeOutbox.receipt_id))
       .where(eq(syncReceipts.reference, offlineSale.reference)).orderBy(realtimeOutbox.id);
     assert.deepEqual(liveUpdates, [{ status: "received", location: location.uuid }, { status: "applied", location: location.uuid }]);
+    const deliveryTime = new Date();
+    const publishedIds = new Set<string>();
+    await Promise.all([1, 2].map(() => publishReceiptUpdates(tenant, vendor.uuid, async event => {
+      assert.equal(event.topic, `vendor:${vendor.uuid}:location:${location.uuid}`);
+      assert.equal(publishedIds.has(event.event_id), false, "concurrent workers must not claim the same row");
+      publishedIds.add(event.event_id);
+    }, deliveryTime)));
+    assert.equal(publishedIds.size, 16);
+    await publishReceiptUpdates(tenant, vendor.uuid, async () => { throw new Error("Fixture upstream failure"); }, deliveryTime);
+    assert.equal(await tenant.$count(realtimeOutbox, sql`${realtimeOutbox.attempts} = 1 and ${realtimeOutbox.published_at} is null
+      and ${realtimeOutbox.available_at} > ${deliveryTime.toISOString()}::timestamptz`), 8);
+    const delivered = await deliverInboxNotifications(tenant, deliveryTime);
+    assert.ok(delivered > 0);
+    assert.equal(await deliverInboxNotifications(tenant, deliveryTime), 0);
     const [failedEmail] = await tenant.insert(notificationOutbox).values({
       recipient_id: owner.uuid, event_key: "test.failed-mail", channel: "email", payload: {},
       attempts: 3, failed_at: new Date(), last_error_code: "ETIMEDOUT",
@@ -378,19 +545,22 @@ try {
       .where(eq(notificationOutbox.id, failedEmail!.id)), (error: unknown) =>
       error instanceof Error && error.cause instanceof Error && "constraint_name" in error.cause &&
       error.cause.constraint_name === "notification_outbox_terminal_check");
-    assert.equal((await tenant.select().from(reconciliationExceptions).where(eq(reconciliationExceptions.kind, "negative_stock"))).length, 1);
+    const shortages = await tenant.select().from(reconciliationExceptions).where(eq(reconciliationExceptions.kind, "negative_stock"));
+    assert.equal(shortages.length, 2);
+    assert.equal(shortages.filter((row) => row.resolved_at === null).length, 1);
     const [cancelled] = await tenant.select().from(orders).where(eq(orders.uuid, ownerSale.orderUuid));
     assert.equal(cancelled?.status, "cancelled");
-    const [summary] = await tenant.select().from(dailySales);
-    assert.deepEqual([summary?.sales_minor, summary?.reversed_minor], [1600, 800]);
+    const [summary] = await tenant.select().from(dailySales).where(eq(dailySales.day, localDay(new Date())));
+    assert.deepEqual([summary?.sales_minor, summary?.reversed_minor, summary?.sales_count], [3100, 100, 5]);
     assert.ok((await tenant.select().from(stockMovements)).length >= 6);
   });
 
+  const stockBeforeSuspension = await stock();
   await changeVendorStatus(db, vendor.uuid, admin.uuid, "suspend", "Pilot test");
-  const held = event("held-after-suspension", 14, 23, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
+  const held = event("held-after-suspension", 24, 27, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
   assert.equal((await receive(ownerTill, held)).status, "needs_attention");
   await processReceipt(ownerTill);
-  assert.equal(await stock(), 14);
+  assert.equal(await stock(), stockBeforeSuspension);
   const now = new Date();
   await changeVendorStatus(db, vendor.uuid, admin.uuid, "delete", "Pilot delete", now);
   await assert.rejects(changeVendorStatus(db, vendor.uuid, admin.uuid, "restore", "Too late",

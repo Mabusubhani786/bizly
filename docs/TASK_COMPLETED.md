@@ -1,5 +1,7 @@
 # Bizly Task Tracker: Completed Flow
 
+See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+
 > Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
 > [Pending work](./TASK_PENDING.md) · [E2E evidence](./E2E_REVIEW.md) · [Module execution plan](./EXECUTION_PLAN.md)

@@ -6,13 +6,16 @@ import { vendors } from "../../drizzle/parent/schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import { deviceUsers, devices, receiptKind, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { ClusterConnections, DatabaseSetupError } from "../db/database-address.ts";
-import { processVendorReceipt, receiveVendorReceipt, reviewHeldVendorReceipt } from "../db/sync-receipts.ts";
+import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, readDeviceSnapshot, registerDevice } from "../db/device-setup.ts";
+import { processVendorReceipts, receiveVendorReceipt, reviewHeldVendorReceipt } from "../db/sync-receipts.ts";
 import { ReceiptIssue } from "../db/sync-stock.ts";
 import { storedVendorConnection } from "../db/vendor-credentials.ts";
 import { planIsReadOnly } from "../db/vendor-policy.ts";
+import { withVendorDatabase } from "../db/workflow-connections.ts";
 import type { AuthedRequest } from "../helper/auth.guard.ts";
 import { formatSuccessResponse } from "../helper/response-formatter.ts";
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
+import { tenantAccount } from "../router/tenant-access.ts";
 
 type DeviceGrant = { vendorUuid: string; deviceUuid: string; userUuid: string; expires: number };
 const signature = (value: string) => {
@@ -54,17 +57,90 @@ const handle = (action: (request: FastifyRequest) => Promise<unknown>) =>
     }
   };
 
+function deviceAccount(request: FastifyRequest) {
+  const account = tenantAccount(request);
+  if (!account) throw new RequestError("Vendor access denied.", 403);
+  return account;
+}
+
+function deviceId(request: FastifyRequest) {
+  const { id } = request.params as { id?: string };
+  if (!isUuid(id)) throw new RequestError("Device not found.", 404);
+  return id;
+}
+
+export const registerWorkspaceDevice = handle(async request => {
+  const account = deviceAccount(request);
+  const body = request.body;
+  if (!isObject(body) || !isUuid(body.location_uuid) || typeof body.name !== "string") {
+    throw new RequestError("A device name and location UUID are required.");
+  }
+  return registerDevice(getTradingDatabase(), account.uuid, body.location_uuid, body.name);
+});
+
+export const approveWorkspaceDevice = handle(async request => {
+  const account = deviceAccount(request);
+  const body = request.body;
+  if (!isObject(body) || !Array.isArray(body.user_uuids) || !body.user_uuids.length ||
+      body.user_uuids.length > 1000 || !body.user_uuids.every(isUuid) || typeof body.offline_until !== "string") {
+    throw new RequestError("Assigned user UUIDs and an offline expiry are required.");
+  }
+  await approveDevice(getTradingDatabase(), account.uuid, deviceId(request), body.user_uuids, new Date(body.offline_until));
+  return { status: "active" };
+});
+
+export const updateWorkspaceDeviceStatus = handle(async request => {
+  const account = deviceAccount(request);
+  const status = isObject(request.body) ? request.body.status : undefined;
+  if (status !== "suspended" && status !== "retired") throw new RequestError("Choose suspended or retired.");
+  const [device] = await getTradingDatabase().update(devices).set({ status, updated_by: account.uuid, updated_time: new Date() })
+    .where(and(eq(devices.uuid, deviceId(request)), inArray(devices.status,
+      status === "retired" ? ["pending", "active", "suspended", "retired"] : ["active", "suspended"])))
+    .returning({ uuid: devices.uuid, status: devices.status });
+  if (!device) throw new RequestError("Device cannot make this status change.", 409);
+  return device;
+});
+
+export const publishWorkspaceSnapshot = handle(async request => {
+  const account = deviceAccount(request);
+  const location = isObject(request.body) ? request.body.location_uuid : undefined;
+  if (!isUuid(location)) throw new RequestError("A location UUID is required.");
+  const { uuid, version } = await createWorkspaceSnapshot(getTradingDatabase(), account.uuid, location);
+  return { uuid, version };
+});
+
+export const downloadWorkspaceSnapshot = handle(async request => {
+  const account = deviceAccount(request);
+  const snapshot = await readDeviceSnapshot(getTradingDatabase(), deviceId(request), account.uuid);
+  if (!snapshot || (account.role_code === "VENDOR_STAFF" && !account.locations.some(({ id }) => id === snapshot.location_id))) {
+    throw new RequestError("Approved workspace snapshot not found.", 404);
+  }
+  return snapshot;
+});
+
+export const acknowledgeWorkspaceSnapshot = handle(async request => {
+  const account = deviceAccount(request);
+  const snapshot = isObject(request.body) ? request.body.snapshot_uuid : undefined;
+  if (!isUuid(snapshot)) throw new RequestError("A snapshot UUID is required.");
+  await confirmDeviceSnapshot(getTradingDatabase(), deviceId(request), account.uuid, snapshot);
+  return { ready: true };
+});
+
 export const issueDeviceLifecycleGrant = handle(async request => {
   const parent = organizationDatabases?.parentForRequest();
   const code = currentOrganizationCode();
   const userUuid = (request as AuthedRequest).auth?.sub;
   const deviceUuid = isObject(request.body) ? request.body.device_uuid : undefined;
   if (!parent || !code || !isUuid(userUuid) || !isUuid(deviceUuid)) throw new RequestError("A vendor session and device UUID are required.");
-  const [assignment] = await getTradingDatabase().select({ until: deviceUsers.offline_until }).from(deviceUsers)
+  const [assignment] = await getTradingDatabase().select({ until: deviceUsers.offline_until, location: devices.location_id }).from(deviceUsers)
     .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id))
     .where(and(eq(deviceUsers.device_id, deviceUuid), eq(deviceUsers.user_id, userUuid), isNull(deviceUsers.revoked_at),
       eq(devices.status, "active")));
-  if (!assignment || assignment.until <= new Date()) throw new RequestError("The device has no live approval.", 403);
+  const account = deviceAccount(request);
+  if (!assignment || assignment.until <= new Date() ||
+      (account.role_code === "VENDOR_STAFF" && !account.locations.some(({ id }) => id === assignment.location))) {
+    throw new RequestError("The device has no live approval.", 403);
+  }
   const [vendor] = await parent.select({ uuid: vendors.uuid }).from(vendors).where(eq(vendors.organization_code, code));
   if (!vendor) throw new RequestError("Vendor not found.", 404);
   const expires = assignment.until.getTime() + 35 * 86400000;
@@ -78,8 +154,22 @@ export const deviceLifecycleStatus = handle(async request => {
   const [vendor] = await db.select({ status: vendors.status, expiresAt: vendors.plan_expires_at })
     .from(vendors).where(eq(vendors.uuid, grant.vendorUuid));
   if (!vendor) throw new RequestError("Vendor not found.", 404);
-  return { vendor_uuid: grant.vendorUuid, device_uuid: grant.deviceUuid,
-    status: vendor.status === "active" && planIsReadOnly(vendor.expiresAt) ? "read_only" : vendor.status };
+  let status: typeof vendor.status | "read_only" = vendor.status;
+  if (vendor.status === "active") {
+    const credentials = storedVendorConnection(db, ClusterConnections.fromEnv(process.env));
+    const mayTrade = await withVendorDatabase(db, grant.vendorUuid, credentials, async trading => {
+      const [approval] = await trading.select({ until: deviceUsers.offline_until, location: devices.location_id,
+        role: users.role_code, assignments: users.locations }).from(deviceUsers)
+        .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id)).innerJoin(users, eq(users.uuid, deviceUsers.user_id))
+        .where(and(eq(deviceUsers.device_id, grant.deviceUuid), eq(deviceUsers.user_id, grant.userUuid),
+          isNull(deviceUsers.revoked_at), eq(devices.status, "active"), eq(users.status, "active")));
+      return !!approval && approval.until > new Date() &&
+        (approval.role === "VENDOR_OWNER" || approval.assignments.some(({ id }) => id === approval.location));
+    });
+    if (!mayTrade) status = "suspended";
+    else if (planIsReadOnly(vendor.expiresAt)) status = "read_only";
+  }
+  return { vendor_uuid: grant.vendorUuid, device_uuid: grant.deviceUuid, status };
 });
 
 export const syncDeviceReceipt = handle(async request => {
@@ -95,9 +185,28 @@ export const syncDeviceReceipt = handle(async request => {
     reference: envelope.reference, sequence: envelope.sequence, version: envelope.version,
     occurredAt: envelope.occurredAt, kind: envelope.kind as (typeof receiptKind.enumValues)[number], payload: envelope.payload,
   });
-  if (received.status === "applied") return received;
-  const processed = await processVendorReceipt(db, grant.vendorUuid, credentials, grant.deviceUuid);
-  return processed?.reference === received.reference ? { ...received, status: processed.status } : received;
+  // Closing a gap can unblock receipts that have already reached the database.
+  const results = await processVendorReceipts(db, grant.vendorUuid, credentials, grant.deviceUuid, 32);
+  const processed = results.find(result => result.reference === received.reference);
+  return processed ? { ...received, status: processed.status } : received;
+});
+
+export const readDeviceReceiptStatus = handle(async request => {
+  const grant = grantFrom(request);
+  const parent = organizationDatabases?.parent;
+  if (!parent) throw new RequestError("Sync unavailable.", 503);
+  const { reference } = request.params as { reference?: string };
+  if (!reference || reference.length > 128) throw new RequestError("Upload not found.", 404);
+  const credentials = storedVendorConnection(parent, ClusterConnections.fromEnv(process.env));
+  return withVendorDatabase(parent, grant.vendorUuid, credentials, async (db, vendor) => {
+    if (vendor.status === "purged") throw new RequestError("Upload not found.", 404);
+    const [receipt] = await db.select({
+      reference: syncReceipts.reference, status: syncReceipts.status, failure_reason: syncReceipts.failure_reason,
+    }).from(syncReceipts).where(and(eq(syncReceipts.reference, reference), eq(syncReceipts.device_id, grant.deviceUuid),
+      eq(syncReceipts.user_id, grant.userUuid)));
+    if (!receipt) throw new RequestError("Upload not found.", 404);
+    return receipt;
+  });
 });
 
 async function ownerSession(request: FastifyRequest) {

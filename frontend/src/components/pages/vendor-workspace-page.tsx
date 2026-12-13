@@ -19,6 +19,7 @@ import { type WorkspacePage } from "@/config/menu"
 import { analyticsPeriods, editorValues, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, listWorkspaceRecords, saveWorkspaceRecord } from "@/lib/api"
 import type { User } from "@/lib/types"
+import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
 
 function errorText(error: unknown) {
   return error instanceof ApiError ? error.message : "The request could not be completed."
@@ -49,7 +50,7 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: { code: stri
   return typeof raw === "string" || typeof raw === "number" ? String(raw) : "—"
 }
 
-type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return"; row: RecordRow }
+type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 export function VendorWorkspacePage({ workspace, account }: { workspace: WorkspacePage; account: User }) {
@@ -63,6 +64,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const [location, setLocation] = useState("")
   const [locations, setLocations] = useState<{ uuid: string; id: number; name: string }[]>([])
   const [currency, setCurrency] = useState<{ code: string; exponent: number }>()
+  const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pages: number; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(null)
@@ -70,6 +72,9 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const [notice, setNotice] = useState("")
   const [problem, setProblem] = useState("")
   const canEdit = owner && !!config.fields?.length
+  const cashReviewId = workspace.id === "cash" && panel?.mode === "view" ? String(panel.row.uuid) : ""
+  useReceiptRealtime(orderPage || analytics || ["cash", "inventory", "reconciliation"].includes(workspace.id),
+    account.uuid, analytics ? location : "", setRevision)
 
   const filters = new URLSearchParams(config.filters)
   if (!config.unpaginated) {
@@ -83,7 +88,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   }
   const url = config.endpoint + (filters.size ? "?" + filters.toString() : "")
   const key = url + "#" + revision
-  const loaded = result?.key === key ? result : undefined
+  const loaded = result?.key.startsWith(url + "#") ? result : undefined
 
   useEffect(() => {
     const abort = new AbortController()
@@ -104,7 +109,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       void listWorkspaceRecords<{ uuid: string; id: number; name: string }>("/locations", abort.signal)
         .then(response => { if (!abort.signal.aborted) setLocations(response.data) }).catch(() => {})
     }
-    if (workspace.id === "products") {
+    if (workspace.id === "products" || workspace.id === "cash") {
       void listWorkspaceRecords<{ currency_code: string; currency_exponent: number }>("/business", abort.signal)
         .then(response => {
           const settings = response.data[0]
@@ -113,6 +118,18 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     }
     return () => abort.abort()
   }, [analytics, workspace.id])
+
+  useEffect(() => {
+    if (!cashReviewId) return
+    const abort = new AbortController()
+    void listWorkspaceRecords<RecordRow>("/cash_sessions/" + encodeURIComponent(cashReviewId) + "/review", abort.signal)
+      .then(response => {
+        if (!abort.signal.aborted) setCashReview({ id: cashReviewId, result: response.data[0] ?? {} })
+      }).catch(error => {
+        if (!abort.signal.aborted) setCashReview({ id: cashReviewId, error: errorText(error) })
+      })
+    return () => abort.abort()
+  }, [cashReviewId])
 
   function show(next: RecordPanel | null) {
     setProblem("")
@@ -151,10 +168,18 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const row = panel && panel.mode !== "create" ? panel.row : undefined
   const orderItems = orderPage && Array.isArray(row?.items) ? row.items as OrderLine[] : []
   const returnable = orderItems.filter(item => item.qty > item.returned_qty)
+  const pendingRefunds = orderPage && owner && row ? [
+    ...(Array.isArray(row.returns) ? (row.returns as { id: string; refund_minor: number; refund_settled_at?: string }[])
+      .filter(item => item.refund_minor > 0 && !item.refund_settled_at) : []),
+    ...(row.cancellation && typeof row.cancellation === "object" &&
+      Number((row.cancellation as RecordRow).refund_due_minor) > 0 && !(row.cancellation as RecordRow).refund_settled_at
+      ? [{ id: "cancellation", refund_minor: Number((row.cancellation as RecordRow).refund_due_minor) }] : []),
+  ] : []
   const title = panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
     : panel?.mode === "edit" ? "Edit " + config.singular : panel?.mode === "delete" ? "Delete " + config.singular
       : panel?.mode === "payment" ? "Record payment" : panel?.mode === "cancel" ? "Cancel order"
-        : panel?.mode === "return" ? "Return items" : recordLabel(config.singular) + " details"
+        : panel?.mode === "return" ? "Return items" : panel?.mode === "resolve" ? "Resolve exception"
+          : recordLabel(config.singular) + " details"
   const dialogDescription = panel?.mode === "delete" ? "This record will be removed from the active workspace."
     : panel?.mode === "create" && orderPage ? "Add products and save an order draft."
       : panel?.mode === "payment" ? "Record the payment method used for this order."
@@ -228,7 +253,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       actions={panel.mode === "view" ? undefined : <Button disabled={busy} type="submit" form="vendor-record-form"
         variant={panel.mode === "delete" ? "destructive" : "default"}>
         {{ create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
-          cancel: "Cancel order", return: "Return items" }[panel.mode]}
+          cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
@@ -237,6 +262,14 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
           </form>
+            : panel.mode === "resolve" ? <form id="vendor-record-form" onSubmit={event => {
+              event.preventDefault()
+              runRowAction(panel.row, "/resolve", "POST", "Exception reviewed.",
+                { note: new FormData(event.currentTarget).get("note") })
+            }}>
+              <Field><FieldLabel htmlFor="workspace-resolution-note">Resolution note</FieldLabel>
+                <Input id="workspace-resolution-note" name="note" maxLength={500} required /></Field>
+            </form>
             : panel.mode === "delete" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
               runRowAction(panel.row, "", "DELETE", recordLabel(config.singular) + " deleted.")
@@ -280,6 +313,18 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                     {config.columns.map(column => <div key={column.key}><dt className="text-muted-foreground">{column.label}</dt>
                       <dd className="wrap-break-word">{showValue(panel.row, column, currency)}</dd></div>)}
                   </dl>
+                  {cashReviewId && (cashReview?.id !== cashReviewId
+                    ? <Skeleton className="h-10" />
+                    : cashReview.error
+                      ? <Alert variant="destructive"><AlertDescription>{cashReview.error}</AlertDescription></Alert>
+                      : <dl className="grid grid-cols-2 gap-3 text-sm">
+                        {[{ key: "countedMinor", label: "Counted cash", format: "money" },
+                          { key: "expectedMinor", label: "Expected cash", format: "money" },
+                          { key: "differenceMinor", label: "Difference", format: "money" },
+                          { key: "note", label: "Closing note" }].filter(column => Object.hasOwn(cashReview.result ?? {}, column.key))
+                          .map(column => <div key={column.key}><dt className="text-muted-foreground">{column.label}</dt>
+                            <dd>{showValue(cashReview.result ?? {}, column as RecordColumn, currency)}</dd></div>)}
+                      </dl>)}
                   {orderItems.length > 0 && <div className="space-y-2">
                     <h3 className="font-medium">Items</h3>
                     <Table><TableBody>{orderItems.map(item =>
@@ -305,6 +350,13 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                       <Button variant="outline" onClick={() => show({ mode: "cancel", row: panel.row })}>Cancel order</Button>}
                     {orderPage && canReturn && returnable.length > 0 && ["completed", "partially_returned"].includes(String(panel.row.status)) &&
                       <Button variant="outline" onClick={() => show({ mode: "return", row: panel.row })}>Return items</Button>}
+                    {pendingRefunds.map(refund => <Button key={refund.id} disabled={busy} variant="outline" onClick={() =>
+                      runRowAction(panel.row, "/refunds/" + encodeURIComponent(refund.id) + "/settle", "POST", "Refund settlement recorded.")}>
+                      Record refund settlement {showValue({ ...panel.row, amount: refund.refund_minor }, { key: "amount", label: "Refund", format: "money" })}
+                    </Button>)}
+                    {owner && workspace.id === "reconciliation" && !panel.row.resolved_at &&
+                      !["negative_stock", "vendor_unavailable", "plan_expired"].includes(String(panel.row.kind)) &&
+                      <Button variant="outline" onClick={() => show({ mode: "resolve", row: panel.row })}>Resolve exception</Button>}
                     {workspace.id === "notifications" && !panel.row.read_at &&
                       <Button disabled={busy} onClick={() => runRowAction(panel.row, "/read", "PATCH", "Notification marked as read.")}>Mark as read</Button>}
                   </div>

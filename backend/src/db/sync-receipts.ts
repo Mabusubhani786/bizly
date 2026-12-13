@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { vendors } from "../../drizzle/parent/schema.ts";
 import { auditEvents, users } from "../../drizzle/schema.ts";
 import { cashSessions, devices, deviceUsers, realtimeOutbox, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
-import { DatabaseSetupError } from "./database-address.ts";
+import { databaseErrorCode, DatabaseSetupError } from "./database-address.ts";
 import { lockCashSession, postCashMovement } from "./sync-cash.ts";
 import { int, text, uuid } from "./sync-input.ts";
 import { applyOrderReceipt } from "./sync-orders.ts";
@@ -207,10 +207,13 @@ async function processNext(db: TradingDb, vendor: Vendor, deviceUuid: string) {
         status = "applied";
         await tx.update(syncReceipts).set({ status, applied_at: new Date() }).where(eq(syncReceipts.id, receipt.id));
       } catch (error) {
-        if (!(error instanceof ReceiptIssue)) throw error;
+        const sqlState = databaseErrorCode(error);
+        const issue = error instanceof ReceiptIssue ? error : sqlState === "22003" || sqlState === "23514"
+          ? new ReceiptIssue("invalid_record_value", "Recorded values exceed the supported range or violate a trading rule.") : null;
+        if (!issue) throw error;
         status = "needs_attention";
-        await flagReceipt(tx, receipt, error.kind, { reason: error.message });
-        await tx.update(syncReceipts).set({ status, failure_reason: error.kind }).where(eq(syncReceipts.id, receipt.id));
+        await flagReceipt(tx, receipt, issue.kind, { reason: issue.message });
+        await tx.update(syncReceipts).set({ status, failure_reason: issue.kind }).where(eq(syncReceipts.id, receipt.id));
       }
       await queueRealtimeUpdate(tx, receipt, status);
     }
@@ -219,14 +222,26 @@ async function processNext(db: TradingDb, vendor: Vendor, deviceUuid: string) {
   });
 }
 
-export function processVendorReceipt(parent: ParentDb, vendorUuid: string, credentials: VendorConnection, deviceUuid: string) {
+export function processVendorReceipts(parent: ParentDb, vendorUuid: string, credentials: VendorConnection, deviceUuid: string, limit: number) {
   return parent.transaction(async (tx) => {
     // Serialize receipt application with parent lifecycle transitions while the tenant transaction commits.
     const [vendor] = await tx.select({ id: vendors.id }).from(vendors)
       .where(eq(vendors.uuid, vendorUuid)).for("share");
     if (!vendor) throw new DatabaseSetupError("Vendor database is unavailable.");
-    return withVendorDatabase(tx, vendorUuid, credentials, (db, current) => processNext(db, current, deviceUuid));
+    return withVendorDatabase(tx, vendorUuid, credentials, async (db, current) => {
+      const results = [];
+      for (let index = 0; index < limit; index++) {
+        const receipt = await processNext(db, current, deviceUuid);
+        if (!receipt) break;
+        results.push(receipt);
+      }
+      return results;
+    });
   });
+}
+
+export async function processVendorReceipt(parent: ParentDb, vendorUuid: string, credentials: VendorConnection, deviceUuid: string) {
+  return (await processVendorReceipts(parent, vendorUuid, credentials, deviceUuid, 1))[0];
 }
 
 export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid: string, credentials: VendorConnection,

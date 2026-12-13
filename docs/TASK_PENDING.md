@@ -1,5 +1,7 @@
 # Bizly Task Tracker: Pending Flow
 
+See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+
 > Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
 > [Completed work](./TASK_COMPLETED.md) · [E2E evidence and findings](./E2E_REVIEW.md) · [Module execution plan](./EXECUTION_PLAN.md)
@@ -624,7 +626,7 @@ Status marks: ⬜ not started, 🟡 in progress.
 
 ## 8. Recommended execution flow
 
-Follow the [module execution plan](./EXECUTION_PLAN.md) and use the [module worklists](./modeule/README.md) for layer-specific flows and checklists. Start `SEC-01`, `BLOCK-01` and the frontend verification work in parallel. Deliver authorization, authoritative order writes and pricing, then prove the device-first sale and reconciliation slice early. Apply each module’s acceptance checks as its changes land.
+Follow the [module execution plan](./EXECUTION_PLAN.md) and use the [module worklists](./modules/README.md) for layer-specific flows and checklists. Start `SEC-01`, `BLOCK-01` and the frontend verification work in parallel. Deliver authorization, authoritative order writes and pricing, then prove the device-first sale and reconciliation slice early. Apply each module’s acceptance checks as its changes land.
 
 ## 9. Suggested commit policy while this tracker is active
 

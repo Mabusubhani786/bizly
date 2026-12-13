@@ -4,6 +4,25 @@ The database layer uses Drizzle and PostgreSQL. The `bizly` parent holds the Sup
 
 The database workflow suite uses two vendors on a disposable PostgreSQL cluster. Parent migration `0007` and vendor migration `0006` add singular table names and derived role metadata. The parent migration preserves the Super Admin password hash and assigns the platform site. In registry mode, Fastify selects the trading database from the verified session. Browser acceptance and the current hosted Supabase migration state remain unverified in this review. [Database verification script](../../backend/scripts/test-db-workflows.sh) · [Parent migrations](../../backend/drizzle/parent/migrations/) · [Vendor migrations](../../backend/drizzle/migrations/).
 
+## Database implementation progress
+
+| Flow | Implemented transport | Remaining work |
+| --- | --- | --- |
+| Vendor authentication | Vendor sign-in locks an account for 15 minutes after five consecutive failures. The database serializes counter updates and resets them on successful sign-in. | Password recovery, first-use rotation, and platform session refresh. |
+| Location management | Owner location create/update checks the plan cap, preserves UUIDs, and updates the vendor profile and parent directory. The workspace uses the existing create/edit Drawer. The worker retries the parent copy from the durable profile-sync marker. | Initial vendor site selection, editable templates, and setup readiness. |
+| Devices and offline receipts | Device register/approve/suspend/retire, snapshot publish/download/acknowledgement, and signed-grant receipt status. Processing drains a bounded batch after a sequence gap closes and holds invalid values for review. | Browser device setup, offline unlock, automatic upload from POS and cash, and a browser restart exercise. |
+| Reports and reversals | Current REST analytics attribute returns to the return date for both order formats and exclude cancelled sales. Owners can review exceptions and record a manual refund settlement. | Full PRD report dimensions, freshness, projection rebuild, and settlement UI for device reversals. |
+| Receipt and menu access | Vendor-scoped bill lookup and an allowlisted public menu projection with rotating, revocable URLs. | Browser bill/PDF/QR experience and the public menu page. |
+| Cash and inventory | Role/location-scoped cash review and stock balance reads. Existing device receipts write cash and stock through the workflow services. | Cash entry and close UI, stock opening-balance reconciliation, and online stock journal cutover. |
+| Delivery | Low-stock in-app delivery in the platform worker. Private, location-scoped Supabase receipt publication and browser refetch are available behind configuration. The publisher uses the platform worker’s one-minute delivery cycle. | Live hosted verification, parent and catalog publishing, and the remaining notification sources and email delivery. |
+
+### Enable receipt Realtime
+
+1. Apply tenant migration `0011_receipt_delivery_leases` using the existing vendor upgrade flow. It adds durable claim and retry fields to `realtime_outbox`.
+2. Disable public channel access in the dedicated Supabase Realtime project. Apply the [read-only Broadcast policy](../../backend/supabase/realtime.sql). Import a P-256 JWT signing key and set its private JWK, including its `kid`, in `SUPABASE_REALTIME_SIGNING_JWK`.
+3. Configure `SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_PUBLISHABLE_KEY`, and the worker-only `SUPABASE_REALTIME_SECRET_KEY`. Enable `VITE_RECEIPT_REALTIME=1` for workspace subscriptions. [Backend settings](../../backend/.env.example) · [Frontend settings](../../frontend/.env.example)
+4. Verify two clients with the same assigned location refetch after a receipt commits. Verify a different vendor or unassigned location receives no events. Events contain only a stable event ID and invalidation metadata. REST still checks live access and returns authoritative data. [Supabase Broadcast](https://supabase.com/docs/guides/realtime/broadcast) · [Realtime authorization](https://supabase.com/docs/guides/realtime/authorization)
+
 ## Provisioning and maintenance
 
 - `npm run db:post-install` validates the JSON configuration, applies parent migrations, and provisions or upgrades the listed vendor databases. Unlisted vendor databases are skipped. Existing vendors retain their codes and database names. New vendors get a generated eight-character `organization_code` and a database name derived from the business name. [Post-install configuration](../../backend/drizzle/post-install.json) · [Installer](../../backend/src/db/cluster-post-install.ts).
@@ -14,12 +33,12 @@ The database workflow suite uses two vendors on a disposable PostgreSQL cluster.
 
 | Priority | PRD requirement | Finding and database work |
 |---|---|---|
-| Blocker | FR-012, FR-015, FR-020, RULE-01, RULE-14 | The live REST routes use the single trading connection. The common guard verifies the token and attaches the payload. Current account status, organization status, and grants still need per-request checks. Wire authentication and every read/write through verified vendor mappings, then verify that access for deactivated accounts and platform admins is refused on tenant routes. [Router](../../backend/src/router/index.ts) · [Access guard](../../backend/src/helper/auth.guard.ts) |
+| Pilot verification | FR-012, FR-015, FR-020, RULE-01, RULE-14 | Registry-mode REST uses a verified vendor database and a live account. Extend coverage for every write, report, and export and verify the hosted connection roles. [Router](../../backend/src/router/index.ts) |
 | High | FR-032, FR-033, FR-081, RULE-03, RULE-26 | Receipt application checks that submitted line totals sum to the submitted grand total. It cannot independently reconcile every discount, tax, charge, or rounding component against a trusted snapshot. Persist the device's rule and catalog revision, verify totals centrally, and carry mismatches into review while retaining the original receipt. Enforce the device's discount cap before confirmation. [Sale application](../../backend/src/db/sync-orders.ts#L45) |
-| High | FR-034, FR-035, FR-078, RULE-20 | Separate devices lock their own sequences, but the order identity check precedes the insert. A concurrent unique-key conflict can escape the receipt exception handler and leave the sequence unresolved. Map collisions to a durable duplicate or review outcome and verify that later receipts continue processing. [Sale application](../../backend/src/db/sync-orders.ts#L45) · [Receipt processor](../../backend/src/db/sync-receipts.ts#L166) |
-| High | FR-052, FR-053, RULE-07 | The daily rollup places returns on the original sale day. Report returns in the return period and exclude cancelled orders from sales counts and value. Test sales and reversals on separate days and across reporting periods. [Daily projection](../../backend/src/db/sync-orders.ts#L15) |
-| High | FR-080, FR-081, RULE-23 | Negative stock exceptions use one permanent location/product key. Preserve deduplication during one shortage and allow a new exception after recovery and another shortage. Add explicit resolution and verify the second shortage. [Stock reconciliation](../../backend/src/db/sync-stock.ts#L32) |
-| High | FR-008–FR-010, FR-060, RULE-25, NFR-BKP-1 | The receipt gate holds unavailable-vendor and expired-plan uploads. Live sign-in blocking, plan-wide read-only behavior, the daily purge, device cleanup, and backup expiry still need implementation and recovery tests. Keep the daily backup, 24-hour data-loss target, four-hour restore target, and 35-day backup expiry visible in that work. [Receipt gate](../../backend/src/db/sync-receipts.ts#L36) · [Vendor lifecycle](../../backend/src/db/vendor-lifecycle.ts#L79) |
+| Verified locally | FR-034, FR-035, FR-078, RULE-20 | Concurrent bill conflicts enter review and the device sequences continue. Keep the two-device race in the database regression suite. [Receipt processor](../../backend/src/db/sync-receipts.ts) |
+| Partial | FR-052, FR-053, RULE-07 | REST reports and offline projections use the return date and omit cancelled sales. Finish reporting dimensions, freshness and the historical projection rebuild. [Workspace reports](../../backend/src/controllers/workspace.controller.ts) |
+| Verified locally | FR-080, FR-081, RULE-23 | A shortage persists one open exception until stock recovers. A later shortage creates a new exception. Add the remaining stock correction entry points. [Stock reconciliation](../../backend/src/db/sync-stock.ts) |
+| High | FR-008–FR-010, FR-060, RULE-25, NFR-BKP-1 | Unavailable vendors cannot sign in, expired vendors enter read-only after grace, and platform tests cover held uploads, restore, and scheduled purge. Browser device cleanup and hosted backup expiry and recovery still need verification. Keep the daily backup, 24-hour data-loss target, four-hour restore target, and 35-day backup expiry visible in that work. [Receipt gate](../../backend/src/db/sync-receipts.ts#L36) · [Vendor lifecycle](../../backend/src/db/vendor-lifecycle.ts#L79) |
 
 | PRD architecture flow | Local database coverage | Remaining integration |
 |---|---|---|
@@ -42,7 +61,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 **Implemented to date** — Parent tables persist the Super Admin, plans, organizations, Owner activation hashes, subscription payments, templates and lifecycle events. The JSON installer controls vendor migration scope. Local verification covers vendor provisioning and retry, unique Owner email, activation, suspension, soft deletion and restore.
 
 - [ ] Verify the hosted provisioning role, per-vendor connectivity and runtime credentials after hosted work is authorized.
-- [ ] Connect subscription recording and renewal, plan expiry actions and lifecycle administration. Enforce staff and location limits on plan downgrades and expose non-financial health metrics. Connect activation email delivery and resend tracking.
+- [x] Connect subscription recording, renewal, plan expiry, lifecycle administration, downgrade limits, health checks, and activation email retry.
+- [ ] Verify hosted scheduling, health alerts, and backup recovery.
 
 **Traceability** — `J-1`, `J-7`, `W-01`, `E2E-1`, `E2E-7`. **Backlog** — `PLAT-01`, `PLAT-02`. **PRD checks** — F-01–F-04 · AC-01–AC-06.
 
@@ -52,7 +72,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Implemented to date** — Tenant accounts and refresh tokens are persisted. Initial Owner activation verifies a hashed, expiring, single-use link and binds the parent Owner identity to the trading account. Approved device users and locations constrain receipt application.
 
-- [ ] Route portal login and refresh through the verified tenant connection. Complete per-device revocation, password recovery, lockout and tenant session cutover.
+- [x] Route portal login and refresh through the verified tenant connection and enforce the vendor lockout.
+- [ ] Verify access-token revocation across devices and complete password recovery and first-use password rotation.
 
 **Traceability** — `J-1`, `J-7`, `J-8`, `J-10`, `W-01`, `E2E-1`, `E2E-2`, `E2E-7`, `J-3`, `J-11`. **Backlog** — `FOUND-01`, `FOUND-04`, `FE-02`, `FE-03`, `SEC-01`. **PRD checks** — F-05 · AC-07, AC-08, AC-11.
 
@@ -62,7 +83,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Implemented to date** — Provisioning seeds the singleton profile, business description, Cash label and a canonical default location, then copies basic site information to the parent directory. The trading migration backfills valid embedded location UUIDs. Workspace snapshots capture selected settings and catalog data for device readiness.
 
-- [ ] Wire settings updates to canonical locations, refresh the parent site directory from live edits, and publish new snapshot revisions. Enforce location limits and apply editable vendor templates without overwriting Owner changes.
+- [x] Connect location create and update to the vendor profile, parent site directory and plan limit.
+- [ ] Publish snapshots after settings changes and apply editable vendor templates without overwriting Owner changes.
 
 **Traceability** — `J-1`, `J-2`, `W-00`, `W-01`, `E2E-1`, `E2E-2`. **Backlog** — `FOUND-05`, `OFF-06`. **PRD checks** — F-06, F-28 · AC-09.
 
@@ -172,7 +194,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Implemented to date** — Migration `0007` adds a unique `receipt_code` and backfills existing orders. Offline sales use the device-generated order UUID as the QR code so the printed code resolves after sync. The lookup checks active tenant membership and staff location access. Public menus use a separate token hash, projection and revocation fields. [Receipt lookup](../../backend/src/db/receipt-lookup.ts)
 
-- [ ] Connect public-menu publishing, revocation and safe projection lookup. Wire receipt lookup to authenticated REST and verify the printed QR after sync from the browser.
+- [x] Connect public-menu publishing, revocation, safe projection lookup, and authenticated bill lookup.
+- [ ] Wire the public page, PDF, and printed QR and verify browser retrieval after sync.
 
 **Traceability** — `J-10`, `W-00`, `W-02`, `E2E-3`. **Backlog** — `MOVE-02`. **PRD checks** — F-23 · AC-36–AC-38.
 
@@ -182,9 +205,10 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 
 **Implemented to date** — Device tables track approval, grants and workspace snapshot readiness. Central receipts store request identity and ordering, persist before application, and retain reconciliation outcomes. IndexedDB stores the local queue and only removes an outbox entry after Applied.
 
-Receipt intake and processing write deduplicated, location-scoped `realtime_outbox` records in the same PostgreSQL transactions. The Redis publisher, WebSocket gateway and browser reconnect flow are pending.
+Receipt intake and processing write deduplicated, location-scoped `realtime_outbox` records in the same PostgreSQL transactions. The configured Supabase publisher and private browser subscription cover receipt events. Local tests exercise publication claims and token scope. Hosted delivery remains a deployment check.
 
-- [ ] Connect authenticated device upload and receipt processing. Handle sequence gaps, retries, and permanent database errors without blocking subsequent records. Expose held-record review, freshness and automatic reconnect. Verify device approval, offline unlock and interrupted downloads, and prove durability across restart in a browser.
+- [x] Connect device approval, snapshots, receipt status, bounded sequence-gap processing, and permanent value-error review.
+- [ ] Finish browser device setup, offline unlock, automatic upload, freshness, and interrupted download and restart tests.
 
 **Traceability** — `J-3`, `J-5`, `J-7`, `J-10`, `J-11`, `J-12`, `W-00`, `W-01`, `W-02`, `W-03`, `W-04`, `W-05`, `E2E-1`, `E2E-2`, `E2E-3`, `E2E-4`, `E2E-5`, `E2E-6`, `E2E-7`. **Backlog** — `OFF-01`, `OFF-02`, `OFF-03`, `OFF-04`. **PRD checks** — F-24–F-26 · AC-39–AC-42, AC-45–AC-48.
 

@@ -14,7 +14,11 @@ type Handler = (request: any, reply: any) => unknown;
 import authController from "@/controllers/auth.controller.ts";
 import { platformSignIn } from "@/controllers/platform-auth.controller.ts";
 import { activateOwner, requestVendorDeletion, registerPlatformRoutes, observePlatformRequest } from "@/controllers/platform.controller.ts";
-import { deviceLifecycleStatus, issueDeviceLifecycleGrant, listHeldReceipts, retryHeldReceipt, syncDeviceReceipt } from "@/controllers/device-lifecycle.controller.ts";
+import {
+  acknowledgeWorkspaceSnapshot, approveWorkspaceDevice, deviceLifecycleStatus, downloadWorkspaceSnapshot, issueDeviceLifecycleGrant,
+  listHeldReceipts, publishWorkspaceSnapshot, readDeviceReceiptStatus, registerWorkspaceDevice, retryHeldReceipt,
+  syncDeviceReceipt, updateWorkspaceDeviceStatus,
+} from "@/controllers/device-lifecycle.controller.ts";
 import { healthCheckHandler } from "@/controllers/health.controller.ts";
 import jwtUserController from "@/controllers/jwt_user.controller.ts";
 import roleController from "@/controllers/role.controller.ts";
@@ -25,6 +29,8 @@ import { readOwnerVendorImages, readVendorImageTargets, signOwnerVendorImage, up
 import { imageBodyLimit } from "@/db/vendor-images.ts";
 import categoryController from "@/controllers/category.controller.ts";
 import menuController from "@/controllers/menu.controller.ts";
+import { readPublicMenu, saveMenuPublication } from "@/controllers/menu-publication.controller.ts";
+import { issueRealtimeToken } from "@/controllers/realtime.controller.ts";
 import notificationController from "@/controllers/notification.controller.ts";
 import orderController from "@/controllers/order.controller.ts";
 import pricingRuleController from "@/controllers/pricing-rule.controller.ts";
@@ -32,7 +38,8 @@ import productController from "@/controllers/product.controller.ts";
 import stockLedgerController from "@/controllers/stock-ledger.controller.ts";
 import userController from "@/controllers/user.controller.ts";
 import {
-  workspaceAnalytics, workspaceCashSessions, workspaceDevices, workspaceExceptions, workspaceImports, workspaceLocations,
+  workspaceAnalytics, workspaceCashReview, workspaceCashSessions, workspaceDevices, workspaceExceptions,
+  resolveWorkspaceException, saveWorkspaceLocation, workspaceImports, workspaceLocations, workspaceReceipt, workspaceStockBalances,
 } from "@/controllers/workspace.controller.ts";
 
 /**
@@ -122,12 +129,14 @@ const registerRoutes = async (server: FastifyInstance) => {
   server.post(route("/auth/activate-owner"), activateOwner);
   server.get(route("/device/lifecycle"), deviceLifecycleStatus);
   server.post(route("/device/receipts"), syncDeviceReceipt);
+  server.get(route("/device/receipts/:reference"), readDeviceReceiptStatus);
   await registerPlatformRoutes(server, route("/platform"));
 
   // Roles are code constants (role.definitions.ts), never a collection. Public:
   // they are the label set a sign-in form needs before it has a token.
   server.get(route("/roles"), roleController.getAll);
   server.get(route("/roles/:role_code"), roleController.getByCode);
+  server.get(route("/public/menus/:token"), readPublicMenu);
 
   // ---- Everything below requires a valid access token ----
   //
@@ -149,9 +158,21 @@ const registerRoutes = async (server: FastifyInstance) => {
     // I" cannot be asked anonymously.
     api.get(route("/auth/me"), authController.me);
     api.get(route("/locations"), workspaceLocations);
+    api.post(route("/locations"), saveWorkspaceLocation);
+    api.patch(route("/locations/:id"), saveWorkspaceLocation);
     api.get(route("/analytics"), workspaceAnalytics);
     api.post(route("/vendor/deletion-requests"), requestVendorDeletion);
     api.post(route("/vendor/device-grants"), issueDeviceLifecycleGrant);
+    api.post(route("/realtime/token"), issueRealtimeToken);
+    api.post(route("/devices"), registerWorkspaceDevice);
+    api.post(route("/devices/:id/approve"), approveWorkspaceDevice);
+    api.patch(route("/devices/:id/status"), updateWorkspaceDeviceStatus);
+    api.post(route("/workspace/snapshots"), publishWorkspaceSnapshot);
+    api.get(route("/devices/:id/snapshot"), downloadWorkspaceSnapshot);
+    api.post(route("/devices/:id/snapshot/acknowledge"), acknowledgeWorkspaceSnapshot);
+    api.get(route("/receipts/:bill_code"), workspaceReceipt);
+    api.get(route("/stock_balances"), workspaceStockBalances);
+    api.get(route("/cash_sessions/:id/review"), workspaceCashReview);
     api.get(route("/vendor/held-uploads"), listHeldReceipts);
     api.post(route("/vendor/held-uploads/:id/retry"), retryHeldReceipt);
 
@@ -177,6 +198,8 @@ const registerRoutes = async (server: FastifyInstance) => {
     mountRest(api, "/categories", categoryController);
     mountRest(api, "/products", productController);
     mountRest(api, "/menus", menuController);
+    api.post(route("/menus/:id/publish"), saveMenuPublication);
+    api.delete(route("/menus/:id/publication"), saveMenuPublication);
     mountRest(api, "/pricing_rules", pricingRuleController);
     mountRest(api, "/orders", orderController);
 
@@ -190,6 +213,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.post(route("/orders/:id/payments"), orderController.recordPayment);
     api.post(route("/orders/:id/cancel"), orderController.cancel);
     api.post(route("/orders/:id/returns"), orderController.returnItems);
+    api.post(route("/orders/:id/refunds/:refund_id/settle"), orderController.settleRefund);
 
     // Append-only history. GET only — see mountReadOnly.
     mountReadOnly(api, "/stock_ledger", stockLedgerController);
@@ -197,6 +221,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     mountReadOnly(api, "/devices", workspaceDevices);
     mountReadOnly(api, "/import_batches", workspaceImports);
     mountReadOnly(api, "/reconciliation_exceptions", workspaceExceptions);
+    api.post(route("/reconciliation_exceptions/:id/resolve"), resolveWorkspaceException);
     mountReadOnly(api, "/cash_sessions", workspaceCashSessions);
 
     // Notifications: list + mark read. POST is refused by the controller — the

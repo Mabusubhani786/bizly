@@ -28,8 +28,13 @@ export function tenantRouteAllowed(request: FastifyRequest, account: TenantAccou
     return read && (request.params as { id?: string }).id === account.uuid;
   }
   if (path === "/analytics") return read && account.revenue_visible;
+  if (path === "/realtime/token") return request.method === "POST";
+  if (path === "/receipts/:bill_code" || path === "/devices/:id/snapshot") return read;
+  if (path === "/devices" || path === "/devices/:id/snapshot/acknowledge" || path === "/vendor/device-grants") {
+    return request.method === "POST";
+  }
   if (path?.startsWith("/cash_sessions")) return read;
-  if (path?.startsWith("/stock_ledger")) return read && staffHas(account, "inventory.adjust");
+  if (path === "/stock_balances" || path?.startsWith("/stock_ledger")) return read && staffHas(account, "inventory.adjust");
   if (path?.startsWith("/notifications")) return read || request.method === "PATCH";
   if (path === "/locations" || path === "/business" || path?.startsWith("/categories") || path?.startsWith("/menus")) return read;
   if (path?.startsWith("/products")) {

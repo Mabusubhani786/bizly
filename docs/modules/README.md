@@ -1,5 +1,7 @@
 # Bizly module worklists
 
+See the [current implementation plan](./IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+
 These worklists expand the [execution plan](../EXECUTION_PLAN.md) with current implementation evidence and pending checklists. The [pending tracker](../TASK_PENDING.md) supplies backlog IDs. Scope comes from the [product PRD](../../PRD/Bizly_Product_Requirements_Specification_v3.md), [architecture and E2E flow](../../PRD/Bizly_Architecture_and_E2E_Flow.md), and [security design](../../PRD/Bizly_Security_Design.md). Proposed controls and open product decisions keep that status.
 
 - [Backend](./BACKEND.md) covers routes, domain operations and workers.
@@ -7,20 +9,32 @@ These worklists expand the [execution plan](../EXECUTION_PLAN.md) with current i
 - [Database](./DATABASE.md) covers Supabase Postgres, durable device records, migrations and retention.
 - [Security](./SECURITY.md) covers permissions, tenant isolation, sensitive data and defensive verification.
 
+## Implementation by PRD module
+
+Each guide records the current code, target flow, pending tasks, and acceptance checks.
+
+| Module | PRD features |
+| --- | --- |
+| [M1 · Platform administration](implementation/M01-platform-administration.md) | F-01–F-04 |
+| [M2 · Authentication and access](implementation/M02-authentication-and-access.md) | F-05 |
+| [M3 · Vendor setup and settings](implementation/M03-vendor-setup-and-settings.md) | F-06, F-28 |
+| [M4 · Staff and permissions](implementation/M04-staff-and-permissions.md) | F-07 |
+| [M5 · Catalog and menus](implementation/M05-catalog-and-menus.md) | F-08–F-10 |
+| [M6 · Pricing](implementation/M06-pricing.md) | F-11 |
+| [M7 · Orders and payments](implementation/M07-orders-and-payments.md) | F-12–F-14 |
+| [M8 · Inventory](implementation/M08-inventory.md) | F-15 |
+| [M9 · Cancellations and returns](implementation/M09-cancellations-and-returns.md) | F-16–F-17 |
+| [M10 · Analytics](implementation/M10-analytics.md) | F-18 |
+| [M11 · Notifications](implementation/M11-notifications.md) | F-19 |
+| [M12 · Audit and retention](implementation/M12-audit-and-retention.md) | F-03, F-20 |
+| [M13 · Bulk import](implementation/M13-bulk-import.md) | F-22 |
+| [M14 · Receipt QR and public menu](implementation/M14-receipt-qr-and-public-menu.md) | F-23 |
+| [M15 · Offline and reconciliation](implementation/M15-offline-and-reconciliation.md) | F-24–F-26 |
+| [M16 · Cash sessions](implementation/M16-cash-sessions.md) | F-27 |
+
 ## Review baseline
 
-- **2026-12-11 · `ed7c213`.** The backend TypeScript build, order-totals test and Drizzle schema generation passed. The current application source expects sequence-backed `id`, separate `uuid`, and the shared audit fields. [Schema](../../backend/drizzle/schema.ts) · [Migration](../../backend/drizzle/migrations/0002_record_identity_and_audit.sql).
-- **Historical runtime evidence.** Earlier PostgreSQL smoke covered connected login, catalog, draft, confirmation, reversal, and stock on the pre-`0002` schema. That review verified hosted Supabase through `0001`. [Earlier E2E review](../E2E_REVIEW.md).
-- **Current database review · `06aa75a`.** The module tracks JSON provisioning, parent migrations through `0006`, vendor migrations through `0005`, and the remaining PRD gaps. Current hosted migration state and browser acceptance are unverified. [Database review](./DATABASE.md).
-- **Frontend gate.** The application TypeScript check still fails on the unused React import in `scroll-area.tsx`. Business UI and browser E2E must be verified after the relevant backend and frontend work. [Frontend backlog](./FRONTEND.md#m2-authentication-and-access-control).
-
-The database worklist records partial service coverage for all seven architecture flows, including cash close and vendor lifecycle. Full PRD acceptance is pending for all seven.
-
-## Next implementation sequence
-
-1. **Database and access gates.** Settle `BLOCK-01` and `FOUND-01` for tenant, role, and location access. Confirm the hosted migration state and plan the rollout. Restore the frontend type-check in parallel. [Database findings](./DATABASE.md#findings-to-address-before-pilot) · [Security access work](./SECURITY.md#m2-authentication-and-access-control).
-2. **First sale and offline proof.** Match PRD §18’s first-build scope, F-12, F-15, F-24 and F-26. Finish authoritative price and stock handling, then prove device-first sale, retry and reconciliation. Exercise the connected and disconnected flows, including the two-device shortage case. [Orders](./BACKEND.md#m7-orders-and-payment-recording) · [Offline work](./BACKEND.md#m15-offline-working-and-reconciliation).
-3. **Trading completion.** Close setup, staff, payment, refund, audit, notifications, reports and day-close gaps with their UI and database work. Keep F-10, F-22 and F-23 as movable MVP scope only with the client approval specified in the PRD. [MVP scope](../../PRD/Bizly_Product_Requirements_Specification_v3.md#18-mvp-and-feature-prioritization).
+The [current implementation plan](./IMPLEMENTATION_PLAN.md) records the latest code audit, delivery sequence, and acceptance gates. The layer worklists below retain their dated findings and PRD traceability. Use the current plan for task status where those findings predate it.
 
 ## PRD flow coverage
 

@@ -83,10 +83,17 @@ export const vendorRecords: Record<string, VendorRecords> = {
     endpoint: "/locations", singular: "location", unpaginated: true,
     columns: [name, { key: "code", label: "Code" }, { key: "address", label: "Address" },
       { key: "is_default", label: "Default", format: "badge" }, { key: "is_active", label: "Active", format: "badge" }],
+    fields: [
+      { key: "name", label: "Name", required: true, max: 200 },
+      { key: "code", label: "Code", required: true, max: 32 },
+      { key: "address", label: "Address", max: 500 },
+      { key: "is_default", label: "Default location", type: "checkbox" },
+      { key: "is_active", label: "Active", type: "checkbox", initial: true },
+    ],
   },
   analytics: {
     endpoint: "/analytics", singular: "sales summary", unpaginated: true,
-    columns: [{ key: "currency_code", label: "Currency" }, { key: "order_count", label: "Paid orders" },
+    columns: [{ key: "currency_code", label: "Currency" }, { key: "order_count", label: "Orders" },
       { key: "paid_minor", label: "Paid sales", format: "money" }, { key: "refund_minor", label: "Returns", format: "money" }],
   },
   cash: {
@@ -141,7 +148,7 @@ export function editorValues(form: FormData, fields: EditorField[], staff: boole
         ({ product_id: id, name, price_minor: null, display_order })) : refs
     } else if (raw !== null && field.type !== "references") {
       const value = String(raw).trim()
-      if (value || !field.required && ["description", "sku"].includes(field.key)) {
+      if (value || !field.required && ["description", "sku", "address"].includes(field.key)) {
         output[field.key] = field.type === "number" ? Number(value) : value || null
       }
     }

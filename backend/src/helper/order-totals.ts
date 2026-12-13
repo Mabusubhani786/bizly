@@ -153,3 +153,71 @@ export function computeOrderTotals(
     grand_minor: grandMinor,
   };
 }
+
+/** The monetary parts a device submits with a sale receipt. */
+export interface SubmittedSaleTotals {
+  subtotal_minor: number;
+  discount_minor: number;
+  taxable_base_minor: number;
+  tax_minor: number;
+  charge_minor: number;
+  rounding_minor: number;
+  grand_minor: number;
+}
+
+export interface SubmittedSaleLine {
+  unit_price_minor: number;
+  qty: number;
+  discount_minor: number;
+  tax_minor: number;
+  total_minor: number;
+}
+
+export interface SubmittedSaleRule {
+  kind: RuleKind;
+  value_type: ValueType;
+  value: number;
+  is_inclusive: boolean;
+}
+
+/**
+ * Independently reconcile a submitted sale against its own lines and rule
+ * snapshot. Returns the inconsistent fields; an empty list means the receipt is
+ * arithmetically coherent. Callers flag the result for review - a real sale is
+ * never rejected because a component disagrees.
+ *
+ * `grand = subtotal − discount + charges + exclusiveTax + rounding` holds for
+ * every RULE-03 order: taxable charges cancel out of the equation.
+ */
+export function reconcileSaleTotals(
+  lines: SubmittedSaleLine[],
+  rules: SubmittedSaleRule[],
+  totals: SubmittedSaleTotals,
+): string[] {
+  const issues: string[] = [];
+  const subtotal = lines.reduce((sum, line) => sum + line.unit_price_minor * line.qty, 0);
+  if (subtotal !== totals.subtotal_minor) issues.push("subtotal");
+  const lineDiscount = lines.reduce((sum, line) => sum + line.discount_minor, 0);
+  if (lineDiscount > totals.discount_minor || totals.discount_minor > totals.subtotal_minor) issues.push("discount");
+  const net = totals.subtotal_minor - totals.discount_minor;
+  if (totals.taxable_base_minor < net || totals.taxable_base_minor > net + totals.charge_minor) issues.push("taxable_base");
+  let exclusiveTax = 0;
+  let tax = 0;
+  for (const rule of rules) {
+    if (rule.kind !== "tax") continue;
+    if (rule.value_type === "fixed") {
+      exclusiveTax += rule.value;
+      tax += rule.value;
+    } else if (rule.is_inclusive) {
+      tax += extractInclusive(totals.taxable_base_minor, rule.value);
+    } else {
+      const amount = applyBps(totals.taxable_base_minor, rule.value);
+      exclusiveTax += amount;
+      tax += amount;
+    }
+  }
+  if (totals.grand_minor !== net + totals.charge_minor + exclusiveTax + totals.rounding_minor) issues.push("grand_total");
+  // Each tax is rounded to the minor unit, so allow one unit of drift per rule.
+  if (Math.abs(tax - totals.tax_minor) > rules.filter((rule) => rule.kind === "tax").length) issues.push("tax");
+  return issues;
+}

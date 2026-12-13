@@ -27,11 +27,14 @@ try {
   })).statusCode, 401);
   assert.equal((await app.inject({
     url: path("/categories"), headers: { authorization: "Bearer " + access },
-  })).statusCode, 200);
+  })).statusCode, 403);
 
   const fixtureUrl = process.env.BIZLY_TEST_CLUSTER_URL;
   if (fixtureUrl && fixtureUrl === process.env.DATABASE_URL && new URL(fixtureUrl).hostname === "127.0.0.1") {
     await db.insert(users).values({ uuid: identity.sub, email: identity.email, role_code: "VENDOR_OWNER", status: "active" });
+    assert.equal((await app.inject({
+      url: path("/categories"), headers: { authorization: "Bearer " + access },
+    })).statusCode, 200);
     const location = { id: randomUUID(), name: "Test counter" };
     for (const method of PAYMENT_METHODS) {
       const [order] = await db.insert(orders).values({

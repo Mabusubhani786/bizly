@@ -106,19 +106,26 @@ class JwtUserController {
         );
       }
 
-      const [user] = await getTradingDatabase().select().from(users)
-        .where(and(eq(users.status, "active"), eq(users[identifier.field], identifier.value))).limit(1);
-
-      if (!user || !user.email || typeof user.password !== "string") {
-        return reply.code(401).send(
-          formatFailResponse({
-            message: "Invalid credentials",
-          })
-        );
-      }
-
-      const isPasswordValid = await verifyPassword(password, user.password);
-      if (!isPasswordValid) {
+      const user = await getTradingDatabase().transaction(async tx => {
+        const [account] = await tx.select().from(users)
+          .where(and(eq(users.status, "active"), eq(users[identifier.field], identifier.value))).limit(1).for("update");
+        const now = new Date();
+        if (!account?.email || typeof account.password !== "string" || (account.locked_until && account.locked_until > now)) {
+          return undefined;
+        }
+        if (!await verifyPassword(password, account.password)) {
+          const attempts = (account.locked_until ? 0 : account.failed_login_count) + 1;
+          await tx.update(users).set({ failed_login_count: attempts,
+            locked_until: attempts >= 5 ? new Date(now.getTime() + 15 * 60000) : null,
+          }).where(eq(users.uuid, account.uuid));
+          return undefined;
+        }
+        if (account.failed_login_count || account.locked_until) {
+          await tx.update(users).set({ failed_login_count: 0, locked_until: null }).where(eq(users.uuid, account.uuid));
+        }
+        return { ...account, email: account.email, failed_login_count: 0, locked_until: null };
+      });
+      if (!user) {
         return reply.code(401).send(
           formatFailResponse({
             message: "Invalid credentials",

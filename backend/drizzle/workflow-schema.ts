@@ -252,9 +252,13 @@ export const realtimeOutbox = pgTable("realtime_outbox", {
   status: receiptStatus().notNull(),
   published_at: time(),
   ...auditFields(),
+  attempts: integer().default(0).notNull(),
+  available_at: time().defaultNow().notNull(),
+  failed_at: time(),
 }, (t) => [
   uniqueIndex("realtime_outbox_receipt_status_key").on(t.receipt_id, t.status),
-  index("realtime_outbox_pending_idx").on(t.id).where(sql`${t.published_at} is null`),
+  index("realtime_outbox_pending_idx").on(t.available_at, t.id).where(sql`${t.published_at} is null and ${t.failed_at} is null`),
+  check("realtime_outbox_delivery_check", sql`${t.attempts} >= 0 and (${t.published_at} is null or ${t.failed_at} is null)`),
 ]).enableRLS();
 
 export const importBatches = pgTable("import_batch", {

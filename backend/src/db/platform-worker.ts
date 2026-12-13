@@ -11,7 +11,7 @@ import {
   vendorDatabaseCredentials, vendorDeletionRequests, vendorLifecycleEvents, vendorOwners, vendorSites, vendors,
 } from "../../drizzle/parent/schema.ts";
 import { orders } from "../../drizzle/schema.ts";
-import { syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { locations, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { ClusterConnections, databaseErrorCode, DatabaseSetupError, withClusterLock } from "./database-address.ts";
 import { enqueuePlatformJob } from "./platform-operations.ts";
@@ -21,13 +21,15 @@ import { decryptVendorPassword, encryptVendorPassword, storedVendorConnection, v
 import { issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { eraseVendorImages } from "./vendor-images.ts";
-import { acknowledgeVendorProfile, pendingVendorProfile, publishVendorProfile } from "./vendor-profile.ts";
+import { acknowledgeVendorProfile, pendingVendorProfile, publishVendorProfile, publishVendorSites } from "./vendor-profile.ts";
+import { deliverInboxNotifications, publishReceiptUpdates, supabaseReceiptBroadcast, type ReceiptBroadcast } from "./workflow-delivery.ts";
 
 const day = 86400000;
 type Job = typeof platformJobs.$inferSelect;
 type Vendor = typeof vendors.$inferSelect;
 type Mail = { to: string; subject: string; text: string; messageId: string };
-type Worker = { db: ParentDb; connections: ClusterConnections; frontendOrigin: string; sendMail: (mail: Mail) => Promise<void> };
+type Worker = { db: ParentDb; connections: ClusterConnections; frontendOrigin: string; sendMail: (mail: Mail) => Promise<void>;
+  broadcast?: ReceiptBroadcast };
 
 function dueKey(kind: string, vendor: Vendor, deadline: Date) {
   return `${kind}:${vendor.uuid}:${deadline.toISOString()}`;
@@ -230,9 +232,15 @@ async function sampleTrading(worker: Worker, now: Date) {
         const profile = await pendingVendorProfile(trading);
         if (!profile) return undefined;
         await publishVendorProfile(tx, current, profile);
+        const sites = await trading.select().from(locations).where(eq(locations.business_id, profile.uuid));
+        await publishVendorSites(tx, current.id, sites);
         return profile.profile_sync_token;
       });
       if (token) await acknowledgeVendorProfile(trading, token);
+      if (vendor.status === "active") {
+        await deliverInboxNotifications(trading, now);
+        if (worker.broadcast) await publishReceiptUpdates(trading, uuid, worker.broadcast, now);
+      }
       return vendor.status === "active" ? {
         orders: await trading.$count(orders),
         held: await trading.$count(syncReceipts, eq(syncReceipts.status, "needs_attention")),
@@ -263,7 +271,11 @@ async function main() {
   const connections = ClusterConnections.fromEnv(workerUrl ? { ...process.env, DATABASE_URL: workerUrl } : process.env);
   const parent = connectParent(connections.urlFor("bizly"));
   const mail = nodemailer.createTransport(smtp, { from });
-  const worker: Worker = { db: parent.db, connections, frontendOrigin: origin, sendMail: async message => { await mail.sendMail(message); } };
+  const realtimeUrl = process.env.SUPABASE_REALTIME_URL?.trim();
+  const realtimeKey = process.env.SUPABASE_REALTIME_SECRET_KEY?.trim();
+  if (!!realtimeUrl !== !!realtimeKey) throw new DatabaseSetupError("Set both SUPABASE_REALTIME_URL and SUPABASE_REALTIME_SECRET_KEY.");
+  const worker: Worker = { db: parent.db, connections, frontendOrigin: origin, sendMail: async message => { await mail.sendMail(message); },
+    ...(realtimeUrl && realtimeKey ? { broadcast: supabaseReceiptBroadcast(realtimeUrl, realtimeKey) } : {}) };
   const abort = new AbortController();
   process.once("SIGTERM", () => abort.abort());
   process.once("SIGINT", () => abort.abort());

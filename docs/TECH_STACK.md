@@ -37,4 +37,4 @@ Bizly will run as a React progressive web app backed by a Fastify API and a sepa
 
 Checkout records payments already received as **Cash**, **UPI** or **Card**. Recording the outstanding balance saves the method and marks the order Paid. Gateways, payment QR and online billing are out of scope. Cash drawer records and manual subscription bookkeeping remain accounting records. [PRD scope update](../PRD/Bizly_Product_Requirements_Specification_v3.md)
 
-The [module execution plan](./EXECUTION_PLAN.md) tracks delivery by PRD module. The [database worklist](./modeule/DATABASE.md) tracks outstanding reconciliation, retention and recovery work.
+The [module execution plan](./EXECUTION_PLAN.md) tracks delivery by PRD module. The [database worklist](./modules/DATABASE.md) tracks outstanding reconciliation, retention and recovery work.

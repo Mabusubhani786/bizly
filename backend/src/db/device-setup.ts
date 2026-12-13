@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { business, categories, menus, pricingRules, products, users } from "../../drizzle/schema.ts";
 import { devices, deviceUsers, locations, stockBalances, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "./database-address.ts";
@@ -92,16 +92,36 @@ export async function confirmDeviceSnapshot(db: TradingDb, deviceUuid: string, u
     const [assignment] = await tx.select().from(deviceUsers).where(and(
       eq(deviceUsers.device_id, deviceUuid), eq(deviceUsers.user_id, userUuid),
     ));
-    const [user] = await tx.select({ status: users.status }).from(users).where(eq(users.uuid, userUuid));
+    const [user] = await tx.select({ status: users.status, role: users.role_code, locations: users.locations })
+      .from(users).where(eq(users.uuid, userUuid));
+    const [location] = device ? await tx.select({ active: locations.is_active })
+      .from(locations).where(eq(locations.uuid, device.location_id)) : [];
     if (device?.status !== "active" || user?.status !== "active" || !assignment ||
-        assignment.revoked_at || assignment.offline_until <= new Date()) {
+        assignment.revoked_at || assignment.offline_until <= new Date() || !location?.active ||
+        (user.role !== "VENDOR_OWNER" && !user.locations.some(({ id }) => id === device.location_id))) {
       throw new DatabaseSetupError("This user cannot prepare the device.");
     }
     const [snapshot] = await tx.select({ uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version })
       .from(workspaceSnapshots).where(eq(workspaceSnapshots.location_id, device.location_id))
       .orderBy(desc(workspaceSnapshots.version)).limit(1);
     if (snapshot?.uuid !== snapshotUuid) throw new DatabaseSetupError("The device has not acknowledged the current snapshot.");
-    await tx.update(devices).set({ snapshot_id: snapshotUuid, ready_at: new Date(), updated_by: userUuid })
+    await tx.update(devices).set({ snapshot_id: snapshotUuid, ready_at: device.ready_at ?? new Date(), updated_by: userUuid })
       .where(eq(devices.id, device.id));
   });
+}
+
+export async function readDeviceSnapshot(db: TradingDb, deviceUuid: string, userUuid: string) {
+  const [snapshot] = await db.select({
+    uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version, payload: workspaceSnapshots.payload,
+    location_id: workspaceSnapshots.location_id, offline_until: deviceUsers.offline_until,
+  }).from(devices)
+    .innerJoin(deviceUsers, eq(deviceUsers.device_id, devices.uuid))
+    .innerJoin(users, eq(users.uuid, deviceUsers.user_id))
+    .innerJoin(locations, eq(locations.uuid, devices.location_id))
+    .innerJoin(workspaceSnapshots, eq(workspaceSnapshots.location_id, devices.location_id))
+    .where(and(eq(devices.uuid, deviceUuid), eq(devices.status, "active"), eq(users.uuid, userUuid),
+      eq(users.status, "active"), eq(locations.is_active, true), isNull(deviceUsers.revoked_at),
+      gt(deviceUsers.offline_until, new Date())))
+    .orderBy(desc(workspaceSnapshots.version)).limit(1);
+  return snapshot;
 }

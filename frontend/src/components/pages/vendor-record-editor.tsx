@@ -64,6 +64,7 @@ function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
         : <Input id={id} name={field.key} defaultValue={field.type === "password" ? undefined : value}
           type={field.type || "text"} required={field.required} min={field.type === "number" ? 0 : undefined}
           max={field.type === "number" ? field.max : undefined} minLength={field.type === "password" ? 8 : undefined}
+          maxLength={field.type === "number" ? undefined : field.max}
           autoComplete={field.type === "password" ? "new-password" : undefined} />}
   </Field>
 }
