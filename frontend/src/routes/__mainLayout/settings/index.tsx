@@ -14,7 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import {
   ApiError, getHeldVendorUploads, readVendorImages, readVendorImageTargets, readVendorImageUrl, readVendorProfile,
-  listWorkspaceRecords, requestVendorDeletion, retryVendorUpload, saveWorkspaceRecord, updateVendorProfile, uploadVendorImage,
+  workspaceApi, requestVendorDeletion, retryVendorUpload, updateVendorProfile, uploadVendorImage,
 } from "@/lib/api"
 import type { VendorImageTargets, VendorProfile } from "@/lib/platform-types"
 import { vendorProfilePayload } from "@/lib/vendor-media"
@@ -91,7 +91,7 @@ function Settings() {
             <CardContent>
               <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("setup")
-                void run(async () => setTemplates((await listWorkspaceRecords<typeof templates[number]>("/vendor/templates")).data))
+                void run(async () => setTemplates((await workspaceApi.list<typeof templates[number]>("/vendor/templates")).data))
               }}>Review setup</DrawerTrigger>
             </CardContent>
           </Card>
@@ -154,7 +154,7 @@ function Settings() {
                     event.preventDefault()
                     const code = String(new FormData(event.currentTarget).get("template") ?? "")
                     void run(async () => {
-                      const applied = await saveWorkspaceRecord("/vendor/templates/" + encodeURIComponent(code) + "/apply", "POST")
+                      const applied = await workspaceApi.action("/vendor/templates/" + encodeURIComponent(code) + "/apply", "POST")
                       setMessage(String(applied.categories_added) + " starter categories added.")
                     })
                   }}>
@@ -167,7 +167,7 @@ function Settings() {
                     <Button type="submit" variant="outline" disabled={busy}>Add starter categories</Button>
                   </form>}
                   <Button disabled={busy} onClick={() => void run(async () => {
-                    await saveWorkspaceRecord("/vendor/setup/complete", "POST")
+                    await workspaceApi.action("/vendor/setup/complete", "POST")
                     setMessage("Workspace is ready for orders.")
                   })}>Complete setup</Button>
                 </> : panel === "profile" ? profile ? (

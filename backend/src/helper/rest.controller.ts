@@ -30,7 +30,10 @@ export function respondToError(reply: FastifyReply, resource: string, error: unk
   if (code?.startsWith("22") || code?.startsWith("23")) {
     return reply.code(400).send(formatFailResponse({ message: errorMessage(resource, "VALIDATION_FAILED") }));
   }
-  reply.log.error({ event: "db.request.failed", databaseCode: code }, "Database request failed");
+  reply.log.error({
+    event: "db.request.failed", databaseCode: code, resource,
+    method: reply.request.method, route: reply.request.routeOptions.url,
+  }, "Database request failed");
   return reply.code(500).send(formatFailResponse({ message: errorMessage(resource, "INTERNAL_ERROR") }));
 }
 

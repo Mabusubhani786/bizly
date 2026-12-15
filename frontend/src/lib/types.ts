@@ -41,6 +41,8 @@ export interface PlatformUser extends AccountUser, Partial<UserRecord> {
  * there rather than receiving it twice. See `session.ts`.
  */
 export interface Tokens {
+  vendor_id?: string
+  vendor_name?: string
   access_token: string
   logged_in_at?: string
   access_expires_at: string

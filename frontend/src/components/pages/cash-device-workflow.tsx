@@ -8,7 +8,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
-import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, listWorkspaceRecords, registerCashDevice } from "@/lib/api"
+import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspaceApi, registerCashDevice } from "@/lib/api"
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
 import { readSession } from "@/lib/session"
 
@@ -53,7 +53,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   useEffect(() => {
     if (panel !== "register") return
     const abort = new AbortController()
-    void listWorkspaceRecords<{ uuid: string; name: string; is_active: boolean }>("/locations", abort.signal)
+    void workspaceApi.list<{ uuid: string; name: string; is_active: boolean }>("/locations", abort.signal)
       .then(response => setSites(response.data.filter(site => site.is_active)))
       .catch(error => { if (!abort.signal.aborted) setProblem(String(error.message ?? error)) })
     return () => abort.abort()

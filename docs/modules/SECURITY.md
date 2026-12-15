@@ -19,7 +19,9 @@ Policy decisions in the security PRD remain open where approval is required.
 
 **Flow** — User signs in or recovers access → active account/tenant/role/device resolved → protected action allowed or denied.
 
-**Current implementation** — Bearer verification, live registry routing, session-bound revocation, reset, first-use password change and tenant login lockout are implemented. The request guard checks the session row when the token supplies a session ID. [Organization routing](../../backend/src/router/organization-routing.ts)
+**Current implementation** — Bearer verification, live registry routing, session-bound revocation, reset, first-use password change and tenant login lockout are implemented. [Organization routing](../../backend/src/router/organization-routing.ts)
+
+Managed vendor APIs require `Authorization: Bearer <access_token>`, `X-User-Id` (user UUID), and `X-Client-Id` (vendor UUID). The middleware matches both headers against the signed claims, resolves the active vendor in the parent registry, then checks the active session and user in that vendor’s database. Sign-in, token refresh and `/auth/me` return `vendor_id` and `vendor_name`. The name is the vendor’s business display name. Older browser sessions acquire the claims through refresh.
 
 - [x] Verify rotation and recovery link consumption, active account checks and cross-tenant rejection locally.
 - [ ] Decide and verify legacy session retirement and idle timeout. Add shared rate controls for platform sign-in, recovery and public endpoints. Confirm rotation of previously shared database and bootstrap credentials and review history exposure.

@@ -8,7 +8,7 @@ The parent `vendor_site` directory links each site to the vendor's Owner record 
 
 `vendor.vendor_name` stores the physical PostgreSQL database name, such as `roastery_coffee_house`. New vendor codes are generated separately as eight characters with lowercase letters, digits, and at least one underscore. The parent `vendor_database_credential` stores the password-free PostgreSQL URL and the encrypted login password separately. The Owner's application password hash stays in the tenant's `user` table.
 
-`bizly.public."user"` holds one `SUPER_ADMIN` account linked to the `platform` row in the parent `site` table. The `password` field stores the existing application password hash. Each vendor has its own `public."user"` table for Owner and Staff accounts. PostgreSQL derives `role_id` and `role_name` from `role_code` using the fixed PRD roles.
+`bizly.public."user"` holds one `SUPER_ADMIN` account linked to the `platform` row in the parent `site` table. The `password` field stores the existing application password hash. Each vendor has its own `public."user"` table for Owner and Staff accounts. PostgreSQL derives `role_id` and `role_name` from `role_code` using the fixed PRD roles. The `user.role_id` foreign key references the local `role.id`. The parent catalog seeds Super Admin, and each vendor catalog seeds Vendor Owner and Vendor Staff. Role permissions come from the application definitions and per-user grants.
 
 | Role ID | Role code | Role name |
 |---|---|---|
@@ -20,6 +20,7 @@ Each vendor database uses the [trading schema](backend/drizzle/schema.ts), the [
 
 | Table | Purpose |
 |---|---|
+| `role` | Read-only role reference rows for the vendor. |
 | `user` | Application accounts, role and location grants. JWT sessions continue using the account UUID. |
 | `user_auth_token` | Hashed refresh tokens, expiry, revocation, and rotation history, linked to the account UUID. |
 | `business` | Singleton trading profile with locations and `payment_methods` containing Cash, UPI and Card. Managed vendor databases store the same `organization_code` as the parent registry. |

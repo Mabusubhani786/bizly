@@ -31,10 +31,10 @@ export function WorkspaceDrawer({
         <DrawerDescription>{description}</DrawerDescription>
       </DrawerHeader>
       <Separator />
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{children}</div>
+      <div aria-busy={busy} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{children}</div>
       <Separator />
       <DrawerFooter className="flex-row justify-end pt-4">
-        <DrawerClose render={<Button variant="outline" disabled={busy} />}>{closeLabel}</DrawerClose>
+        <DrawerClose render={<Button variant="outline" disabled={busy} className="min-h-11 sm:min-h-0" />}>{closeLabel}</DrawerClose>
         {actions}
       </DrawerFooter>
     </DrawerContent>

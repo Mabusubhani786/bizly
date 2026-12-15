@@ -7,7 +7,11 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 
 import "./index.css"
 
-const router = createRouter({ routeTree })
+const router = createRouter({
+  routeTree,
+  scrollRestoration: true,
+  scrollToTopSelectors: ['[data-scroll-restoration-id="workspace-content"]'],
+})
 
 declare module "@tanstack/react-router" {
   interface Register {

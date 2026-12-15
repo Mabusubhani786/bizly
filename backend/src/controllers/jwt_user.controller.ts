@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, eq, gt } from "drizzle-orm";
-import { currentOrganizationCode, getTradingDatabase } from "../../drizzle/index.ts";
+import { currentOrganizationCode, currentVendorIdentity, getTradingDatabase } from "../../drizzle/index.ts";
 import { userAuthTokens, users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, isUuid } from "@/helper/rest.controller.ts";
 import { publicUser } from "./user.controller.ts";
@@ -78,6 +78,7 @@ const buildTokenPayload = (
   refresh: ReturnType<typeof generateRefreshToken>,
   loggedInAt = access.issuedAt,
 ) => ({
+  ...currentVendorIdentity(),
   access_token: access.token,
   logged_in_at: loggedInAt,
   access_expires_at: access.expiresAt,
@@ -140,6 +141,7 @@ class JwtUserController {
 
       const accessToken = generateAccessToken({
         ...organizationClaim(),
+        ...currentVendorIdentity(),
         sub: userId,
         sid: sessionId,
         email: user.email,
@@ -256,6 +258,7 @@ class JwtUserController {
 
       const accessToken = generateAccessToken({
         ...organizationClaim(),
+        ...currentVendorIdentity(),
         sub: String(user.uuid),
         sid: tokenRecord.uuid,
         email: user.email,
@@ -347,6 +350,7 @@ class JwtUserController {
         message: "Token is valid",
         data: {
           user: publicUser(user),
+          ...currentVendorIdentity(),
           access_expires_in: Math.max(
             0,
             Math.floor(claims.exp - Date.now() / 1000)

@@ -1,12 +1,37 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
+import { join } from "node:path"
+import { vendorRecords } from "../src/config/vendor-records"
 
 const chrome = process.env.BIZLY_CHROME_EXECUTABLE
 if (chrome) test.use({ launchOptions: { executablePath: chrome } })
 
+async function checkWorkspaceScroll(page: Page) {
+  const header = page.locator(".workspace-header")
+  const scrollPane = page.getByRole("region", { name: "Workspace content" })
+  const headerBefore = (await header.boundingBox())!
+  const paneBounds = (await scrollPane.boundingBox())!
+  expect(headerBefore.y).toBe(0)
+  expect(paneBounds.y).toBe(headerBefore.height)
+  expect(paneBounds.y + paneBounds.height).toBe(page.viewportSize()!.height)
+  expect(await scrollPane.evaluate(element => element.scrollHeight)).toBeGreaterThan(paneBounds.height)
+
+  await scrollPane.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await expect.poll(() => scrollPane.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  expect(await header.boundingBox()).toEqual(headerBefore)
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+}
+
 test("platform admin provisions a vendor and its owner activates the account", async ({ page, browser, request }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(120_000)
   page.setDefaultTimeout(10_000)
   const frontend = "http://127.0.0.1:4178"
+  const captureDir = process.env.BIZLY_UI_CAPTURE_DIR
+  const response = await request.get("http://127.0.0.1:41097/docs/json")
+  expect(response.ok()).toBe(true)
+  const contract = await response.json()
+  for (const config of Object.values(vendorRecords)) {
+    expect(contract.paths["/api/v1" + config.endpoint]?.get, config.endpoint).toBeDefined()
+  }
   const business = "Browser Vendor"
   const email = "browser-owner@example.test"
   const password = "BrowserOwner!2026"
@@ -21,6 +46,18 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await page.getByRole("button", { name: "Sign in", exact: true }).click()
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible()
 
+  await expect(page.getByRole("heading", { name: "Vendor status" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Sales overview" })).toHaveCount(0)
+  if (captureDir) {
+    await page.screenshot({ path: join(captureDir, "dashboard-platform.png"), animations: "disabled" })
+  }
+
+  await checkWorkspaceScroll(page)
+  const platformHeader = (await page.locator(".workspace-header").boundingBox())!
+  const platformBrand = (await page.locator('[data-slot="sidebar-header"]').boundingBox())!
+  expect(platformBrand.height).toBe(platformHeader.height)
+  expect(platformBrand.y).toBe(platformHeader.y)
+
   const accountUrl = "**/api/v1/platform/auth/me"
   await page.route(accountUrl, route => route.fulfill({ status: 503, json: { message: "Platform sign-in is unavailable" } }))
   await page.goto(frontend + "/platform")
@@ -30,7 +67,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await page.reload()
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible()
 
-  await page.getByRole("link", { name: "Plans" }).click()
+  await page.getByRole("link", { name: "Plans", exact: true }).click()
   await page.getByRole("button", { name: "Create plan" }).click()
   const planEditor = page.getByRole("dialog", { name: "Create plan" })
   await planEditor.getByLabel("Plan name").fill("Browser Plan")
@@ -56,10 +93,10 @@ test("platform admin provisions a vendor and its owner activates the account", a
   }, { times: 1 })
   const desktop = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole("link", { name: "Vendors" }).waitFor({ state: "hidden" })
+  await page.getByRole("link", { name: "Vendors", exact: true }).waitFor({ state: "hidden" })
   await page.getByRole("button", { name: "Toggle Sidebar" }).click()
   try {
-    await page.getByRole("link", { name: "Vendors" }).click()
+    await page.getByRole("link", { name: "Vendors", exact: true }).click()
     await expect(page.getByRole("dialog")).toBeHidden()
     await expect(page).toHaveURL(/\/platform\/vendors/)
     await expect(page.getByRole("navigation", { name: "breadcrumb" })).toHaveText("Vendors")
@@ -124,13 +161,16 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByLabel("Password", { exact: true }).fill(password)
     await ownerPage.getByRole("button", { name: "Sign in", exact: true }).click()
     await expect(ownerPage).not.toHaveURL(/sign-in$/)
-    await expect(ownerPage.getByRole("heading", { name: "Settings" })).toBeVisible()
+    await expect(ownerPage.getByRole("heading", { name: "Settings" })).toBeVisible().catch(error => {
+      throw new Error(`${ownerPage.url()} ${vendorPageErrors.join(" | ")}\n${error.message}`, { cause: error })
+    })
     await ownerPage.getByRole("button", { name: "Review setup" }).click()
     const setup = ownerPage.getByRole("dialog", { name: "Workspace setup" })
     await setup.getByRole("button", { name: "Complete setup" }).click()
     await expect(setup.getByRole("status")).toHaveText("Workspace is ready for orders.")
     await ownerPage.keyboard.press("Escape")
     await expect(setup).toBeHidden()
+    await ownerPage.getByRole("button", { name: "Operations", exact: true }).click()
     await ownerPage.getByRole("link", { name: "Import history", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Import file" }).click()
     await ownerPage.getByLabel("CSV or XLSX file").setInputFiles({
@@ -143,12 +183,14 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByRole("button", { name: "Download row report" }).click()
     expect((await report).suggestedFilename()).toBe("import-report.csv")
     await ownerPage.keyboard.press("Escape")
+    await ownerPage.getByRole("button", { name: "Catalog", exact: true }).click()
     await ownerPage.getByRole("link", { name: "Categories", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Create category" }).click()
     const category = ownerPage.getByRole("dialog", { name: "Create category" })
     await category.getByLabel("Name", { exact: true }).fill("Browser drinks")
     await category.getByRole("button", { name: "Create", exact: true }).click()
     await expect(ownerPage.getByText("Browser drinks", { exact: true })).toBeVisible()
+    await ownerPage.getByRole("button", { name: "Management", exact: true }).click()
     await ownerPage.getByRole("link", { name: "Staff", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Create staff member" }).click()
     const staffForm = ownerPage.getByRole("dialog", { name: "Create staff member" })
@@ -175,6 +217,10 @@ test("platform admin provisions a vendor and its owner activates the account", a
     try {
       const staffPage = await staff.newPage()
       staffPage.on("pageerror", error => vendorPageErrors.push(error.message))
+      const staffAnalyticsRequests: string[] = []
+      staffPage.on("request", request => {
+        if (new URL(request.url()).pathname.endsWith("/api/v1/analytics")) staffAnalyticsRequests.push(request.url())
+      })
       await staffPage.goto(invitation)
       await staffPage.getByLabel("New password").fill(password)
       await staffPage.getByLabel("Confirm password").fill(password)
@@ -184,18 +230,34 @@ test("platform admin provisions a vendor and its owner activates the account", a
       await staffPage.getByLabel("Email or username").fill("browser_staff")
       await staffPage.getByLabel("Password", { exact: true }).fill(password)
       await staffPage.getByRole("button", { name: "Sign in", exact: true }).click()
-      await expect(staffPage.getByRole("heading", { name: "Home" })).toBeVisible()
+      await expect(staffPage).toHaveURL(frontend + "/dashboard")
+      await expect(staffPage.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible()
+      await expect(staffPage.getByRole("heading", { name: "Shift tools" })).toBeVisible()
+      await expect(staffPage.getByText("No orders in your workspace yet.")).toBeVisible()
+      await expect(staffPage.getByRole("heading", { name: "Sales overview" })).toHaveCount(0)
+      expect(staffAnalyticsRequests).toEqual([])
+      if (captureDir) {
+        await staffPage.setViewportSize({ width: 390, height: 844 })
+        expect(await staffPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+        await staffPage.screenshot({ path: join(captureDir, "dashboard-staff-mobile.png"), animations: "disabled" })
+        await staffPage.setViewportSize({ width: 1280, height: 720 })
+      }
+      await staffPage.goto(frontend + "/home")
+      await expect(staffPage).toHaveURL(frontend + "/dashboard")
       await expect(staffPage.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0)
       await expect(staffPage.getByRole("link", { name: "Staff", exact: true })).toHaveCount(0)
       await staffPage.goto(frontend + "/workspace/staff")
-      await expect(staffPage).toHaveURL(frontend + "/home")
-      await staffPage.getByRole("link", { name: "Categories", exact: true }).click()
+      await expect(staffPage).toHaveURL(frontend + "/dashboard")
+      await staffPage.getByRole("button", { name: "Catalog", exact: true }).click()
+      await staffPage.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Categories", exact: true }).click()
       await expect(staffPage.getByText("Browser drinks", { exact: true })).toBeVisible()
       await expect(staffPage.getByRole("button", { name: "Create category" })).toHaveCount(0)
     } finally {
       await staff.close()
     }
-    await ownerPage.getByRole("link", { name: "Products", exact: true }).click()
+    const products = ownerPage.getByRole("link", { name: "Products", exact: true })
+    if (!(await products.isVisible())) await ownerPage.getByRole("button", { name: "Catalog", exact: true }).click()
+    await products.click()
     await ownerPage.getByRole("button", { name: "Create product" }).click()
     const product = ownerPage.getByRole("dialog", { name: "Create product" })
     await product.getByLabel("Name", { exact: true }).fill("Browser coffee")
@@ -209,6 +271,13 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await orderForm.getByRole("button", { name: "Save draft" }).click()
     await ownerPage.getByRole("button", { name: "View", exact: true }).click()
     const order = ownerPage.getByRole("dialog", { name: "Order details" })
+    await order.getByRole("button", { name: "Edit draft" }).click()
+    const draft = ownerPage.getByRole("dialog", { name: "Edit order" })
+    await expect(draft.getByLabel("Product 1")).not.toHaveValue("")
+    await draft.getByLabel("Customer name").fill("Counter pickup")
+    await draft.getByRole("button", { name: "Save changes" }).click()
+    await expect(ownerPage.getByRole("status").filter({ hasText: "Order draft saved." })).toBeVisible()
+    await ownerPage.getByRole("button", { name: "View", exact: true }).click()
     await order.getByRole("button", { name: "Confirm order" }).click()
     await expect(ownerPage.getByRole("status").filter({ hasText: "Order confirmed." })).toBeVisible()
     await ownerPage.getByRole("button", { name: "View", exact: true }).click()
@@ -225,8 +294,74 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await expect(ownerPage.getByRole("heading", { name: /^Bill / })).toBeVisible()
     await expect(ownerPage.getByRole("img", { name: "Bill retrieval QR code" })).toBeVisible()
     await ownerPage.getByRole("link", { name: "Back to orders" }).click()
+    const statusFilter = ownerPage.getByLabel("Status", { exact: true })
+    await statusFilter.selectOption("draft")
+    await expect(ownerPage.getByText("No records found.")).toBeVisible()
+    await statusFilter.selectOption("completed")
+    const ordersTable = ownerPage.getByRole("table")
+    await expect(ordersTable.getByRole("cell", { name: "Completed", exact: true })).toBeVisible()
+    const ordersDesktop = ownerPage.viewportSize()!
+    if (captureDir) {
+      await ownerPage.setViewportSize({ width: 1440, height: 900 })
+      await ownerPage.screenshot({ path: join(captureDir, "orders-desktop.png"), animations: "disabled" })
+    }
+    await ownerPage.setViewportSize({ width: 320, height: 760 })
+    const mobileOrder = ordersTable.getByRole("button", { name: /^View order / })
+    await expect(mobileOrder).toBeInViewport({ ratio: 1 })
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+    await ownerPage.setViewportSize({ width: 390, height: 844 })
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "orders-mobile.png"), animations: "disabled" })
+    await expect(mobileOrder).toBeInViewport({ ratio: 1 })
+    await mobileOrder.click()
+    await expect(order).toBeVisible()
+    expect((await order.boundingBox())?.width).toBe(390)
+    if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "order-drawer-mobile.png"), animations: "disabled" })
+    await ownerPage.keyboard.press("Escape")
+    await expect(order).toBeHidden()
+    await ownerPage.setViewportSize(ordersDesktop)
+    const sales = ownerPage.getByRole("region", { name: "Sales overview" })
+    const analyticsUrl = "**/api/v1/analytics?*"
+    await ownerPage.route(analyticsUrl, route => route.fulfill({ status: 503, json: { message: "Unavailable" } }))
+    await ownerPage.goto(frontend + "/dashboard")
+    await expect(sales.getByRole("alert")).toContainText("Sales data couldn’t be loaded.")
+    await expect(ownerPage.getByRole("region", { name: "Recent orders" }).getByText("Completed", { exact: true })).toBeVisible()
+    await ownerPage.unroute(analyticsUrl)
+    await sales.getByRole("button", { name: "Try again" }).click()
+    await expect(sales.getByText("Paid sales")).toBeVisible()
+    const chart = sales.getByRole("img", { name: /^Order mix\./ })
+    await expect(chart.locator("svg")).toBeVisible()
+    await ownerPage.getByLabel("Sales period").selectOption("today")
+    await expect(chart.locator("svg")).toBeVisible()
+    if (captureDir) {
+      await ownerPage.setViewportSize({ width: 1487, height: 1058 })
+      await ownerPage.screenshot({ path: join(captureDir, "dashboard-owner-desktop.png"), animations: "disabled" })
+    }
+    await ownerPage.setViewportSize({ width: 1280, height: 640 })
+    await checkWorkspaceScroll(ownerPage)
+    const vendorHeader = (await ownerPage.locator(".workspace-header").boundingBox())!
+    const vendorBrand = (await ownerPage.locator('[data-slot="sidebar-header"]').boundingBox())!
+    expect(vendorBrand.height).toBe(vendorHeader.height)
+    expect(vendorBrand.y).toBe(vendorHeader.y)
+
+    await ownerPage.setViewportSize({ width: 390, height: 844 })
+    await checkWorkspaceScroll(ownerPage)
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    const mobileHeader = (await ownerPage.locator(".workspace-header").boundingBox())!
+    await ownerPage.getByRole("button", { name: "Toggle Sidebar" }).click()
+    const mobileBrand = ownerPage.getByRole("dialog", { name: "Sidebar" }).locator('[data-slot="sidebar-header"]')
+    await expect(mobileBrand).toBeVisible()
+    expect((await mobileBrand.boundingBox())?.height).toBe(mobileHeader.height)
+    await ownerPage.keyboard.press("Escape")
+    await expect(mobileBrand).toBeHidden()
+    await ownerPage.getByRole("region", { name: "Workspace content" }).evaluate(element => { element.scrollTop = 0 })
+    if (captureDir) {
+      await ownerPage.screenshot({ path: join(captureDir, "dashboard-owner-mobile.png"), animations: "disabled", fullPage: true })
+    }
+    await ownerPage.setViewportSize(ordersDesktop)
     await ownerPage.getByRole("link", { name: "Analytics", exact: true }).click()
     await expect(ownerPage.getByRole("heading", { name: "Analytics" })).toBeVisible()
+    await expect.poll(() => ownerPage.getByRole("region", { name: "Workspace content" }).evaluate(element => element.scrollTop)).toBe(0)
     await expect(ownerPage.getByRole("cell", { name: /25\.00/ })).toHaveCount(2)
     await ownerPage.getByRole("link", { name: "Settings", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Edit business profile" }).click()

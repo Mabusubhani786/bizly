@@ -32,9 +32,9 @@ function PlatformLayout() {
     await navigate({ to: "/platform", replace: true })
   }
   return (
-    <SidebarProvider>
+    <SidebarProvider className="workspace-shell min-h-0">
       <Sidebar>
-        <SidebarHeader className="px-4 py-4 font-semibold">Bizly Platform</SidebarHeader>
+        <SidebarHeader className="workspace-bar justify-center border-sidebar-border px-4 font-semibold">Bizly Platform</SidebarHeader>
         <SidebarContent>
           <PlatformNavigation roleCode={account.role_code} />
         </SidebarContent>
@@ -49,12 +49,14 @@ function PlatformLayout() {
           <Button variant="ghost" className="border-sidebar-border text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring" onClick={() => void signOut()}><LogOut aria-hidden />Sign out</Button>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0">
-        <header className="app-header flex h-14 items-center gap-2 border-b">
+      <SidebarInset className="min-h-0 min-w-0">
+        <header className="workspace-bar workspace-header flex items-center gap-3 px-4 sm:px-6">
           <SidebarTrigger />
           <WorkspaceBreadcrumb />
         </header>
-        <div className="workspace-content"><Outlet /></div>
+        <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
+          <Outlet />
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

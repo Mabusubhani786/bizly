@@ -7,7 +7,8 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router"
-import { canOpenPage, vendorPages, workspaceIcon, workspacePage } from "@/config/menu"
+import { ChevronDown } from "lucide-react"
+import { canOpenPage, vendorNavigation, vendorPages, workspaceIcon, workspacePage, type WorkspacePage } from "@/config/menu"
 import { ensureSession, getUserById, logout, readVendorProfile } from "@/lib/api"
 import { describeInstant, readSession, signInPath } from "@/lib/session"
 import {
@@ -16,7 +17,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -31,6 +31,7 @@ import {
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -58,13 +59,14 @@ export const Route = createFileRoute("/__mainLayout")({
       throw redirect({ to: "/account-password", search: { customer: session.customer_code ?? "", mode: "change" } })
     }
     const account = await getUserById(session.user_uuid).catch(() => session.user_data)
-    if (account.role_code === "VENDOR_OWNER" && location.pathname === "/home") {
+    const page = workspacePage(vendorPages, location.pathname)
+    if (account.role_code === "VENDOR_OWNER" && page?.id === "dashboard") {
       const profile = await readVendorProfile().catch(() => null)
       if (profile?.setup_required && !profile.setup_completed) throw redirect({ to: "/settings", replace: true })
     }
-    const page = workspacePage(vendorPages, location.pathname)
-    if (location.pathname !== "/" && (!page || !canOpenPage(account, page))) {
-      throw redirect({ to: "/home", replace: true })
+    const isLandingRedirect = location.pathname === "/" || location.pathname.replace(/\/+$/, "") === "/home"
+    if (!isLandingRedirect && (!page || !canOpenPage(account, page))) {
+      throw redirect({ to: "/dashboard", replace: true })
     }
     return { account }
   },
@@ -73,12 +75,13 @@ export const Route = createFileRoute("/__mainLayout")({
 function RouteComponent() {
   return (
     <SidebarProvider
-      style={{ "--sidebar-width": "12rem" } as React.CSSProperties}
+      className="workspace-shell min-h-0"
+      style={{ "--sidebar-width": "14rem" } as React.CSSProperties}
     >
       <AppSidebar />
-      <SidebarInset className="min-w-0">
+      <SidebarInset className="min-h-0 min-w-0">
         <LayoutHeader />
-        <div className="workspace-content">
+        <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
           <Outlet />
         </div>
       </SidebarInset>
@@ -90,7 +93,7 @@ function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const { state, setOpenMobile } = useSidebar()
+  const { state, setOpen, setOpenMobile } = useSidebar()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   // Read once: `beforeLoad` has already guaranteed a live session by the time
@@ -99,11 +102,21 @@ function AppSidebar() {
   // Add one if the countdown ever needs to tick live.
   const session = readSession()
   const { account } = Route.useRouteContext()
-  const menuItems = vendorPages.filter(page => !page.hidden && canOpenPage(account, page))
+  const menuItems = vendorNavigation(account)
   const name = account.name || [account.first_name, account.last_name].filter(Boolean).join(" ") || account.user_name
   const email = account.email ?? ""
   const role = account.role_name ?? account.role_code
   const initial = name.trim().charAt(0).toUpperCase() || "U"
+  const active = (item: WorkspacePage) => pathname === item.path || pathname.startsWith(item.path + "/")
+  const renderPage = (item: WorkspacePage) => {
+    const Icon = workspaceIcon(item)
+    return <SidebarMenuItem key={item.path}>
+      <SidebarMenuButton render={<Link to={item.path} aria-current={active(item) ? "page" : undefined} />}
+        onClick={() => setOpenMobile(false)} tooltip={item.label} isActive={active(item)}>
+        <Icon aria-hidden /><span>{item.label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  }
 
   const onLogout = async () => {
     setBusy(true)
@@ -121,11 +134,11 @@ function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader>
+      <SidebarHeader className="workspace-bar justify-center border-sidebar-border">
         <SidebarMenu>
           <SidebarMenuItem className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
             <Link
-              to="/home"
+              to="/dashboard"
               className="flex h-8 items-center gap-2 rounded-md p-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:p-0"
             >
               <Avatar size="sm">
@@ -135,37 +148,39 @@ function AppSidebar() {
               </Avatar>
               {state === "expanded" && (
                 <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="font-semibold">Bizly</span>
-                  <span className="text-xs">v0.0.1</span>
+                  <span className="text-xl font-semibold tracking-tight">Bizly</span>
                 </div>
               )}
             </Link>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarSeparator className="mx-0" />
       <SidebarContent>
+        <nav aria-label="Workspace navigation">
         <SidebarGroup>
-          <SidebarGroupLabel>Navigation</SidebarGroupLabel>
           <SidebarGroupContent>
-            <SidebarMenu>
-              {menuItems.map(item => {
-                const Icon = workspaceIcon(item)
-                return <SidebarMenuItem key={item.path}>
-                  <SidebarMenuButton
-                    render={<Link to={item.path} />}
-                    onClick={() => setOpenMobile(false)}
-                    tooltip={item.label}
-                    isActive={pathname === item.path || pathname.startsWith(item.path + "/")}
-                  >
-                    <Icon aria-hidden />
-                    <span>{item.label}</span>
-                  </SidebarMenuButton>
+            <SidebarMenu className="gap-1">
+              {menuItems.map(group => {
+                if (!("children" in group)) return renderPage(group)
+                const selected = group.children.some(active)
+                const Icon = workspaceIcon(group)
+                return <SidebarMenuItem key={group.id}>
+                  <Collapsible key={selected ? "selected" : "idle"} defaultOpen={selected} className="group/nav">
+                    <CollapsibleTrigger render={<SidebarMenuButton tooltip={group.label} isActive={selected} />}
+                      onClick={() => { if (state === "collapsed") setOpen(true) }}>
+                      <Icon aria-hidden /><span>{group.label}</span>
+                      <ChevronDown className="ml-auto group-has-[[data-panel-open]]/nav:rotate-180 group-data-[collapsible=icon]:hidden" aria-hidden />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pl-3 group-data-[collapsible=icon]:hidden">
+                      <SidebarMenu className="py-1">{group.children.map(renderPage)}</SidebarMenu>
+                    </CollapsibleContent>
+                  </Collapsible>
                 </SidebarMenuItem>
               })}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        </nav>
       </SidebarContent>
       <SidebarRail />
       <SidebarSeparator className="mx-0" />
@@ -251,7 +266,7 @@ function AppSidebar() {
 
 function LayoutHeader() {
   return (
-    <header className="app-header flex h-12 shrink-0 items-center gap-2 border-b">
+    <header className="workspace-bar workspace-header flex items-center gap-3 px-4 sm:px-6">
       <SidebarTrigger />
       <WorkspaceBreadcrumb />
       <div className="flex-1" />

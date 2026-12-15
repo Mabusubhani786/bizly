@@ -49,7 +49,7 @@ function RouteComponent() {
         sessionStorage.removeItem("bizly.pending-bill-code")
         if (bill && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(bill)) {
           await navigate({ to: "/bill/$code", params: { code: bill }, replace: true })
-        } else await navigate({ to: "/home", replace: true })
+        } else await navigate({ to: "/dashboard", replace: true })
       }} />
       <Link to="/account-password" search={{ customer: customerCode, mode: "request" }}
         className="text-center text-sm underline underline-offset-4">Forgot password?</Link>

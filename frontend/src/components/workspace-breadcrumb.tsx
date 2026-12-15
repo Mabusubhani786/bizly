@@ -29,12 +29,12 @@ export function WorkspaceBreadcrumb() {
 
   return (
     <Breadcrumb className="min-w-0">
-      <BreadcrumbList className="flex-nowrap text-sidebar-muted">
+      <BreadcrumbList className="flex-nowrap text-muted-foreground">
         {routes.slice(0, -1).map(route => (
           <Fragment key={route.routeId}>
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbLink
-                className="truncate rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
+                className="truncate rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 render={<Link to={route.pathname} activeOptions={{ exact: true }} />}
               >
                 {route.label}

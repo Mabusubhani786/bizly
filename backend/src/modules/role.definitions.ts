@@ -1,12 +1,8 @@
 /**
  * Canonical role definitions (SCHEMA.md §3.2, §9.5).
  *
- * Roles are code constants, not database data. The PRD fixes exactly three
- * (PRD §8) and never permits user-defined roles, so the `role` collection that
- * used to mirror these is gone (SCHEMA.md §2). Keeping them in the database would need a
- * seed job, would drift between code and collection, and would leave an
- * unauthenticated path to mint an arbitrary role or edit VENDOR_OWNER's
- * permissions.
+ * These definitions are the authorization source. Parent and vendor databases
+ * hold scoped reference rows for account role IDs.
  *
  * `permissions` means different things per role, by design:
  *   - SUPER_ADMIN and VENDOR_OWNER hold every listed permission by default.

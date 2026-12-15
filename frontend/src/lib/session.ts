@@ -47,6 +47,8 @@ interface AccessClaims<T extends AccountUser> {
   type: "access"
   aud?: string
   organization_code?: string
+  vendor_id?: string
+  vendor_name?: string
   user_data: T
 }
 

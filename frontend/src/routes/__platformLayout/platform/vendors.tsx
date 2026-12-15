@@ -7,6 +7,7 @@ import { VendorImages } from "@/components/pages/vendor-images"
 import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -166,7 +167,9 @@ function Vendors() {
           closeLabel={createKey ? "Cancel" : "Close"}
           className={createKey ? undefined : "sm:max-w-2xl"}
           busy={busy}
-          actions={createKey && <Button type="submit" form="platform-vendor-form" disabled={busy}>Create vendor</Button>}
+          actions={createKey && <Button type="submit" form="platform-vendor-form" disabled={busy}>
+            {busy && <Spinner aria-hidden data-icon="inline-start" />}Create vendor
+          </Button>}
         >
           <div className="flex flex-col gap-4">
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}

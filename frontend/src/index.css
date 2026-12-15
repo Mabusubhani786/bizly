@@ -267,34 +267,34 @@
   --radius: 0.75rem;
 
   /* White reading surfaces and a dark navigation shell. */
-  --background: #ffffff;
+  --background: #f7f5f0;
   --foreground: var(--color-ink-black-500);
-  --card: var(--background);
+  --card: #ffffff;
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: var(--color-dark-teal-500);
-  --primary-foreground: var(--background);
+  --primary: #174b36;
+  --primary-foreground: #ffffff;
   --secondary: var(--color-vanilla-custard-800);
   --secondary-foreground: var(--color-vanilla-custard-100);
-  --muted: var(--color-pearl-aqua-900);
+  --muted: #eeeee7;
   --muted-foreground: var(--color-dark-teal-400);
   --accent: var(--color-pearl-aqua-800);
   --accent-foreground: var(--color-dark-teal-300);
   --destructive: var(--color-oxidized-iron-500);
-  --border: var(--color-pearl-aqua-700);
+  --border: #dedfd5;
   --input: var(--color-pearl-aqua-300);
   --ring: var(--color-dark-cyan-400);
   --overlay: var(--color-ink-black-500);
 
-  --sidebar: var(--color-ink-black-500);
+  --sidebar: #102b22;
   --sidebar-foreground: var(--color-vanilla-custard-900);
   --sidebar-muted: var(--color-pearl-aqua-500);
   --sidebar-primary: var(--color-vanilla-custard-500);
   --sidebar-primary-foreground: var(--color-ink-black-500);
-  --sidebar-accent: var(--color-dark-teal-300);
-  --sidebar-accent-foreground: var(--color-vanilla-custard-500);
-  --sidebar-border: var(--color-dark-teal-300);
+  --sidebar-accent: #234637;
+  --sidebar-accent-foreground: #f3f5ee;
+  --sidebar-border: #335246;
   --sidebar-ring: var(--color-golden-orange-500);
 
   --chart-1: var(--color-dark-teal-500);
@@ -630,8 +630,23 @@
   padding-block: var(--section-gap);
 }
 
+@utility workspace-shell {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+@utility workspace-bar {
+  height: var(--header-height);
+  @apply shrink-0 border-b;
+}
+
 @utility workspace-content {
-  @apply min-w-0 flex-1 space-y-4 p-2 sm:p-3;
+  @apply min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-4 sm:p-6 lg:p-8;
+}
+
+@utility workspace-header {
+  @apply border-border bg-background text-foreground;
 }
 
 /* Card padding that grows with the screen. */
@@ -841,6 +856,15 @@
   }
   .app-shell {
     display: block;
+  }
+  .workspace-shell,
+  .workspace-content {
+    height: auto;
+    overflow: visible;
+  }
+  .workspace-shell > [data-slot="sidebar"],
+  .workspace-header {
+    display: none !important;
   }
   .page-container {
     max-width: none;

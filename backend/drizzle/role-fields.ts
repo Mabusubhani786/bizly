@@ -1,6 +1,18 @@
 import { sql } from "drizzle-orm";
-import { integer, text } from "drizzle-orm/pg-core";
+import { integer, pgTable, text } from "drizzle-orm/pg-core";
+import { auditFields } from "./record-fields.ts";
 import { ROLE_DEFINITIONS } from "../src/modules/role.definitions.ts";
+
+export const roles = pgTable("role", {
+  id: integer().primaryKey().generatedByDefaultAsIdentity({ startWith: 4 }),
+  role_code: text().notNull().unique(),
+  role_name: text().notNull(),
+  ...auditFields(),
+}).enableRLS();
+
+export const roleRows = (scope: "platform" | "tenant") => ROLE_DEFINITIONS
+  .filter(role => role.scope === scope)
+  .map(role => ({ id: role.role_id, role_code: role.role_code, role_name: role.role_name }));
 
 export function roleFields() {
   // The canonical role definitions contain static, application-owned SQL literals.
@@ -10,7 +22,7 @@ export function roleFields() {
   ), sql` `);
   const code = sql.identifier("role_code");
   return {
-    role_id: integer().generatedAlwaysAs(sql`case ${code} ${cases("role_id")} end`).notNull(),
+    role_id: integer().generatedAlwaysAs(sql`case ${code} ${cases("role_id")} end`).notNull().references(() => roles.id),
     role_name: text().generatedAlwaysAs(sql`case ${code} ${cases("role_name")} end`).notNull(),
   };
 }

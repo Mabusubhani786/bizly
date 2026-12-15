@@ -1,13 +1,14 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ClusterConnections, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
-import { createPlan, listVendors, provisionVendor, setupParent } from "./tenant-provisioning.ts";
+import { ClusterConnections, databaseErrorCode, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
+import { createPlan, listVendors, migrateRegisteredVendor, provisionVendor, setupParent } from "./tenant-provisioning.ts";
 
 const usage = `Bizly PostgreSQL database setup
 
   db:parent:setup
   db:vendor:list
+  db:vendor:migrate -- --database <database_name>
   db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
   db:vendor:provision -- --name "Coffee Shop" --plan starter \
     --owner-email owner@example.com --owner-name "Business Owner" --owner-phone "+919876543210" \
@@ -57,6 +58,13 @@ async function main() {
     case "list-vendors": {
       parseArgs({ args });
       console.table(await listVendors(connections));
+      return;
+    }
+    case "migrate-vendor": {
+      const { values } = parseArgs({ args, options: { database: { type: "string" } } });
+      const database = required(values.database, "vendor database name", 63);
+      const code = await migrateRegisteredVendor(connections, database);
+      console.log(`Vendor schema is current for ${database} (${code}).`);
       return;
     }
     case "parent": {
@@ -141,8 +149,8 @@ async function main() {
 
 main().catch((error) => {
   // PostgreSQL errors can include SQL parameters, owner contact details, and connection information.
-  const code = (error as { code?: unknown })?.code;
-  const suffix = typeof code === "string" && /^[A-Z\d_]+$/.test(code) ? " (" + code + ")" : "";
+  const code = databaseErrorCode(error);
+  const suffix = code ? " (" + code + ")" : "";
   console.error(error instanceof DatabaseSetupError ? error.message : "Database setup failed" + suffix + ".");
   process.exitCode = 1;
 });

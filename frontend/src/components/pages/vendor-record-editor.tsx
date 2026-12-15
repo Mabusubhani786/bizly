@@ -7,7 +7,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { recordLabel, staffGrants, type EditorField, type RecordRow } from "@/config/vendor-records"
-import { listWorkspaceRecords } from "@/lib/api"
+import { workspaceApi } from "@/lib/api"
 
 type Reference = { id: string | number; uuid: string; name: string; is_active?: boolean }
 
@@ -17,7 +17,7 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
   const saved = Array.isArray(row?.[field.key]) ? row[field.key] as { id?: string | number; product_id?: string | number }[] : []
   useEffect(() => {
     const abort = new AbortController()
-    void listWorkspaceRecords<Reference>(field.source!, abort.signal).then(
+    void workspaceApi.list<Reference>(field.source!, abort.signal).then(
       result => { if (!abort.signal.aborted) setRecords(result.data) },
       () => { if (!abort.signal.aborted) setFailed(true) },
     )

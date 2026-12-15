@@ -1,32 +1,10 @@
-/**
- * Bearer-token guard for the vendor routes.
- *
- *   await server.register(async (api) => {
- *     api.addHook("preHandler", requireAuth);
- *     await registerRoutes(api);
- *   });
- *
- * Every route below this hook requires a valid access token. `ping`, `health`
- * and the sign-in/refresh endpoints must be registered OUTSIDE it, or the
- * server has no way to mint a token in the first place.
- *
- * Why this exists: `verifyJwt` already implemented signature, expiry and
- * token-type checking, but nothing called it. Every collection was readable
- * and writable by an anonymous caller — `POST /categories` wrote a row with no
- * credentials. Tenant isolation was a property of the code that did not exist.
- *
- * ponytail: this checks that the token is genuine, not that the user still
- * exists or is still active. Revoking a deleted account's access needs a token
- * blocklist or a per-request user lookup; add the lookup when deactivation
- * needs to take effect immediately rather than at token expiry.
- */
-
+/** Verifies the bearer token before tenant routing checks the vendor, session and user records. */
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { verifyJwt, type TokenPayload } from "@/helper/jwtTokenGenerater.ts";
 import { formatFailResponse } from "@/helper/response-formatter.ts";
 
-/** The decoded token, for handlers that need the caller (currently none do). */
+/** Verified access claims available to tenant routing and request handlers. */
 export type AuthedRequest = FastifyRequest & { auth?: TokenPayload };
 
 const BEARER = /^Bearer\s+(.+)$/i;

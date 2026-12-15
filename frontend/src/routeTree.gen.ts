@@ -21,6 +21,7 @@ import { Route as _authLayoutSignUpRouteImport } from './routes/__authLayout/sig
 import { Route as _authLayoutValidateRouteImport } from './routes/__authLayout/validate'
 import { Route as _mainLayoutIndexRouteImport } from './routes/__mainLayout/index'
 import { Route as _mainLayoutAboutRouteImport } from './routes/__mainLayout/about'
+import { Route as _mainLayoutDashboardRouteImport } from './routes/__mainLayout/dashboard'
 import { Route as _mainLayoutHomeRouteImport } from './routes/__mainLayout/home'
 import { Route as _mainLayoutSettingsRouteImport } from './routes/__mainLayout/settings'
 import { Route as BillCodeRouteImport } from './routes/bill.$code'
@@ -88,6 +89,11 @@ const _mainLayoutIndexRoute = _mainLayoutIndexRouteImport.update({
 const _mainLayoutAboutRoute = _mainLayoutAboutRouteImport.update({
   id: '/about',
   path: '/about',
+  getParentRoute: () => _mainLayoutRoute,
+} as any)
+const _mainLayoutDashboardRoute = _mainLayoutDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => _mainLayoutRoute,
 } as any)
 const _mainLayoutHomeRoute = _mainLayoutHomeRouteImport.update({
@@ -163,6 +169,7 @@ export interface FileRoutesByFullPath {
   '/sign-up': typeof _authLayoutSignUpRoute
   '/validate': typeof _authLayoutValidateRoute
   '/about': typeof _mainLayoutAboutRoute
+  '/dashboard': typeof _mainLayoutDashboardRoute
   '/home': typeof _mainLayoutHomeRoute
   '/settings': typeof _mainLayoutSettingsRouteWithChildren
   '/bill/$code': typeof BillCodeRoute
@@ -185,6 +192,7 @@ export interface FileRoutesByTo {
   '/sign-up': typeof _authLayoutSignUpRoute
   '/validate': typeof _authLayoutValidateRoute
   '/about': typeof _mainLayoutAboutRoute
+  '/dashboard': typeof _mainLayoutDashboardRoute
   '/home': typeof _mainLayoutHomeRoute
   '/bill/$code': typeof BillCodeRoute
   '/public-menu/$token': typeof PublicMenuTokenRoute
@@ -209,6 +217,7 @@ export interface FileRoutesById {
   '/__authLayout/sign-up': typeof _authLayoutSignUpRoute
   '/__authLayout/validate': typeof _authLayoutValidateRoute
   '/__mainLayout/about': typeof _mainLayoutAboutRoute
+  '/__mainLayout/dashboard': typeof _mainLayoutDashboardRoute
   '/__mainLayout/home': typeof _mainLayoutHomeRoute
   '/__mainLayout/settings': typeof _mainLayoutSettingsRouteWithChildren
   '/bill/$code': typeof BillCodeRoute
@@ -234,6 +243,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/validate'
     | '/about'
+    | '/dashboard'
     | '/home'
     | '/settings'
     | '/bill/$code'
@@ -256,6 +266,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/validate'
     | '/about'
+    | '/dashboard'
     | '/home'
     | '/bill/$code'
     | '/public-menu/$token'
@@ -279,6 +290,7 @@ export interface FileRouteTypes {
     | '/__authLayout/sign-up'
     | '/__authLayout/validate'
     | '/__mainLayout/about'
+    | '/__mainLayout/dashboard'
     | '/__mainLayout/home'
     | '/__mainLayout/settings'
     | '/bill/$code'
@@ -387,6 +399,13 @@ declare module '@tanstack/react-router' {
       path: '/about'
       fullPath: '/about'
       preLoaderRoute: typeof _mainLayoutAboutRouteImport
+      parentRoute: typeof _mainLayoutRoute
+    }
+    '/__mainLayout/dashboard': {
+      id: '/__mainLayout/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof _mainLayoutDashboardRouteImport
       parentRoute: typeof _mainLayoutRoute
     }
     '/__mainLayout/home': {
@@ -506,6 +525,7 @@ const _mainLayoutSettingsRouteWithChildren =
 
 interface _mainLayoutRouteChildren {
   _mainLayoutAboutRoute: typeof _mainLayoutAboutRoute
+  _mainLayoutDashboardRoute: typeof _mainLayoutDashboardRoute
   _mainLayoutHomeRoute: typeof _mainLayoutHomeRoute
   _mainLayoutSettingsRoute: typeof _mainLayoutSettingsRouteWithChildren
   _mainLayoutIndexRoute: typeof _mainLayoutIndexRoute
@@ -514,6 +534,7 @@ interface _mainLayoutRouteChildren {
 
 const _mainLayoutRouteChildren: _mainLayoutRouteChildren = {
   _mainLayoutAboutRoute: _mainLayoutAboutRoute,
+  _mainLayoutDashboardRoute: _mainLayoutDashboardRoute,
   _mainLayoutHomeRoute: _mainLayoutHomeRoute,
   _mainLayoutSettingsRoute: _mainLayoutSettingsRouteWithChildren,
   _mainLayoutIndexRoute: _mainLayoutIndexRoute,

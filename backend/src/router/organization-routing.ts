@@ -41,7 +41,17 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
     selection === "refresh" && typeof body.refresh_token === "string" ? verifyJwt(body.refresh_token.trim(), "refresh") :
     selection === "revoke" && typeof body.access_token === "string" ? verifyJwt(body.access_token.trim(), "access") : undefined;
   const fail = (code: number, message: string) => reply.code(code).send({ status: "fail", data: [], message });
-  const execute = async (trading: TradingDb, code?: string, staffLimit?: number, locationLimit?: number) => {
+  const clientId = request.headers["x-client-id"];
+  const userId = request.headers["x-user-id"];
+  if (selection === "protected" && organizationDatabases) {
+    // The signed token supplies identity. Headers must agree before any tenant DB is opened.
+    if (!isUuid(claims?.sub) || !isUuid(claims?.vendor_id) || !isUuid(claims.sid) ||
+        !isUuid(clientId) || !isUuid(userId) || clientId !== claims.vendor_id || userId !== claims.sub) {
+      return fail(401, "Invalid workspace identity.");
+    }
+  }
+  const execute = async (trading: TradingDb, code?: string, staffLimit?: number, locationLimit?: number,
+    vendor?: { vendor_id: string; vendor_name: string }) => {
     if (selection === "protected") {
       if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
       if (claims.sid !== undefined) {
@@ -64,7 +74,7 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
       }
       setTenantAccount(request, account);
     }
-    return code ? withTradingDatabase(trading, code, run, staffLimit, locationLimit) : run();
+    return code ? withTradingDatabase(trading, code, run, staffLimit, locationLimit, vendor) : run();
   };
   if (!organizationDatabases && selection === "sign-in" && body.customer_code !== undefined) {
     return fail(503, "Customer sign-in is unavailable.");
@@ -84,16 +94,17 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
 
   try {
     const registry = organizationDatabases;
-    if (selection === "protected" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+    if (selection === "protected" && typeof clientId === "string" && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
         !["/api/v1/vendor/deletion-requests", "/api/v1/realtime/token", "/api/v1/auth/change-password"].includes(request.routeOptions.url ?? "")) {
-      return await registry.withVendorMutation(code, async ({ expiry, staff, locations }, trading) => {
+      return await registry.withVendorMutation(code, clientId, async ({ expiry, staff, locations, vendor_id, vendor_name }, trading) => {
         if (planIsReadOnly(expiry)) {
           return reply.code(403).send({ ...formatFailResponse({ message: "The subscription expired. This workspace is read-only." }), code: "PLAN_READ_ONLY" });
         }
-        return execute(trading, code, staff, locations);
+        return execute(trading, code, staff, locations, { vendor_id, vendor_name });
       });
     }
-    return await execute(await registry.activeDatabase(code), code);
+    const { trading, vendor } = await registry.activeOrganization(code, selection === "protected" || selection === "revoke" ? claims?.vendor_id : undefined);
+    return await execute(trading, code, undefined, undefined, vendor);
   } catch (error) {
     if (error instanceof DatabaseSetupError) return fail(403, "Organization is unavailable.");
     request.log.error({ event: "db.organization.unavailable", operation: selection, databaseCode: databaseErrorCode(error) },

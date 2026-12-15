@@ -8,6 +8,8 @@ export interface TokenPayload {
   user_name?: string;
   aud?: "bizly-platform";
   organization_code?: string;
+  vendor_id?: string;
+  vendor_name?: string;
   sid?: string;
   user_data?: Record<string, unknown>;
   type: "access" | "refresh";
@@ -157,7 +159,7 @@ const generateToken = (
 
 type TokenIdentity = Pick<TokenPayload, "sub" | "email" | "user_name" | "organization_code" | "sid">;
 
-export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, "aud" | "user_data">): GeneratedToken => {
+export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, "aud" | "user_data" | "vendor_id" | "vendor_name">): GeneratedToken => {
   // JWT holders can read user_data, so remove credentials before signing.
   const { password: _password, one_time_token: _oneTimeToken, ...safeUserData } = payload.user_data ?? {};
 
@@ -165,7 +167,8 @@ export const generateAccessToken = (payload: TokenIdentity & Pick<TokenPayload, 
   const base = { sub: payload.sub, email: payload.email,
     ...(payload.user_name ? { user_name: payload.user_name } : {}),
     ...(payload.aud ? { aud: payload.aud } : {}), ...(payload.sid ? { sid: payload.sid } : {}),
-    ...(payload.organization_code ? { organization_code: payload.organization_code } : {}) };
+    ...(payload.organization_code ? { organization_code: payload.organization_code } : {}),
+    ...(payload.vendor_id && payload.vendor_name ? { vendor_id: payload.vendor_id, vendor_name: payload.vendor_name } : {}) };
   const hasUserData = Object.keys(safeUserData).length > 0;
 
   return generateToken(

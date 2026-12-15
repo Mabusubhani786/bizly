@@ -132,6 +132,13 @@ try {
     const [adminSession] = adminByUsername.json().data;
     const adminAccess = adminSession.access_token;
     const { verifyJwt } = await import("../helper/jwtTokenGenerater.ts");
+    const bearerHeaders = (token: string) => {
+      const claims = verifyJwt(token, "access");
+      return {
+        authorization: `Bearer ${token}`,
+        ...(claims?.vendor_id ? { "x-user-id": claims.sub, "x-client-id": claims.vendor_id } : {}),
+      };
+    };
     const platformClaims = verifyJwt(adminAccess, "access", "bizly-platform");
     assert.equal(platformClaims?.sub, admin.uuid);
     assert.equal(platformClaims?.organization_code, undefined);
@@ -158,6 +165,10 @@ try {
     const [usernameTokens] = usernameLogin.json().data;
     const vendorClaims = verifyJwt(usernameTokens.access_token, "access");
     assert.equal(vendorClaims?.organization_code, vendor.organization_code);
+    assert.equal(vendorClaims?.vendor_id, vendor.uuid);
+    assert.equal(vendorClaims?.vendor_name, "Alpha Coffee");
+    assert.equal(usernameTokens.vendor_id, vendor.uuid);
+    assert.equal(usernameTokens.vendor_name, "Alpha Coffee");
     assert.equal(vendorClaims?.user_data?.uuid, owner.uuid);
     assert.equal(vendorClaims?.user_data?.role_code, "VENDOR_OWNER");
     assert.equal(vendorClaims?.user_data?.password, undefined);
@@ -165,6 +176,7 @@ try {
     const refreshClaims = verifyJwt(usernameTokens.refresh_token, "refresh");
     assert.equal(refreshClaims?.organization_code, vendor.organization_code);
     assert.equal(refreshClaims?.user_data, undefined);
+    assert.equal(refreshClaims?.vendor_name, undefined);
     assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/sign-in", payload: {
       customer_code: vendor.organization_code, organization_code: bravo.organization_code,
@@ -174,16 +186,24 @@ try {
     const [bravoSession] = bravoLogin.json().data;
     const profile = (token: string, hint?: string) => api.inject({
       url: "/api/v1/business",
-      headers: { authorization: `Bearer ${token}`, ...(hint ? { "x-organization-code": hint } : {}) },
+      headers: { ...bearerHeaders(token), ...(hint ? { "x-organization-code": hint } : {}) },
     });
     assert.equal((await profile(adminAccess)).statusCode, 401);
     const settings = await api.inject({ method: "PATCH", url: "/api/v1/business",
-      headers: { authorization: `Bearer ${alphaSession.access_token}` }, payload: { currency_code: "inr" } });
+      headers: bearerHeaders(alphaSession.access_token), payload: { currency_code: "inr" } });
     assert.equal(settings.statusCode, 200, settings.body);
     assert.equal(settings.json().message, "Business updated successfully");
     assert.equal(settings.json().data[0].currency_code, "INR");
     assert.equal(settings.json().pagination, undefined);
-    const headers = { authorization: `Bearer ${alphaSession.access_token}` };
+    const headers = bearerHeaders(alphaSession.access_token);
+    for (const mismatched of [
+      { "x-user-id": undefined }, { "x-client-id": undefined },
+      { "x-user-id": randomUUID() }, { "x-client-id": bravo.uuid },
+    ]) {
+      const identity = Object.fromEntries(Object.entries({ ...headers, ...mismatched }).filter(([, value]) => value !== undefined));
+      const denied = await api.inject({ url: "/api/v1/business", headers: identity });
+      assert.equal(denied.statusCode, 401, denied.body);
+    }
     const listSites = await api.inject({ url: "/api/v1/locations", headers });
     const [existingSite] = listSites.json().data;
     const renamed = await api.inject({ method: "PATCH", url: "/api/v1/locations/" + existingSite.uuid,
@@ -218,7 +238,7 @@ try {
     assert.deepEqual(await withVendorDatabase(db, vendor.uuid, credentials, async tx =>
       (await tx.select().from(devices).where(eq(devices.uuid, apiTill.uuid)))[0]?.ready_at), readyAt);
     const deniedDevice = await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`,
-      headers: { authorization: `Bearer ${bravoSession.access_token}` } });
+      headers: bearerHeaders(bravoSession.access_token) });
     assert.equal(deniedDevice.statusCode, 404);
     const grant = await api.inject({ method: "POST", url: "/api/v1/vendor/device-grants", headers,
       payload: { device_uuid: apiTill.uuid } });
@@ -243,7 +263,7 @@ try {
     process.env.SUPABASE_REALTIME_PUBLISHABLE_KEY = "sb_publishable_fixture";
     process.env.SUPABASE_REALTIME_SIGNING_JWK = JSON.stringify({ ...signing.privateKey.export({ format: "jwk" }), kid: "fixture" });
     const realtimeAccess = (token: string) => api.inject({ method: "POST", url: "/api/v1/realtime/token",
-      headers: { authorization: `Bearer ${token}` }, payload: { location_uuid: existingSite.uuid } });
+      headers: bearerHeaders(token), payload: { location_uuid: existingSite.uuid } });
     const realtime = await realtimeAccess(alphaSession.access_token);
     assert.equal(realtime.statusCode, 200, realtime.body);
     const [realtimeGrant] = realtime.json().data;
@@ -280,7 +300,7 @@ try {
       { text: "You created product “Public menu fixture”.", ref: { kind: "product", id: menuProduct.uuid }, created_by: owner.uuid, read_at: null },
     ]);
     assert.equal((await api.inject({ url: `/api/v1/notifications/${catalogNotices[0]!.uuid}`,
-      headers: { authorization: `Bearer ${bravoSession.access_token}` } })).statusCode, 404);
+      headers: bearerHeaders(bravoSession.access_token) })).statusCode, 404);
     const publication = await api.inject({ method: "POST", url: menuPath + "/publish", headers });
     assert.equal(publication.statusCode, 200, publication.body);
     const [publicLink] = publication.json().data;
@@ -347,9 +367,7 @@ try {
     assert.equal((await finish("password-reset/confirm", accountLinks[1]!, "LocalResetFixture!26", bravo.organization_code)).statusCode, 400);
     const reset = await finish("password-reset/confirm", accountLinks[1]!, "LocalResetFixture!26");
     assert.equal(reset.statusCode, 200, reset.body);
-    assert.equal((await api.inject({ url: "/api/v1/products", headers: {
-      authorization: `Bearer ${invitedSession.access_token}`,
-    } })).statusCode, 401);
+    assert.equal((await api.inject({ url: "/api/v1/products", headers: bearerHeaders(invitedSession.access_token) })).statusCode, 401);
     const [alphaProfile, bravoProfile] = await Promise.all([
       profile(alphaSession.access_token), profile(bravoSession.access_token),
     ]);
@@ -360,6 +378,8 @@ try {
     assert.equal(rotated.statusCode, 200, rotated.body);
     const [rotatedSession] = rotated.json().data;
     assert.equal(rotatedSession.logged_in_at, bravoSession.logged_in_at);
+    assert.equal(rotatedSession.vendor_id, bravo.uuid);
+    assert.equal(rotatedSession.vendor_name, "Bravo Coffee");
     assert.equal(Date.parse(rotatedSession.access_expires_at) / 1000, verifyJwt(rotatedSession.access_token, "access")?.exp);
     assert.equal((await profile(rotatedSession.access_token)).json().data[0].organization_code, bravo.organization_code);
     const failedSignIn = () => api.inject({ method: "POST", url: "/api/v1/auth/sign-in",

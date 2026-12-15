@@ -4,6 +4,7 @@ import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/plat
 import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
 import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -75,7 +76,9 @@ function Plans() {
           busy={busy}
           actions={viewing
             ? <Button key="edit" type="button" onClick={() => setPanel({ mode: "edit", plan })}>Edit plan</Button>
-            : <Button key="save" form="platform-plan-form" type="submit" disabled={busy}>{busy ? "Saving…" : "Save plan"}</Button>}
+            : <Button key="save" form="platform-plan-form" type="submit" disabled={busy}>
+              {busy && <Spinner aria-hidden data-icon="inline-start" />}{busy ? "Saving…" : "Save plan"}
+            </Button>}
         >
           {viewing ? (
             <dl className="grid grid-cols-2 gap-4">

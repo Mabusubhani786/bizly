@@ -5,6 +5,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { auditFields, recordId } from "./record-fields.ts";
 import { roleFields } from "./role-fields.ts";
+export { roles } from "./role-fields.ts";
 
 export type NamedRef = { id: string | number; name: string };
 type BusinessLocation = NamedRef & {

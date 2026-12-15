@@ -8,6 +8,7 @@ import type { ReservedSql } from "postgres";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import * as coreSchema from "../../drizzle/schema.ts";
 import * as workflowSchema from "../../drizzle/workflow-schema.ts";
+import { roleRows } from "../../drizzle/role-fields.ts";
 import { legacyParentTables } from "../../drizzle/legacy-table-names.ts";
 const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
@@ -19,6 +20,7 @@ import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier,
 import { applyColumnLayout } from "./column-layout.ts";
 import { vendorProfile, withoutVendorProfile } from "./vendor-profile.ts";
 import { starterVendorTemplates } from "./vendor-templates.ts";
+import type { TradingTransaction } from "./workflow-connections.ts";
 
 const { platformAdmins, platformSite, plans, vendors, vendorOwners, vendorSites, vendorDatabaseCredentials, vendorTemplates } = parentSchema;
 type Parent = ReturnType<typeof openParent>;
@@ -92,6 +94,7 @@ export async function setupParent(connections: ClusterConnections, admin?: { ema
       await migrate(db, { migrationsFolder: fileURLToPath(parentMigrations) });
       await applyColumnLayout(client, parentSchema);
       await db.transaction(async (tx) => {
+        await tx.insert(parentSchema.roles).values(roleRows("platform")).onConflictDoNothing({ target: parentSchema.roles.id });
         const missingUrls = await tx.select({
           id: vendorDatabaseCredentials.id, database: vendors.database_name, role: vendors.runtime_role,
         }).from(vendorDatabaseCredentials).innerJoin(vendors, eq(vendorDatabaseCredentials.vendor_id, vendors.id))
@@ -268,6 +271,54 @@ async function verifyRuntimeLogin(connections: ClusterConnections, vendor: Vendo
   }
 }
 
+async function grantRoleCatalogRead(tx: TradingTransaction, runtimeRole: string) {
+  const role = statement.identifier(runtimeRole);
+  await tx.execute(statement`revoke all on table public.role from public, ${role}`);
+  await tx.execute(statement`drop policy if exists bizly_vendor_runtime on public.role`);
+  await tx.execute(statement`create policy bizly_vendor_runtime on public.role for select to ${role} using (true)`);
+  await tx.execute(statement`grant select on table public.role to ${role}`);
+}
+
+/** Upgrade an existing tenant's schema using its registry entry and provisioning lock. */
+export async function migrateRegisteredVendor(connections: ClusterConnections, database: string) {
+  if (database === PARENT_DATABASE || !isManagedDatabaseName(database)) {
+    throw new DatabaseSetupError("Choose a registered vendor database.");
+  }
+  return withClusterLock(connections, "bizly:vendor:" + database, async cluster => {
+    const parent = openParent(connections);
+    try {
+      const [vendor] = await parent.db.select({
+        code: vendors.organization_code, runtimeRole: vendors.runtime_role, status: vendors.status,
+      }).from(vendors).where(and(eq(vendors.database_name, database), eq(vendors.database_status, "ready")));
+      if (!vendor || vendor.status === "purged") throw new DatabaseSetupError("Choose a ready vendor database from the registry.");
+
+      const [target] = await cluster<{ markedAndOwned: boolean }[]>`
+        select coalesce(shobj_description(oid, 'pg_database') = ${"bizly-managed:" + database}, false)
+          and pg_catalog.pg_get_userbyid(datdba) = current_user as "markedAndOwned"
+        from pg_catalog.pg_database where datname = ${database}
+      `;
+      if (!target?.markedAndOwned) throw new DatabaseSetupError("The vendor database must be marked and owned by the provisioning role.");
+
+      const client = connections.connect(database);
+      const db = drizzle(client, { schema: tenantSchema });
+      try {
+        const [profile] = await db.select({ code: coreSchema.business.organization_code }).from(coreSchema.business)
+          .where(eq(coreSchema.business.business_key, "business"));
+        if (profile?.code !== vendor.code) throw new DatabaseSetupError("The vendor database organization does not match the registry.");
+        await client`set lock_timeout = '5s'`;
+        await migrate(db, { migrationsFolder: fileURLToPath(tenantMigrations) });
+        await applyColumnLayout(client, tenantSchema);
+        await db.transaction(tx => grantRoleCatalogRead(tx, vendor.runtimeRole));
+        return vendor.code;
+      } finally {
+        await client.end({ timeout: 5 });
+      }
+    } finally {
+      await parent.client.end({ timeout: 5 });
+    }
+  });
+}
+
 async function migrateVendor(
   connections: ClusterConnections, vendor: Vendor, owner: typeof vendorOwners.$inferSelect, previousSeedOwnerName?: string,
   seedStaff?: VendorRegistration["seedStaff"],
@@ -280,6 +331,7 @@ async function migrateVendor(
     const { business, users, locations } = tenantSchema;
     const { country, timezone, currency_code, currency_exponent, business_description } = vendor.organization_details;
     return await db.transaction(async (tx) => {
+      await tx.insert(coreSchema.roles).values(roleRows("tenant")).onConflictDoNothing({ target: coreSchema.roles.id });
       const initialSites = vendor.organization_details.initial_sites?.length ? vendor.organization_details.initial_sites : ["Main"];
       const initialLocations = initialSites.map((name, index) => ({
         id: randomUUID(), code: "LOC" + String(index + 1).padStart(2, "0"), name,
@@ -368,7 +420,9 @@ async function migrateVendor(
         tenantSchema.cashMovements, tenantSchema.receiptOrders, tenantSchema.workspaceSnapshots,
       ].map(getTableName));
 
+      await grantRoleCatalogRead(tx, vendor.runtime_role);
       for (const table of tables) {
+        if (table === getTableName(coreSchema.roles)) continue;
         const target = statement.identifier(table);
         const role = statement.identifier(vendor.runtime_role);
         await tx.execute(statement`revoke all on table public.${target} from public`);

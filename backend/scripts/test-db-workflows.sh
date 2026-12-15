@@ -64,6 +64,12 @@ test "$(query "$parent" "select location_uuid from vendor_site join vendor on ve
 if query "$alpha" "update business set organization_code='$bravo_code'" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'bizly_vendor_organization_code' "$scratch/denied"
 test "$(query "$alpha" "select uuid from \"user\" where email='alpha@example.test' and status='invited' and password is null")" = "$(query "$parent" "select uuid from vendor_owner where email='alpha@example.test'")"
+test "$(query "$parent" "select string_agg(id::text || ':' || role_code, ',' order by id) from role")" = '1:SUPER_ADMIN'
+for trading in "$alpha" "$bravo"; do
+  test "$(query "$trading" "select string_agg(id::text || ':' || role_code, ',' order by id) from role")" = '2:VENDOR_OWNER,3:VENDOR_STAFF'
+  if query "$trading" "update role set role_name = 'Changed' where id = 2" > "$scratch/denied" 2>&1; then exit 1; fi
+  grep -q 'permission denied for table role' "$scratch/denied"
+done
 test "$(query "$alpha" "select role_id, role_name from \"user\" where role_code='VENDOR_OWNER'")" = '2|Vendor Owner'
 if query "postgresql://bizly_app_alpha_coffee@127.0.0.1:$port/$bravo_db" "select 1" > "$scratch/denied" 2>&1; then exit 1; fi
 grep -q 'permission denied for database' "$scratch/denied"

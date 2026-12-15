@@ -120,18 +120,25 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
     return vendor?.status;
   }
 
-  async function activeDatabase(code: string) {
-    if (await organizationSignInStatus(code) !== "active") throw new DatabaseSetupError("Organization is unavailable.");
-    return (await open(code)).db;
+  async function activeOrganization(code: string, vendorId?: string) {
+    const [vendor] = await registry.parent.select({ vendor_id: vendors.uuid, vendor_name: vendors.business_name })
+      .from(vendors).where(and(
+        eq(vendors.organization_code, validateVendorCode(code)), eq(vendors.status, "active"),
+        eq(vendors.database_status, "ready"), vendorId ? eq(vendors.uuid, vendorId) : undefined,
+      ));
+    if (!vendor) throw new DatabaseSetupError("Organization is unavailable.");
+    return { vendor, trading: (await open(code)).db };
   }
 
-  async function withVendorMutation<T>(code: string, work: (limits: { expiry: Date | null; staff: number; locations: number }, trading: TradingDb) => Promise<T>) {
-    const trading = await activeDatabase(code);
+  const activeDatabase = async (code: string) => (await activeOrganization(code)).trading;
+
+  async function withVendorMutation<T>(code: string, vendorId: string, work: (limits: { expiry: Date | null; staff: number; locations: number; vendor_id: string; vendor_name: string }, trading: TradingDb) => Promise<T>) {
+    const { trading } = await activeOrganization(code, vendorId);
     return registry.parent.transaction(async tx => {
       await lockVendorMutation(tx, validateVendorCode(code));
-      const [vendor] = await tx.select({ expiry: vendors.plan_expires_at, staff: plans.staff_limit, locations: plans.location_limit })
+      const [vendor] = await tx.select({ vendor_id: vendors.uuid, vendor_name: vendors.business_name, expiry: vendors.plan_expires_at, staff: plans.staff_limit, locations: plans.location_limit })
         .from(vendors).innerJoin(plans, eq(vendors.plan_id, plans.id))
-        .where(and(eq(vendors.organization_code, code), eq(vendors.status, "active"), eq(vendors.database_status, "ready")));
+        .where(and(eq(vendors.organization_code, code), eq(vendors.uuid, vendorId), eq(vendors.status, "active"), eq(vendors.database_status, "ready")));
       if (!vendor) throw new DatabaseSetupError("Organization is unavailable.");
       return mutationContext.run(tx, () => work(vendor, trading));
     });
@@ -150,5 +157,5 @@ export function manageOrganizationDatabases(registry = connectOrganizationDataba
   }
 
   const parentForRequest = () => mutationContext.getStore() ?? registry.parent;
-  return { warm, close, activeDatabase, withVendorMutation, organizationSignInStatus, ping, parent: registry.parent, parentForRequest };
+  return { warm, close, activeDatabase, activeOrganization, withVendorMutation, organizationSignInStatus, ping, parent: registry.parent, parentForRequest };
 }

@@ -25,8 +25,21 @@ export interface WorkspacePage {
 }
 
 type Account = { role_code: string; permissions?: string[]; revenue_visible?: boolean }
+type WorkspaceMenuGroup = Pick<WorkspacePage, "id" | "label" | "icon"> & { children: readonly WorkspacePage[] }
+type WorkspaceMenuItem = WorkspacePage | WorkspaceMenuGroup
+
+const vendorMenu: readonly WorkspaceMenuItem[] = vendorConfig.navigation
 export const parentPages: readonly WorkspacePage[] = parentConfig
-export const vendorPages: readonly WorkspacePage[] = vendorConfig
+export const vendorPages = vendorMenu.flatMap(item => "children" in item ? item.children : [item])
+
+export function vendorNavigation(account: Account) {
+  const visible = (page: WorkspacePage) => !page.hidden && canOpenPage(account, page)
+  return vendorMenu.flatMap<WorkspaceMenuItem>(item => {
+    if (!("children" in item)) return visible(item) ? [item] : []
+    const children = item.children.filter(visible)
+    return children.length ? [{ ...item, children }] : []
+  })
+}
 
 export function canOpenPage(user: Account, page: WorkspacePage) {
   if (page.roles.includes(user.role_code)) return true
@@ -43,4 +56,4 @@ export function workspacePage(pages: readonly WorkspacePage[], pathname: string)
   return pages.find(page => path === page.path || (page.nested && path.startsWith(page.path + "/")))
 }
 
-export const workspaceIcon = (page: WorkspacePage) => icons[page.icon as keyof typeof icons] ?? Info
+export const workspaceIcon = (item: Pick<WorkspacePage, "icon">) => icons[item.icon as keyof typeof icons] ?? Info

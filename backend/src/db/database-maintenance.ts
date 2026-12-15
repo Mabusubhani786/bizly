@@ -12,11 +12,13 @@ type Database = { name: string; owned: boolean; marker: string | null };
 type Organization = { code: string; business: string; database: string };
 type Catalog = Pick<ReturnType<typeof drizzle>, "execute">;
 const tradingTables = Object.values({ ...tradingSchema, ...workflowSchema }).filter((value) => is(value, Table)).map(getTableName);
-const coreTables = Object.values(tradingSchema).filter((value) => is(value, Table)).map(getTableName);
+const roleTable = getTableName(tradingSchema.roles);
+const coreTables = Object.values(tradingSchema).filter((value) => is(value, Table)).map(getTableName)
+  .filter((name) => name !== roleTable);
 const tradingLegacyNames = new Map<string, string>(
   Object.entries(legacyTradingTables).map(([legacy, current]) => [current, legacy]),
 );
-const legacyTradingNames = tradingTables.map((name) => tradingLegacyNames.get(name) ?? name);
+const legacyTradingNames = tradingTables.filter((name) => name !== roleTable).map((name) => tradingLegacyNames.get(name) ?? name);
 const legacyCoreNames = coreTables.map((name) => tradingLegacyNames.get(name) ?? name);
 
 function isMarked(database: Database) {

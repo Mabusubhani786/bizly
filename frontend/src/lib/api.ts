@@ -62,21 +62,23 @@ const requestEnvelope = async <T>(
   init: RequestInit = {},
   authenticated = true,
 ): Promise<SuccessEnvelope<T>> => {
-  const send = (token?: string) => fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  })
+  const send = (session: Session | null) => {
+    const headers = new Headers(init.headers)
+    if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json")
+    if (session) {
+      headers.set("Authorization", `Bearer ${session.access_token}`)
+      headers.set("X-User-Id", session.user_uuid)
+      if (session.decode_token.vendor_id) headers.set("X-Client-Id", session.decode_token.vendor_id)
+    }
+    return fetch(`${API_BASE}${path}`, { ...init, headers })
+  }
 
   const session = authenticated ? readSession() : null
-  let response = await send(session?.access_token)
+  let response = await send(session)
   if (response.status === 401 && session && sameAccount(session, readSession()) && await ensureSession(session.access_token)) {
     const current = readSession()
     if (sameAccount(session, current) && current.access_token !== session.access_token) {
-      response = await send(current.access_token)
+      response = await send(current)
     }
   }
 
@@ -84,6 +86,9 @@ const requestEnvelope = async <T>(
   if (!response.ok) {
     const fail = body as FailEnvelope | null
     throw new ApiError(response.status, fail?.message ?? `Request failed (${response.status})`)
+  }
+  if (body?.status !== "success" || !Array.isArray(body.data)) {
+    throw new ApiError(response.status, "The server returned an unexpected response.")
   }
   return body as SuccessEnvelope<T>
 }
@@ -127,14 +132,15 @@ const userInFlight = new Map<string, Promise<User>>()
  * Display data only: the server re-checks the token on every request anyway.
  */
 export const getUserById = (id: string): Promise<User> => {
-  const existing = userInFlight.get(id)
+  const key = JSON.stringify([readSession()?.customer_code, id])
+  const existing = userInFlight.get(key)
   if (existing) return existing
 
   const pending = request<User>(`/users/${encodeURIComponent(id)}`).finally(() =>
-    userInFlight.delete(id),
+    userInFlight.delete(key),
   )
 
-  userInFlight.set(id, pending)
+  userInFlight.set(key, pending)
   return pending
 }
 
@@ -306,10 +312,23 @@ export const uploadVendorImage = (body: Record<string, unknown>) =>
   request<VendorImage>("/vendor/images", { method: "POST", body: JSON.stringify(body) })
 export const readVendorImageUrl = (uuid: string) => request<{ url: string }>(`/vendor/images/${encodeURIComponent(uuid)}/url`)
 
-export const listWorkspaceRecords = <T>(path: string, signal?: AbortSignal) =>
-  requestEnvelope<T>(path, { signal })
-export const saveWorkspaceRecord = (path: string, method: "POST" | "PATCH" | "DELETE", values?: Record<string, unknown>) =>
-  request<Record<string, unknown>>(path, { method, ...(values ? { body: JSON.stringify(values) } : {}) })
+type RecordValues = Record<string, unknown>
+type MutationMethod = "POST" | "PATCH" | "DELETE"
+const recordPath = (collection: string, id: string | number) => `${collection}/${encodeURIComponent(id)}`
+
+function mutateRecord<T = RecordValues>(path: string, method: MutationMethod, body?: RecordValues) {
+  return request<T>(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) })
+}
+
+export const workspaceApi = {
+  list: <T>(path: string, signal?: AbortSignal) => requestEnvelope<T>(path, { signal }),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
+  create: <T = RecordValues>(collection: string, values: RecordValues) => mutateRecord<T>(collection, "POST", values),
+  update: <T = RecordValues>(collection: string, id: string | number, values: RecordValues) =>
+    mutateRecord<T>(recordPath(collection, id), "PATCH", values),
+  remove: <T = RecordValues>(collection: string, id: string | number) => mutateRecord<T>(recordPath(collection, id), "DELETE"),
+  action: mutateRecord,
+}
 
 type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null }
 export async function getPublicMenu(token: string) {
@@ -338,7 +357,8 @@ const hasUsableAccess = (session: Session): boolean =>
   session.access_expires_at > Date.now() && !isSessionExpired(session)
 
 const sameAccount = (session: Session, current: Session | null): current is Session =>
-  current !== null && current.user_uuid === session.user_uuid && current.customer_code === session.customer_code
+  current !== null && current.user_uuid === session.user_uuid && current.customer_code === session.customer_code &&
+  (!session.decode_token.vendor_id || session.decode_token.vendor_id === current.decode_token.vendor_id)
 
 const withSessionLock = <T,>(work: () => Promise<T>): Promise<T> =>
   navigator.locks ? navigator.locks.request("bizly-vendor-session", work) : work()
@@ -378,7 +398,9 @@ export const ensureSession = async (rejectedAccessToken?: string): Promise<boole
   if (pendingLogout) return false
   const session = readSession()
   if (!session) return false
-  if (hasUsableAccess(session) && !needsRefresh(session) && session.access_token !== rejectedAccessToken) return true
+  const needsVendorIdentity = session.customer_code && !session.decode_token.vendor_id
+  if (hasUsableAccess(session) && !needsRefresh(session) && !needsVendorIdentity &&
+      session.access_token !== rejectedAccessToken) return true
 
   if (pendingRefresh?.token === session.refresh_token) return pendingRefresh.promise
   const promise = withSessionLock(() => refreshSession(session))

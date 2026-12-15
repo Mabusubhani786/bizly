@@ -4,7 +4,7 @@ export type EditorField = {
   key: string; label: string; type?: FieldType; required?: boolean; initial?: string | number | boolean
   choices?: string[]; source?: string; max?: number; createOnly?: boolean
 }
-export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "reference" | "count" }
+export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "order-total" | "order-type" | "reference" | "count" }
 export type VendorRecords = {
   endpoint: string; singular: string; columns: RecordColumn[]; fields?: EditorField[]
   searchable?: boolean; unpaginated?: boolean; deletable?: boolean; filters?: Record<string, string>
@@ -70,9 +70,10 @@ export const vendorRecords: Record<string, VendorRecords> = {
   },
   orders: {
     endpoint: "/orders", singular: "order", searchable: true,
-    columns: [{ key: "order_number", label: "Order" }, { key: "order_type", label: "Order type" },
-      { key: "location", label: "Location", format: "reference" }, status,
-      { key: "payment_status", label: "Payment", format: "badge" }, { key: "created_time", label: "Created", format: "date" }],
+    columns: [{ key: "order_number", label: "Order" }, { key: "created_time", label: "Created", format: "date" },
+      { key: "location", label: "Location", format: "reference" }, { key: "order_type", label: "Order type", format: "order-type" },
+      { key: "items", label: "Lines", format: "count" }, { key: "totals", label: "Total", format: "order-total" },
+      status, { key: "payment_status", label: "Payment", format: "badge" }],
   },
   inventory: {
     endpoint: "/stock_ledger", singular: "stock movement", searchable: true,

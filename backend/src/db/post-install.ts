@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { client, db } from "../../drizzle/index.ts";
-import { business } from "../../drizzle/schema.ts";
+import { roleRows } from "../../drizzle/role-fields.ts";
+import { business, roles } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
 
 async function seed() {
   await db.transaction(async (tx) => {
+    await tx.insert(roles).values(roleRows("tenant")).onConflictDoNothing({ target: roles.id });
     await tx.insert(business).values({
       locations: [{
         id: randomUUID(), code: "LOC01", name: "Main",

@@ -17,7 +17,8 @@ if (databaseName(databaseUrl) === PARENT_DATABASE) {
 
 export const client = postgres(databaseUrl, { prepare: false });
 export const db = drizzle(client, { schema: { ...coreSchema, ...workflowSchema } });
-const requestDatabase = new AsyncLocalStorage<{ db: typeof db; organizationCode: string; staffLimit?: number; locationLimit?: number }>();
+type VendorIdentity = { vendor_id: string; vendor_name: string };
+const requestDatabase = new AsyncLocalStorage<{ vendor?: VendorIdentity; db: typeof db; organizationCode: string; staffLimit?: number; locationLimit?: number }>();
 export let organizationDatabases: ReturnType<typeof manageOrganizationDatabases> | undefined;
 
 export function getTradingDatabase() {
@@ -26,11 +27,12 @@ export function getTradingDatabase() {
   if (organizationDatabases) throw new DatabaseSetupError("An organization-bound trading connection is required.");
   return db;
 }
+export const currentVendorIdentity = () => requestDatabase.getStore()?.vendor;
 export const currentOrganizationCode = () => requestDatabase.getStore()?.organizationCode;
 export const currentStaffLimit = () => requestDatabase.getStore()?.staffLimit;
 export const currentLocationLimit = () => requestDatabase.getStore()?.locationLimit;
-export const withTradingDatabase = <T>(trading: typeof db, organizationCode: string, work: () => T, staffLimit?: number, locationLimit?: number) =>
-  requestDatabase.run({ db: trading, organizationCode, ...(staffLimit === undefined ? {} : { staffLimit }),
+export const withTradingDatabase = <T>(trading: typeof db, organizationCode: string, work: () => T, staffLimit?: number, locationLimit?: number, vendor?: VendorIdentity) =>
+  requestDatabase.run({ db: trading, organizationCode, ...(vendor ? { vendor } : {}), ...(staffLimit === undefined ? {} : { staffLimit }),
     ...(locationLimit === undefined ? {} : { locationLimit }) }, work);
 
 export async function initializeTradingDatabase(logger?: DatabaseLogger) {

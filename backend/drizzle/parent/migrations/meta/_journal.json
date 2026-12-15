@@ -92,6 +92,13 @@
       "when": 1797145205778,
       "tag": "0012_platform_refresh_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797329751273,
+      "tag": "0013_role_catalog",
+      "breakpoints": true
     }
   ]
 }

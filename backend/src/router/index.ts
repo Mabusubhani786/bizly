@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { organizationDatabases } from "../../drizzle/index.ts";
 import { routeToOrganization, verifyCustomerCode } from "./organization-routing.ts";
 import { databaseErrorCode } from "../db/database-address.ts";
+import { registerApiDocumentation } from "./openapi.ts";
 
 import { requireAuth } from "@/helper/auth.guard.ts";
 
@@ -105,6 +106,7 @@ const mountReadOnly = (
 };
 
 const registerRoutes = async (server: FastifyInstance) => {
+  await registerApiDocumentation(server);
   server.addHook("onResponse", async (_request, reply) => observePlatformRequest(reply.statusCode, reply.elapsedTime));
   server.get(route("/ping"), pingHandler);
   server.get(route("/health"), async (request, reply) => {
@@ -139,8 +141,7 @@ const registerRoutes = async (server: FastifyInstance) => {
   server.get(route("/device/receipts/:reference"), readDeviceReceiptStatus);
   await registerPlatformRoutes(server, route("/platform"));
 
-  // Roles are code constants (role.definitions.ts), never a collection. Public:
-  // they are the label set a sign-in form needs before it has a token.
+  // Public role labels come from the fixed application definitions.
   server.get(route("/roles"), roleController.getAll);
   server.get(route("/roles/:role_code"), roleController.getByCode);
   server.get(route("/public/menus/:token"), readPublicMenu);

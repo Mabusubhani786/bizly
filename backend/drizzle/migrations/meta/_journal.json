@@ -113,6 +113,13 @@
       "when": 1797317173676,
       "tag": "0015_online_order_realtime",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797329760648,
+      "tag": "0016_role_catalog",
+      "breakpoints": true
     }
   ]
 }

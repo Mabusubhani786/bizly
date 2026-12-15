@@ -51,7 +51,7 @@ const start = async () => {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     // `Authorization` matters here: sign-in is fine, but /auth/me and /auth/revoke
     // send a bearer token and fail the preflight without this.
-    allowedHeaders: ["Content-Type", "Authorization", "X-Organization-Code", "X-Device-Grant"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Organization-Code", "X-User-Id", "X-Client-Id", "X-Device-Grant"],
     maxAge: 86400,
   });
 

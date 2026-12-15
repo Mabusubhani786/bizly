@@ -20,6 +20,7 @@ import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, register
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
 import { platformLifecycle } from "./platform-operations.ts";
 import { processPlatformJob, refreshPlatformHealth, schedulePlatformJobs } from "./platform-worker.ts";
+import { verifyJwt } from "../helper/jwtTokenGenerater.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { storedVendorConnection } from "./vendor-credentials.ts";
 import { ensureVendorImageBucket, maxImageBytes } from "./vendor-storage.ts";
@@ -161,10 +162,18 @@ globalThis.fetch = async (input, options) => {
   throw new Error("Unexpected Storage request.");
 };
 
+function bearerHeaders(token: string) {
+  const claims = verifyJwt(token, "access");
+  return {
+    authorization: "Bearer " + token,
+    ...(claims?.vendor_id ? { "x-user-id": claims.sub, "x-client-id": claims.vendor_id } : {}),
+  };
+}
+
 async function check(status: number, method: "GET" | "POST" | "PATCH", url: string, payload?: Record<string, unknown>, bearer?: string, grant?: string) {
   const response = await api.inject({ method, url: "/api/v1" + url,
     ...(payload ? { payload } : {}),
-    headers: { ...(bearer ? { authorization: "Bearer " + bearer } : {}), ...(grant ? { "x-device-grant": grant } : {}) },
+    headers: { ...(bearer ? bearerHeaders(bearer) : {}), ...(grant ? { "x-device-grant": grant } : {}) },
   });
   assert.equal(response.statusCode, status, `${method} ${url}: ${response.body}`);
   return response.json().data[0];
@@ -202,6 +211,15 @@ try {
     });
   }
   await registerRoutes(api);
+  const openapi = await api.inject({ method: "GET", url: "/docs/json" });
+  assert.equal(openapi.statusCode, 200, openapi.body);
+  const contract = openapi.json();
+  assert.equal(contract.openapi, "3.0.3");
+  assert.deepEqual(contract.paths["/api/v1/orders/{id}/confirm"].post.security, [{ vendorSession: [], vendorUserId: [], vendorClientId: [] }]);
+  assert.deepEqual(contract.paths["/api/v1/device/receipts"].post.security, [{ deviceGrant: [] }]);
+  assert.deepEqual(contract.paths["/api/v1/platform/vendors"].get.security, [{ platformSession: [] }]);
+  assert.deepEqual(contract.paths["/api/v1/public/menus/{token}"].get.security, []);
+  assert.ok(contract.paths["/api/v1/orders/{id}/payments"].post.requestBody);
   if (browser) await api.listen({ host: "127.0.0.1", port: 41097 });
   const admin = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
   const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
@@ -291,6 +309,11 @@ try {
   await check(400, "POST", "/auth/activate-owner", { token, password: ownerPassword });
   const ownerCredentials = { customer_code: vendor.customer_code, email: vendorInput.owner_email, password: ownerPassword };
   const owner = await check(200, "POST", "/auth/sign-in", ownerCredentials);
+  assert.equal(owner.vendor_id, vendor.uuid);
+  assert.equal(owner.vendor_name, vendorInput.business_name);
+  const identity = await check(200, "GET", "/auth/me", undefined, owner.access_token);
+  assert.equal(identity.vendor_id, vendor.uuid);
+  assert.equal(identity.vendor_name, vendorInput.business_name);
   const vendorPath = `/platform/vendors/${vendor.uuid}`;
   const tenantProfile = await check(200, "GET", "/business", undefined, owner.access_token);
   assert.equal(tenantProfile.setup_required, true);
@@ -349,7 +372,7 @@ try {
     role_code: "VENDOR_STAFF", status: "active", must_change_password: false, locations: [{ id: site.uuid, name: site.name }],
   }, owner.access_token);
   const contenders = await Promise.all(["one", "two"].map(identifier => api.inject({
-    method: "POST", url: "/api/v1/users", headers: { authorization: "Bearer " + owner.access_token },
+    method: "POST", url: "/api/v1/users", headers: bearerHeaders(owner.access_token),
     payload: { name: "Concurrent staff " + identifier, user_name: "concurrent_" + identifier,
       email: "concurrent-" + identifier + "@example.test", role_code: "VENDOR_STAFF", status: "invited" },
   })));
@@ -542,7 +565,7 @@ try {
   const deletionRequest = { reason: "Fixture owner deletion request" };
   const deletionResults = await Promise.all(Array.from({ length: 5 }, (_, index) => api.inject({ method: "POST",
     url: "/api/v1/vendor/deletion-requests", payload: deletionRequest,
-    headers: { authorization: `Bearer ${owner.access_token}`, "x-fixture-request": String(index) },
+    headers: { ...bearerHeaders(owner.access_token), "x-fixture-request": String(index) },
   })));
   assert.deepEqual(deletionResults.map(result => result.statusCode).sort(), [202, 409, 409, 409, 409]);
   const held = await check(200, "GET", "/vendor/held-uploads", undefined, owner.access_token);

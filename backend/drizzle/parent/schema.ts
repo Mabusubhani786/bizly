@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, integer, pgEnum, pgTable, jsonb, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { auditFields, recordId } from "../record-fields.ts";
 import { roleFields } from "../role-fields.ts";
+export { roles } from "../role-fields.ts";
 
 export const vendorStatus = pgEnum("vendor_status", ["pending", "active", "suspended", "pending_deletion", "purged"]);
 export const databaseStatus = pgEnum("vendor_database_status", ["pending", "provisioning", "ready", "failed"]);
