@@ -1,0 +1,114 @@
+[
+  {
+    "sku": "TIF-IDLI-02",
+    "opening_stock": 80
+  },
+  {
+    "sku": "TIF-IDLI-PODI",
+    "opening_stock": 24
+  },
+  {
+    "sku": "TIF-VADA-02",
+    "opening_stock": 48
+  },
+  {
+    "sku": "TIF-VADA-SAM",
+    "opening_stock": 24
+  },
+  {
+    "sku": "TIF-DOSA-PLN",
+    "opening_stock": 40
+  },
+  {
+    "sku": "TIF-DOSA-MAS",
+    "opening_stock": 50
+  },
+  {
+    "sku": "TIF-DOSA-GHEE",
+    "opening_stock": 30
+  },
+  {
+    "sku": "TIF-DOSA-RAVA",
+    "opening_stock": 25
+  },
+  {
+    "sku": "TIF-DOSA-PES",
+    "opening_stock": 24
+  },
+  {
+    "sku": "TIF-UTT-ONI",
+    "opening_stock": 30
+  },
+  {
+    "sku": "TIF-PONGAL",
+    "opening_stock": 24
+  },
+  {
+    "sku": "TIF-UPMA",
+    "opening_stock": 20
+  },
+  {
+    "sku": "TIF-BATH-LEMON",
+    "opening_stock": 18
+  },
+  {
+    "sku": "TIF-BATH-KESARI",
+    "opening_stock": 16
+  },
+  {
+    "sku": "TIF-PUNUGULU",
+    "opening_stock": 20
+  },
+  {
+    "sku": "TIF-BAJJI-MIR",
+    "opening_stock": 18
+  },
+  {
+    "sku": "TIF-PANIYARAM",
+    "opening_stock": 16
+  },
+  {
+    "sku": "TIF-COMBO-IV",
+    "opening_stock": 30
+  },
+  {
+    "sku": "TIF-COMBO-MINI",
+    "opening_stock": 20
+  },
+  {
+    "sku": "TIF-MEAL-MINI",
+    "opening_stock": 25
+  },
+  {
+    "sku": "TIF-COFFEE",
+    "opening_stock": 72
+  },
+  {
+    "sku": "TIF-TEA",
+    "opening_stock": 48
+  },
+  {
+    "sku": "TIF-MOR",
+    "opening_stock": 30
+  },
+  {
+    "sku": "TIF-WATER-500",
+    "opening_stock": 48
+  },
+  {
+    "sku": "TIF-IDLI-HALF",
+    "opening_stock": 30
+  },
+  {
+    "sku": "TIF-IDLI-FAMILY",
+    "opening_stock": 48
+  },
+  {
+    "sku": "TIF-VADA-SINGLE",
+    "opening_stock": 24
+  },
+  {
+    "sku": "TIF-MOR-500ML",
+    "opening_stock": 6000
+  }
+]

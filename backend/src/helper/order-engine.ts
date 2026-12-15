@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { auditEvents, business, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
-import { locations, realtimeOutbox, receiptOrders, reversals } from "../../drizzle/workflow-schema.ts";
+import { locations, realtimeOutbox, receiptOrders, reversals, stockBalances } from "../../drizzle/workflow-schema.ts";
+import { recordConnectedStock } from "../db/sync-stock.ts";
+import { sellableName, soldStockUnits } from "../db/product-units.ts";
 import { queueTradingNotice } from "../db/workflow-delivery.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
@@ -84,16 +86,32 @@ async function lockProducts(tx: Transaction, order: Order) {
 }
 
 async function applyMovement(
-  tx: Transaction, product: Product, delta: number, orderUuid: string, actor: NamedRef, reason: StockReason,
+  tx: Transaction, product: Product, delta: number, orderUuid: string, actor: NamedRef, reason: StockReason, location?: string,
 ) {
-  const before = product.stock;
-  const after = before + delta;
-  await tx.update(products).set({ stock: after, updated_by: String(actor.id) }).where(eq(products.id, product.id));
+  const { before, after } = location
+    ? await recordConnectedStock(tx, { location, product: product.uuid, actor: String(actor.id), delta, reason })
+    : { before: product.stock, after: product.stock + delta };
+  if (!location) {
+    await tx.update(products).set({ stock: after, updated_by: String(actor.id) }).where(eq(products.id, product.id));
+    product.stock = after;
+  }
+  // A later count can already include a movement if their timestamps match.
+  if (after === before) return;
   await tx.insert(stockLedger).values({
-    product: { id: product.id, name: product.name }, delta, before, after,
+    product: { id: product.id, name: product.name }, delta: after - before, before, after,
     reason, order_id: orderUuid, actor, created_by: String(actor.id), updated_by: String(actor.id),
   });
-  product.stock = after;
+}
+
+async function restockLine(tx: Transaction, order: Order, product: Product, line: Order["items"][number],
+  quantity: number, actor: NamedRef, reason: StockReason) {
+  let location: string | undefined;
+  if (line.inventory?.source === "location") {
+    const [site] = await tx.select({ uuid: locations.uuid }).from(locations).where(recordIdentity(locations, String(order.location.id)));
+    if (!site) throw new OrderError("Order stock location not found", "LOCATION_NOT_FOUND", 409);
+    location = site.uuid;
+  }
+  await applyMovement(tx, product, soldStockUnits(quantity, line.inventory?.units_per_sale ?? 1), order.uuid, actor, reason, location);
 }
 
 async function saveOrder(tx: Transaction, orderId: number, actor: NamedRef, changes: Partial<typeof orders.$inferInsert>) {
@@ -163,11 +181,18 @@ export async function confirmOrder({
         if (!product || product.is_deleted || !product.is_available) {
           throw new OrderError("A product in this order is unavailable", "PRODUCT_UNAVAILABLE", 409);
         }
+        if (product.variant_name) line.name = sellableName(product);
         if (!product.track_inventory) continue;
-        if (product.stock < line.qty) {
+        const [balance] = await tx.select({ quantity: stockBalances.quantity }).from(stockBalances)
+          .where(and(eq(stockBalances.location_id, site.uuid), eq(stockBalances.product_id, product.uuid))).for("update");
+        const usesLocation = Boolean(balance) || product.units_per_sale !== 1 || product.stock_unit !== "unit" ||
+          await tx.$count(stockBalances, eq(stockBalances.product_id, product.uuid)) > 0;
+        const units = soldStockUnits(line.qty, product.units_per_sale);
+        if ((usesLocation ? balance?.quantity ?? 0 : product.stock) < units) {
           throw new OrderError(`Not enough stock for "${line.name}"`, "INSUFFICIENT_STOCK", 409);
         }
-        await applyMovement(tx, product, -line.qty, order.uuid, actor, "order_confirmed");
+        line.inventory = { units_per_sale: product.units_per_sale, source: usesLocation ? "location" : "legacy" };
+        await applyMovement(tx, product, -units, order.uuid, actor, "order_confirmed", usesLocation ? site.uuid : undefined);
       }
 
       await tx.insert(auditEvents).values({
@@ -176,7 +201,7 @@ export async function confirmOrder({
         before: { status: order.status }, after: { status: "confirmed", order_number: number }, created_by: String(actor.id),
       });
       return saveOrder(tx, order.id, actor, {
-        order_number: number, bill_code: number, status: "confirmed", totals, confirmed_at: at,
+        order_number: number, bill_code: number, status: "confirmed", totals, items: order.items, confirmed_at: at,
         discount: discount ? { ...discount, rule_id: null, limit_bps: null } : null,
         idempotency_key: idempotencyKey ?? null,
       });
@@ -203,7 +228,7 @@ export async function cancelOrder({
       const product = locked.get(line.product_id);
       const quantity = line.qty - line.returned_qty;
       if (!product?.track_inventory || quantity <= 0) continue;
-      await applyMovement(tx, product, quantity, order.uuid, actor, "order_cancelled");
+      await restockLine(tx, order, product, line, quantity, actor, "order_cancelled");
     }
 
     const amount = amountReceived(order);
@@ -321,7 +346,7 @@ export async function returnOrderItems({
       remainingRefund -= refund;
       const product = locked.get(line.product_id);
       if (item.restock && product?.track_inventory) {
-        await applyMovement(tx, product, item.qty, order.uuid, actor, "return_restocked");
+        await restockLine(tx, order, product, line, item.qty, actor, "return_restocked");
       }
       returned.push({ item_id: line.id, name: line.name, qty: item.qty, restock: item.restock, refund_minor: refund });
     }

@@ -1,0 +1,290 @@
+[
+  {
+    "sku": "TIF-IDLI-02",
+    "name": "Steamed Idli (2 pcs)",
+    "description": "Two rice and urad dal idlis with sambar and coconut chutney.",
+    "category_name": "Idli & Vada",
+    "price_minor": 4000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 15
+  },
+  {
+    "sku": "TIF-IDLI-PODI",
+    "name": "Podi Idli (2 pcs)",
+    "description": "Two steamed idlis tossed with roasted lentil podi and sesame oil.",
+    "category_name": "Idli & Vada",
+    "price_minor": 5500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-VADA-02",
+    "name": "Medu Vada (2 pcs)",
+    "description": "Two crisp urad dal vadas with coconut chutney.",
+    "category_name": "Idli & Vada",
+    "price_minor": 6000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 10
+  },
+  {
+    "sku": "TIF-VADA-SAM",
+    "name": "Sambar Vada",
+    "description": "One medu vada soaked in vegetable sambar.",
+    "category_name": "Idli & Vada",
+    "price_minor": 4500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-DOSA-PLN",
+    "name": "Plain Dosa",
+    "description": "A crisp fermented rice and lentil crepe with sambar and chutney.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 6500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 8
+  },
+  {
+    "sku": "TIF-DOSA-MAS",
+    "name": "Masala Dosa",
+    "description": "Crisp dosa filled with turmeric potato and onion masala.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 8500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 10
+  },
+  {
+    "sku": "TIF-DOSA-GHEE",
+    "name": "Ghee Masala Dosa",
+    "description": "Masala dosa roasted in ghee with a potato filling.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 11000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 6
+  },
+  {
+    "sku": "TIF-DOSA-RAVA",
+    "name": "Onion Rava Dosa",
+    "description": "Lacy semolina dosa with chopped onion and cumin.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 10500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-DOSA-PES",
+    "name": "Pesarattu",
+    "description": "Andhra-style whole green gram dosa with ginger chutney.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 8500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-UTT-ONI",
+    "name": "Onion Uttapam",
+    "description": "Thick rice and lentil pancake topped with onion and coriander.",
+    "category_name": "Dosa & Uttapam",
+    "price_minor": 8000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 6
+  },
+  {
+    "sku": "TIF-PONGAL",
+    "name": "Ven Pongal",
+    "description": "A bowl of rice and moong dal with pepper, cumin, and ghee.",
+    "category_name": "Breakfast Bowls",
+    "price_minor": 6500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-UPMA",
+    "name": "Vegetable Upma",
+    "description": "Semolina with seasonal vegetables, curry leaves, and mustard seeds.",
+    "category_name": "Breakfast Bowls",
+    "price_minor": 5500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-BATH-LEMON",
+    "name": "Lemon Rice",
+    "description": "Tempered rice with lemon, peanuts, and curry leaves.",
+    "category_name": "Breakfast Bowls",
+    "price_minor": 6000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 4
+  },
+  {
+    "sku": "TIF-BATH-KESARI",
+    "name": "Kesari Bath",
+    "description": "Sweet semolina with ghee, cardamom, and raisins.",
+    "category_name": "Breakfast Bowls",
+    "price_minor": 4500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 4
+  },
+  {
+    "sku": "TIF-PUNUGULU",
+    "name": "Punugulu (6 pcs)",
+    "description": "Six crisp Andhra rice and lentil fritters with peanut chutney.",
+    "category_name": "Evening Snacks",
+    "price_minor": 5500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-BAJJI-MIR",
+    "name": "Mirchi Bajji (2 pcs)",
+    "description": "Two battered green chilli fritters with onion and lemon.",
+    "category_name": "Evening Snacks",
+    "price_minor": 5000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 4
+  },
+  {
+    "sku": "TIF-PANIYARAM",
+    "name": "Kuzhi Paniyaram (6 pcs)",
+    "description": "Six savoury rice and lentil dumplings with coconut chutney.",
+    "category_name": "Evening Snacks",
+    "price_minor": 6500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 4
+  },
+  {
+    "sku": "TIF-COMBO-IV",
+    "name": "Idli Vada Combo",
+    "description": "Two idlis and one medu vada served with sambar and chutney.",
+    "category_name": "Combos & Meals",
+    "price_minor": 7500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 6
+  },
+  {
+    "sku": "TIF-COMBO-MINI",
+    "name": "Mini Breakfast Tiffin",
+    "description": "One idli, one vada, a small scoop of pongal, and filter coffee.",
+    "category_name": "Combos & Meals",
+    "price_minor": 11500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 4
+  },
+  {
+    "sku": "TIF-MEAL-MINI",
+    "name": "Mini South Indian Meals",
+    "description": "Rice with sambar, rasam, vegetable poriyal, curd, and pickle.",
+    "category_name": "Combos & Meals",
+    "price_minor": 13500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 5
+  },
+  {
+    "sku": "TIF-COFFEE",
+    "name": "Filter Coffee",
+    "description": "South Indian coffee decoction with hot milk.",
+    "category_name": "Beverages",
+    "price_minor": 3000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 12
+  },
+  {
+    "sku": "TIF-TEA",
+    "name": "Ginger Tea",
+    "description": "Milk tea brewed with fresh ginger.",
+    "category_name": "Beverages",
+    "price_minor": 2000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 10
+  },
+  {
+    "sku": "TIF-MOR",
+    "name": "Spiced Buttermilk",
+    "description": "Chilled buttermilk with ginger, curry leaves, and cumin.",
+    "category_name": "Beverages",
+    "price_minor": 3000,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 6
+  },
+  {
+    "sku": "TIF-WATER-500",
+    "name": "Packaged Drinking Water (500 ml)",
+    "description": "One sealed 500 ml bottle.",
+    "category_name": "Beverages",
+    "price_minor": 1500,
+    "is_available": true,
+    "track_inventory": true,
+    "low_stock_threshold": 12
+  },
+  {
+    "sku": "TIF-IDLI-HALF",
+    "name": "Steamed Idli",
+    "variant_name": "Half plate",
+    "stock_unit": "piece",
+    "units_per_sale": 1,
+    "category_name": "Idli & Vada",
+    "price_minor": 2200,
+    "low_stock_threshold": 6,
+    "is_available": true,
+    "track_inventory": true
+  },
+  {
+    "sku": "TIF-IDLI-FAMILY",
+    "name": "Steamed Idli",
+    "variant_name": "Family plate",
+    "stock_unit": "piece",
+    "units_per_sale": 4,
+    "category_name": "Idli & Vada",
+    "price_minor": 7500,
+    "low_stock_threshold": 8,
+    "is_available": true,
+    "track_inventory": true
+  },
+  {
+    "sku": "TIF-VADA-SINGLE",
+    "name": "Medu Vada",
+    "variant_name": "Single",
+    "stock_unit": "piece",
+    "units_per_sale": 1,
+    "category_name": "Idli & Vada",
+    "price_minor": 3200,
+    "low_stock_threshold": 5,
+    "is_available": true,
+    "track_inventory": true
+  },
+  {
+    "sku": "TIF-MOR-500ML",
+    "name": "Spiced Buttermilk",
+    "variant_name": "500 ml",
+    "stock_unit": "millilitre",
+    "units_per_sale": 500,
+    "category_name": "Beverages",
+    "price_minor": 6000,
+    "low_stock_threshold": 1000,
+    "is_available": true,
+    "track_inventory": true
+  }
+]

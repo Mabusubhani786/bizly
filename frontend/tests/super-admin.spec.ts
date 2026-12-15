@@ -22,7 +22,7 @@ async function checkWorkspaceScroll(page: Page) {
 }
 
 test("platform admin provisions a vendor and its owner activates the account", async ({ page, browser, request }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(180_000)
   page.setDefaultTimeout(10_000)
   const frontend = "http://127.0.0.1:4178"
   const captureDir = process.env.BIZLY_UI_CAPTURE_DIR
@@ -206,18 +206,37 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.keyboard.press("Escape")
     await expect(setup).toBeHidden()
     await ownerPage.getByRole("button", { name: "Operations", exact: true }).click()
-    await ownerPage.getByRole("link", { name: "Import history", exact: true }).click()
-    await ownerPage.getByRole("button", { name: "Import file" }).click()
-    await ownerPage.getByLabel("CSV or XLSX file").setInputFiles({
-      name: "browser-categories.csv", mimeType: "text/csv", buffer: Buffer.from("name\nBrowser import category\n"),
+    await ownerPage.getByRole("link", { name: "Catalog import", exact: true }).click()
+    const template = ownerPage.waitForEvent("download")
+    await ownerPage.getByRole("button", { name: "Download template" }).click()
+    expect((await template).suggestedFilename()).toBe("categories-template.csv")
+    const chooser = ownerPage.waitForEvent("filechooser")
+    await ownerPage.getByRole("button", { name: "Choose import file" }).click()
+    await (await chooser).setFiles({
+      name: "browser-catalog.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
+        categories: [{ name: "Browser import category" }],
+        products: [{ sku: "BROWSER-IDLI", name: "Browser imported idli", category: "Browser import category", price: "40.00" }],
+      })),
     })
-    await ownerPage.getByRole("button", { name: "Import", exact: true }).click()
-    await expect(ownerPage.getByRole("status")).toContainText("Import completed.")
-    await ownerPage.getByRole("button", { name: "View", exact: true }).click()
+    await expect(ownerPage.getByRole("button", { name: "Remove import file" })).toBeEnabled()
+    await ownerPage.getByRole("button", { name: "Preview file" }).click()
+    await expect(ownerPage.getByRole("table", { name: "Preview rows" })).toContainText("Browser import category")
+    await ownerPage.getByRole("button", { name: "Import rows" }).click()
+    await expect(ownerPage.getByRole("status").filter({ hasText: "1 saved" })).toBeVisible()
+    await ownerPage.getByRole("row").filter({ hasText: "browser-catalog.json" }).getByRole("button", { name: "View", exact: true }).click()
     const report = ownerPage.waitForEvent("download")
     await ownerPage.getByRole("button", { name: "Download row report" }).click()
     expect((await report).suggestedFilename()).toBe("import-report.csv")
     await ownerPage.keyboard.press("Escape")
+    await ownerPage.getByRole("button", { name: "Next step" }).click()
+    await expect(ownerPage.getByText("Using the JSON file from the previous step")).toBeVisible()
+    await ownerPage.getByRole("list", { name: "Import steps" }).getByRole("button", { name: /^Categories.*Completed/ }).click()
+    await expect(ownerPage.getByRole("heading", { name: "Categories", exact: true })).toBeFocused()
+    await ownerPage.getByRole("button", { name: "Next step" }).click()
+    await ownerPage.getByRole("button", { name: "Preview file" }).click()
+    await expect(ownerPage.getByRole("table", { name: "Preview rows" })).toContainText("BROWSER-IDLI")
+    await ownerPage.getByRole("button", { name: "Import rows" }).click()
+    await expect(ownerPage.getByRole("status").filter({ hasText: "1 saved" })).toBeVisible()
     await ownerPage.getByRole("button", { name: "Catalog", exact: true }).click()
     await ownerPage.getByRole("link", { name: "Categories", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Create category" }).click()

@@ -1,0 +1,2 @@
+ALTER TABLE "import_batch" DROP CONSTRAINT "import_batches_entity_check";--> statement-breakpoint
+ALTER TABLE "import_batch" ADD CONSTRAINT "import_batches_entity_check" CHECK ("import_batch"."entity" in ('categories', 'products', 'menus', 'pricing_rules', 'inventory'));

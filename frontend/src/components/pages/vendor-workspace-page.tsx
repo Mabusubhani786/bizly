@@ -19,9 +19,11 @@ import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
+import { CatalogImport } from "@/components/pages/catalog-import"
 import { type WorkspacePage } from "@/config/menu"
-import { analyticsPeriods, editorValues, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
+import { analyticsPeriods, editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, workspaceApi } from "@/lib/api"
+import { downloadImportCsv } from "@/lib/catalog-import"
 import type { User } from "@/lib/types"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
 
@@ -30,10 +32,24 @@ function errorText(error: unknown) {
 }
 
 function showValue(row: RecordRow, column: RecordColumn, currency?: { code: string; exponent: number }) {
+  if (column.format === "stock" && row.track_inventory === false) return "Not tracked"
   const raw = column.format === "order-total"
     ? (row[column.key] as { grand_minor?: number } | null | undefined)?.grand_minor
     : row[column.key]
   if (raw == null || raw === "") return "—"
+  if (column.format === "sellable-product" && typeof raw === "string") {
+    return productLabel({ name: raw, variant_name: typeof row.variant_name === "string" ? row.variant_name : null })
+  }
+  if (column.format === "stock" && typeof raw === "number") {
+    const unit = row.stock_unit
+    const suffix = unit === "gram" ? " g" : unit === "millilitre" ? " ml"
+      : unit === "piece" || unit === "portion" ? ` ${unit}${raw === 1 ? "" : "s"}` : ""
+    const unitsPerSale = Number(row.units_per_sale)
+    return <>
+      <span>{raw}{suffix}</span>
+      {unitsPerSale > 1 && <span className="block text-xs text-muted-foreground">{Math.max(0, Math.floor(raw / unitsPerSale))} sellable</span>}
+    </>
+  }
   if (column.format === "order-type") return raw === "dine_in" ? "Dine-in" : raw === "take_away" ? "Take-away" : recordLabel(String(raw))
   if (column.format === "badge") return <Badge variant="outline">{typeof raw === "boolean" ? raw ? "Yes" : "No" : recordLabel(String(raw))}</Badge>
   if (column.format === "date") {
@@ -57,11 +73,13 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: { code: stri
   return typeof raw === "string" || typeof raw === "number" ? String(raw) : "—"
 }
 
-type RecordPanel = { mode: "create" } | { mode: "import" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
+type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 export function VendorWorkspacePage({ workspace, account }: { workspace: WorkspacePage; account: User }) {
-  const config = vendorRecords[workspace.id]
+  const inventory = workspace.id === "inventory"
+  const [showInventoryLedger, setShowInventoryLedger] = useState(false)
+  const config = vendorRecords[inventory && showInventoryLedger ? "inventoryLedger" : workspace.id]
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
   const columnClass = (column: RecordColumn) => cn("px-3 sm:px-4",
@@ -121,8 +139,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   useEffect(() => {
     const abort = new AbortController()
     if (analytics || importing) {
-      void workspaceApi.list<{ uuid: string; id: number; name: string }>("/locations", abort.signal)
-        .then(response => { if (!abort.signal.aborted) setLocations(response.data) }).catch(() => {})
+      void workspaceApi.list<{ uuid: string; id: number; name: string; is_active: boolean }>("/locations", abort.signal)
+        .then(response => { if (!abort.signal.aborted) setLocations(importing ? response.data.filter(site => site.is_active) : response.data) }).catch(() => {})
     }
     if (workspace.id === "products" || workspace.id === "cash") {
       void workspaceApi.get<{ currency_code: string; currency_exponent: number }>("/business", abort.signal)
@@ -184,41 +202,13 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     }, message)
   }
 
-  function importFile(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    const file = fields.get("file")
-    if (!(file instanceof File) || !file.size || file.size > 512 * 1024) {
-      setProblem("Choose a CSV or XLSX file up to 512 KB.")
-      return
-    }
-    const site = fields.get("location_uuid")
-    run(async () => {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      const content = btoa(Array.from(bytes, value => String.fromCharCode(value)).join(""))
-      await workspaceApi.action("/import_batches", "POST", {
-        entity: fields.get("entity"), filename: file.name, content, ...(site ? { location_uuid: site } : {}),
-      })
-    }, "Import completed. Open the batch to download its row report.")
-  }
-
   async function downloadImportReport(record: RecordRow) {
     setBusy(true)
     setProblem("")
     try {
       const response = await workspaceApi.list<RecordRow>("/import_batches/" + encodeURIComponent(String(record.uuid)) + "/rows")
       const columns = ["row_number", "natural_key", "target_id", "error"]
-      const cell = (value: unknown) => {
-        const text = String(value ?? "")
-        return '"' + (/^[=+@\-\s]/.test(text) ? "'" : "") + text.replaceAll('"', '""') + '"'
-      }
-      const report = [columns.join(","), ...response.data.map(row => columns.map(key => cell(row[key])).join(","))].join("\r\n")
-      const url = URL.createObjectURL(new Blob([report], { type: "text/csv;charset=utf-8" }))
-      const link = document.createElement("a")
-      link.download = "import-report.csv"
-      link.href = url
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      downloadImportCsv("import-report.csv", columns, response.data.map(row => columns.map(key => row[key])))
     } catch (error) { setProblem(errorText(error)) }
     finally { setBusy(false) }
   }
@@ -248,7 +238,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       Number((row.cancellation as RecordRow).refund_due_minor) > 0 && !(row.cancellation as RecordRow).refund_settled_at
       ? [{ id: "cancellation", refund_minor: Number((row.cancellation as RecordRow).refund_due_minor) }] : []),
   ] : []
-  const title = panel?.mode === "import" ? "Import catalog or stock" : panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
+  const title = panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
     : panel?.mode === "edit" ? "Edit " + config.singular : panel?.mode === "delete" ? "Delete " + config.singular
       : panel?.mode === "payment" ? "Record payment" : panel?.mode === "cancel" ? "Cancel order"
         : panel?.mode === "return" ? "Return items" : panel?.mode === "resolve" ? "Resolve exception"
@@ -268,19 +258,34 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   return <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => { if (!open && !busy) show(null) }}>
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">{workspace.label}</h1>
-        {importing && owner ? <Button onClick={() => show({ mode: "import" })}>Import file</Button>
-          : canEdit || orderPage ? <Button className="min-h-11 sm:min-h-0" onClick={() => show({ mode: "create" })}>
+        <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">{importing ? "Import catalog & stock" : workspace.label}</h1>
+        {canEdit || orderPage ? <Button className="min-h-11 sm:min-h-0" onClick={() => show({ mode: "create" })}>
           <Plus aria-hidden data-icon="inline-start" /> Create {config.singular}
         </Button> : workspace.id === "notifications" ? <Button variant="outline" disabled={busy} onClick={() => run(async () => {
           await workspaceApi.action("/notifications/read-all", "PATCH")
         }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button> : null}
       </div>
+      {importing && owner && <>
+        <p className="text-sm text-muted-foreground">Use a file for each step or bring a complete catalog JSON. Preview each step before saving rows to your workspace.</p>
+        <CatalogImport key={account.uuid} locations={locations} onImported={() => setRevision(current => current + 1)} />
+        <h2 className="mt-3 text-xl font-semibold tracking-tight">Import history</h2>
+      </>}
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
       {workspace.id === "cash" && <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />}
+      {inventory && <Field className="w-full sm:max-w-xs">
+        <FieldLabel htmlFor="inventory-view">Inventory view</FieldLabel>
+        <NativeSelect id="inventory-view" className="w-full" value={showInventoryLedger ? "ledger" : "balances"} onChange={event => {
+          setShowInventoryLedger(event.target.value === "ledger")
+          setQuery("")
+          setPage(1)
+        }}>
+          <NativeSelectOption value="balances">Stock balances</NativeSelectOption>
+          <NativeSelectOption value="ledger">Connected order ledger</NativeSelectOption>
+        </NativeSelect>
+      </Field>}
       {(config.searchable || orderPage) && <div className="flex flex-wrap items-end gap-3">
-        {config.searchable && <form className="flex w-full max-w-md items-end gap-2 sm:w-auto" onSubmit={event => {
+        {config.searchable && <form key={config.endpoint} className="flex w-full max-w-md items-end gap-2 sm:w-auto" onSubmit={event => {
         event.preventDefault()
         setQuery(String(new FormData(event.currentTarget).get("q") ?? "").trim())
         setPage(1)
@@ -350,28 +355,12 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       actions={panel.mode === "view" ? undefined : <Button disabled={busy} type="submit" form="vendor-record-form" className="min-h-11 sm:min-h-0"
         variant={panel.mode === "delete" ? "destructive" : "default"}>
         {busy && <Spinner aria-hidden data-icon="inline-start" />}
-        {{ import: "Import", create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
+        {{ create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
           cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-        {panel.mode === "import" ? <form id="vendor-record-form" onSubmit={importFile} className="space-y-3">
-          <Field><FieldLabel htmlFor="import-entity">Data type</FieldLabel>
-            <NativeSelect id="import-entity" name="entity" className="w-full" required>
-              {["categories", "products", "menus", "inventory"].map(value =>
-                <NativeSelectOption key={value} value={value}>{recordLabel(value)}</NativeSelectOption>)}
-            </NativeSelect>
-          </Field>
-          <Field><FieldLabel htmlFor="import-location">Stock location</FieldLabel>
-            <NativeSelect id="import-location" name="location_uuid" className="w-full">
-              <NativeSelectOption value="">Default location</NativeSelectOption>
-              {locations.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
-            </NativeSelect>
-          </Field>
-          <Field><FieldLabel htmlFor="import-file">CSV or XLSX file</FieldLabel>
-            <Input id="import-file" name="file" type="file" accept=".csv,.xlsx" required />
-          </Field>
-        </form> : orderPage && (panel.mode === "create" || panel.mode === "edit") ? <VendorOrderForm
+        {orderPage && (panel.mode === "create" || panel.mode === "edit") ? <VendorOrderForm
           key={String(row?.uuid ?? "new")} formId="vendor-record-form" draft={panel.mode === "edit" ? panel.row : undefined}
           onSave={work => run(work, "Order draft saved.")} />
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>

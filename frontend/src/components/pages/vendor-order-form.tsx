@@ -7,9 +7,9 @@ import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { workspaceApi } from "@/lib/api"
-import type { RecordRow } from "@/config/vendor-records"
+import { productLabel, type RecordRow } from "@/config/vendor-records"
 
-type Product = { id: number; uuid: string; name: string; price_minor: number; is_available: boolean }
+type Product = { id: number; uuid: string; name: string; variant_name?: string | null; price_minor: number; is_available: boolean }
 type Location = { id: number; uuid: string; name: string; is_active: boolean; is_default: boolean }
 type Business = { currency_code: string; currency_exponent: number }
 type DraftLine = { id: string; product_id: string | number; qty: number }
@@ -58,7 +58,7 @@ export function VendorOrderForm({ formId, draft, onSave }: {
     const items = lines.flatMap(line => {
       const product = products.find(item => item.uuid === fields.get("product-" + line))
       return product ? [{ ...(original.some(item => item.id === line) ? { id: line } : {}), product_id: product.uuid,
-        name: product.name, qty: Number(fields.get("qty-" + line)), unit_price_minor: product.price_minor }] : []
+        name: productLabel(product), qty: Number(fields.get("qty-" + line)), unit_price_minor: product.price_minor }] : []
     })
     const payload: RecordRow = {
       order_type: fields.get("order_type"), location: { id: location.uuid, name: location.name },
@@ -101,7 +101,7 @@ export function VendorOrderForm({ formId, draft, onSave }: {
           <NativeSelect id={"product-" + line} name={"product-" + line} className="w-full"
             defaultValue={products.find(product => product.uuid === existing?.product_id || product.id === existing?.product_id)?.uuid ?? ""} required>
             <NativeSelectOption value="">Choose product</NativeSelectOption>
-            {products.map(product => <NativeSelectOption key={product.uuid} value={product.uuid}>{product.name}</NativeSelectOption>)}
+            {products.map(product => <NativeSelectOption key={product.uuid} value={product.uuid}>{productLabel(product)}</NativeSelectOption>)}
           </NativeSelect>
         </Field>
         <Field className="w-20">

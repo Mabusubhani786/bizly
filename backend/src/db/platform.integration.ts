@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,8 +14,8 @@ import { and, eq, sql } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
 import { images, ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
-import { auditEvents, categories, notifications, products, users } from "../../drizzle/schema.ts";
-import { cashSessions, locations } from "../../drizzle/workflow-schema.ts";
+import { auditEvents, categories, menus, notifications, pricingRules, products, users } from "../../drizzle/schema.ts";
+import { cashSessions, importBatches, locations, stockBalances } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
 import { platformLifecycle } from "./platform-operations.ts";
@@ -220,6 +220,7 @@ try {
   assert.deepEqual(contract.paths["/api/v1/platform/vendors"].get.security, [{ platformSession: [] }]);
   assert.deepEqual(contract.paths["/api/v1/public/menus/{token}"].get.security, []);
   assert.ok(contract.paths["/api/v1/orders/{id}/payments"].post.requestBody);
+  assert.ok(contract.paths["/api/v1/import_batches/preview"].post.requestBody);
   if (browser) await api.listen({ host: "127.0.0.1", port: 41097 });
   const admin = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
   const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
@@ -389,6 +390,123 @@ try {
   await check(403, "GET", "/analytics", undefined, staffSession.access_token);
   await check(403, "PATCH", "/business", { name: "Unauthorized" }, staffSession.access_token);
   await check(403, "POST", "/categories", { name: "Unauthorized" }, staffSession.access_token);
+  const previewPath = "/import_batches/preview";
+  const categoryUpload = { entity: "categories", filename: "categories.csv",
+    content: Buffer.from("name,description\nImported category,Imported description\n").toString("base64") };
+  await check(401, "POST", previewPath, categoryUpload);
+  await check(403, "POST", previewPath, categoryUpload, staffSession.access_token);
+  await check(403, "POST", "/import_batches", categoryUpload, staffSession.access_token);
+  const previewed = await check(200, "POST", previewPath, categoryUpload, owner.access_token);
+  assert.deepEqual(previewed.rows, [{ row_number: 2, natural_key: "Imported category", error: null }]);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    assert.equal(await trading.$count(categories, eq(categories.name, "Imported category")), 0);
+    assert.equal(await trading.$count(importBatches), 0);
+  });
+  const categoryImport = await check(201, "POST", "/import_batches", categoryUpload, owner.access_token);
+  assert.equal(categoryImport.failed, 0);
+  assert.equal((await check(201, "POST", "/import_batches", categoryUpload, owner.access_token)).uuid, categoryImport.uuid);
+  const bundle = Buffer.from(JSON.stringify({
+    products: [{ sku: "API-FIXTURE", name: "Imported tea", price: "12.50", category: "Imported category", track_inventory: true }],
+    inventory: { opening_counts: [{ sku: "API-FIXTURE", opening_stock: 12 }] },
+  })).toString("base64");
+  const bundleUpload = { filename: "catalog.json", content: bundle };
+  const absent = await check(200, "POST", previewPath, { ...bundleUpload, entity: "categories" }, owner.access_token);
+  assert.equal(absent.bundle, true);
+  assert.equal(absent.absent, true);
+  assert.equal((await check(201, "POST", "/import_batches", { ...bundleUpload, entity: "products" }, owner.access_token)).failed, 0);
+  await check(404, "POST", "/import_batches", { ...bundleUpload, entity: "inventory", location_uuid: randomUUID() }, owner.access_token);
+  assert.equal((await check(201, "POST", "/import_batches", { ...bundleUpload, entity: "inventory" }, owner.access_token)).failed, 0);
+  const spreadsheet = await import("xlsx");
+  const book = spreadsheet.utils.book_new();
+  spreadsheet.utils.book_append_sheet(book, spreadsheet.utils.aoa_to_sheet([
+    ["name", "products", "description"], ["Imported XLS menu", "API-FIXTURE", "Owner upload"],
+  ]), "Menus");
+  const menuUpload = { entity: "menus", filename: "menus.xls",
+    content: spreadsheet.write(book, { bookType: "biff8", type: "buffer" }).toString("base64") };
+  assert.equal((await check(200, "POST", previewPath, menuUpload, owner.access_token)).failed, 0);
+  assert.equal((await check(201, "POST", "/import_batches", menuUpload, owner.access_token)).failed, 0);
+  const rulesBook = spreadsheet.utils.book_new();
+  spreadsheet.utils.book_append_sheet(rulesBook, spreadsheet.utils.aoa_to_sheet([
+    ["name", "kind", "value_type", "value", "active"], ["Imported service charge", "charge", "fixed", "5.25", false],
+  ]), "Pricing rules");
+  const rulesUpload = { entity: "pricing_rules", filename: "rules.xlsx",
+    content: spreadsheet.write(rulesBook, { bookType: "xlsx", type: "buffer" }).toString("base64") };
+  const pricingFile = await readFile(new URL("../../drizzle/seeds/tiffin-catalog/04-pricing-rules.json", import.meta.url));
+  const pricingUpload = { entity: "pricing_rules", filename: "04-pricing-rules.json", content: pricingFile.toString("base64") };
+  const vendorOperator = connections.connect(stored!.database_name);
+  try {
+    await vendorOperator`
+      alter table public.import_batch drop constraint import_batches_entity_check,
+      add constraint import_batches_entity_check check (entity in ('categories', 'products', 'menus', 'inventory'))
+    `;
+    const preview = await check(200, "POST", previewPath, pricingUpload, owner.access_token);
+    assert.equal(preview.total, 3);
+    assert.equal(preview.failed, 0);
+    const result = await api.inject({ method: "POST", url: "/api/v1/import_batches",
+      payload: pricingUpload, headers: bearerHeaders(owner.access_token) });
+    assert.equal(result.statusCode, 409);
+    assert.match(result.json().message, /require migration 0017/);
+  } finally {
+    await vendorOperator`
+      alter table public.import_batch drop constraint import_batches_entity_check,
+      add constraint import_batches_entity_check check (entity in ('categories', 'products', 'menus', 'pricing_rules', 'inventory'))
+    `.finally(() => vendorOperator.end());
+  }
+  assert.equal((await check(200, "POST", previewPath, rulesUpload, owner.access_token)).failed, 0);
+  assert.equal((await check(201, "POST", "/import_batches", rulesUpload, owner.access_token)).failed, 0);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const [product] = await trading.select().from(products).where(eq(products.sku, "API-FIXTURE"));
+    assert.equal(product?.price_minor, 1250);
+    const [stock] = await trading.select().from(stockBalances).where(eq(stockBalances.product_id, product!.uuid));
+    assert.equal(stock?.quantity, 12);
+    const [menu] = await trading.select().from(menus).where(eq(menus.name, "Imported XLS menu"));
+    assert.equal(menu?.items[0]?.product_id, product!.uuid);
+    assert.equal(menu?.is_published, false);
+    const [rule] = await trading.select().from(pricingRules).where(eq(pricingRules.name, "Imported service charge"));
+    assert.equal(rule?.value, 525);
+    assert.equal(rule?.is_active, false);
+  });
+  const stocked = await check(200, "GET", "/products?q=API-FIXTURE&page=1&limit=25", undefined, owner.access_token);
+  assert.equal(stocked.stock, 0);
+  assert.equal(stocked.stock_on_hand, 12);
+  assert.equal((await check(200, "GET", `/products/${stocked.uuid}`, undefined, owner.access_token)).stock_on_hand, 12);
+  const balanceDisplay = await check(200, "GET", "/stock_balances?q=Imported%20tea&page=1&limit=25", undefined, owner.access_token);
+  assert.equal(balanceDisplay.product_name, "Imported tea");
+  assert.equal(balanceDisplay.location_name, site.name);
+  assert.equal(balanceDisplay.quantity, 12);
+  const patio = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const [location] = await trading.select({ uuid: locations.uuid }).from(locations).where(eq(locations.name, "Patio"));
+    return location!.uuid;
+  });
+  assert.equal((await check(201, "POST", "/import_batches", {
+    ...bundleUpload, entity: "inventory", location_uuid: patio,
+  }, owner.access_token)).failed, 0);
+  assert.equal((await check(200, "GET", `/products/${stocked.uuid}`, undefined, owner.access_token)).stock_on_hand, 24);
+  assert.equal((await check(200, "GET", `/products/${stocked.uuid}`, undefined, staffSession.access_token)).stock_on_hand, 12);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["inventory.adjust"] }, owner.access_token);
+  const visibleBalance = await check(200, "GET", "/stock_balances?page=1&limit=25", undefined, staffSession.access_token);
+  assert.equal(visibleBalance.location_id, site.uuid);
+  assert.equal(await check(200, "GET", `/stock_balances?location_id=${patio}`, undefined, staffSession.access_token), undefined);
+  const untracked = await check(201, "POST", "/products", { name: "Made to order", price_minor: 5000 }, owner.access_token);
+  assert.equal((await check(200, "GET", `/products/${untracked.uuid}`, undefined, owner.access_token)).stock_on_hand, null);
+  const sized = await check(201, "POST", "/products", {
+    name: "Fixture rice", sku: "FIXTURE-RICE-500", variant_name: "500 g", price_minor: 4000,
+    stock_unit: "gram", units_per_sale: 500, track_inventory: true, stock: 2000,
+  }, owner.access_token);
+  await check(400, "PATCH", `/products/${sized.uuid}`, { units_per_sale: 1000 }, owner.access_token);
+  assert.equal((await check(200, "GET", `/products/${sized.uuid}`, undefined, owner.access_token)).stock_on_hand, 2000);
+  const sizedDraft = await check(201, "POST", "/orders", {
+    order_type: "dine_in", location: { id: site.uuid, name: site.name }, rules: [],
+    currency_code: "INR", currency_exponent: 2,
+    items: [{ product_id: sized.uuid, name: sized.name, qty: 2, unit_price_minor: 4000 }],
+  }, owner.access_token);
+  const confirmedSize = await check(200, "POST", `/orders/${sizedDraft.uuid}/confirm`, {}, owner.access_token);
+  assert.equal(confirmedSize.items[0].name, "Fixture rice (500 g)");
+  assert.equal(confirmedSize.items[0].inventory.units_per_sale, 500);
+  assert.equal(confirmedSize.totals.grand_minor, 8000);
+  assert.equal((await check(200, "GET", `/products/${sized.uuid}`, undefined, owner.access_token)).stock_on_hand, 1000);
+  await check(200, "POST", `/orders/${sizedDraft.uuid}/cancel`, { reason_code: "fixture" }, owner.access_token);
+  assert.equal((await check(200, "GET", `/products/${sized.uuid}`, undefined, owner.access_token)).stock_on_hand, 2000);
   await check(401, "GET", "/platform/vendors", undefined, staffSession.access_token);
   await check(401, "GET", "/products", undefined, admin.access_token);
   await check(200, "PATCH", `/users/${staffRecord.uuid}`, { revenue_visible: true }, owner.access_token);

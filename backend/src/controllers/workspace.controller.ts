@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentLocationLimit, currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
 import { vendors } from "../../drizzle/parent/schema.ts";
-import { auditEvents, business, orders } from "../../drizzle/schema.ts";
+import { auditEvents, business, orders, products } from "../../drizzle/schema.ts";
 import {
   cashSessions, devices, importBatches, locations, reconciliationExceptions, reversals, stockBalances, syncReceipts,
 } from "../../drizzle/workflow-schema.ts";
@@ -32,11 +32,27 @@ export const workspaceCashSessions = new RestController(cashSessions, {
 
 const stockBalanceController = new RestController(stockBalances, {
   resource: "stock_balances",
+  searchable: ["product_name", "variant_name", "sku", "location_name"],
   order: ["location_id", "product_id"],
+  readColumns() {
+    const db = getTradingDatabase();
+    const productMatch = eq(products.uuid, sql`"stock_balance"."product_id"`);
+    const locationMatch = eq(locations.uuid, sql`"stock_balance"."location_id"`);
+    return {
+      product_name: sql`(${db.select({ name: products.name }).from(products).where(productMatch)})`,
+      variant_name: sql`(${db.select({ size: products.variant_name }).from(products).where(productMatch)})`,
+      sku: sql`(${db.select({ sku: products.sku }).from(products).where(productMatch)})`,
+      stock_unit: sql`(${db.select({ unit: products.stock_unit }).from(products).where(productMatch)})`,
+      units_per_sale: sql<number>`(${db.select({ quantity: products.units_per_sale }).from(products).where(productMatch)})`,
+      location_name: sql`(${db.select({ name: locations.name }).from(locations).where(locationMatch)})`,
+    };
+  },
   filter(request) {
     const account = tenantAccount(request);
     if (account?.role_code === "VENDOR_STAFF") {
-      return inArray(sql`${stockBalances.location_id}::text`, account.locations.map(({ id }) => String(id)));
+      const assigned = account.locations.map(({ id }) => String(id));
+      return inArray(stockBalances.location_id, getTradingDatabase().select({ uuid: locations.uuid }).from(locations)
+        .where(or(inArray(sql`${locations.uuid}::text`, assigned), inArray(sql`${locations.id}::text`, assigned))));
     }
   },
 });

@@ -125,11 +125,13 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     if (!product || product.price_minor !== unit || product.is_deleted || !product.is_available) {
       await flagReceipt(tx, receipt, "outdated_product", { productUuid: productId }, "outdated_product:" + receipt.reference + ":" + productId);
     }
-    if (product?.track_inventory) quantities.set(productId, (quantities.get(productId) ?? 0) + qty);
+    if (product?.track_inventory) quantities.set(productId,
+      int((quantities.get(productId) ?? 0) + qty * product.units_per_sale, "stock quantity", 1, 2147483647));
     items.push({
       id: lineId, product_id: productId, name: text(line.name, "product name", 200), qty, unit_price_minor: unit,
       discount_minor: money(line.discountMinor ?? 0, "line discount"), tax_minor: money(line.taxMinor ?? 0, "line tax"),
       total_minor: money(line.totalMinor, "line total"), returned_qty: 0,
+      ...(product?.track_inventory ? { inventory: { units_per_sale: product.units_per_sale, source: "location" as const } } : {}),
     });
   }
   if (new Set(items.map((item) => item.id)).size !== items.length) throw new ReceiptIssue("duplicate_line", "Order lines must be unique.");
@@ -263,7 +265,8 @@ async function applyReversal(tx: TradingTransaction, receipt: Receipt, order: Or
     refund += amountShare(after, paid, gross) - amountShare(before, paid, gross);
     remaining.set(line.id, left - request.quantity);
     if (request.restock && typeof line.product_id === "string") {
-      stock.set(line.product_id, (stock.get(line.product_id) ?? 0) + request.quantity);
+      stock.set(line.product_id, int((stock.get(line.product_id) ?? 0) + request.quantity * (line.inventory?.units_per_sale ?? 1),
+        "stock quantity", 1, 2147483647));
     }
   }
   if (cancel) refund = paid;

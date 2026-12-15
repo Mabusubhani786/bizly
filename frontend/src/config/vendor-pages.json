@@ -21,7 +21,7 @@
         {"id": "inventory", "label": "Inventory", "path": "/workspace/inventory", "icon": "warehouse", "roles": ["VENDOR_OWNER"], "staffPermission": "inventory.adjust"},
         {"id": "cash", "label": "Cash sessions", "path": "/workspace/cash", "icon": "cash", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"]},
         {"id": "reconciliation", "label": "Reconciliation", "path": "/workspace/reconciliation", "icon": "exception", "roles": ["VENDOR_OWNER"]},
-        {"id": "imports", "label": "Import history", "path": "/workspace/imports", "icon": "upload", "roles": ["VENDOR_OWNER"]}
+        {"id": "imports", "label": "Catalog import", "path": "/workspace/imports", "icon": "upload", "roles": ["VENDOR_OWNER"]}
       ]
     },
     {"id": "analytics", "label": "Analytics", "path": "/workspace/analytics", "icon": "chart", "roles": ["VENDOR_OWNER"], "staffRevenueVisibility": true},

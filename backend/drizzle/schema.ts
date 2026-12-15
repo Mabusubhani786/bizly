@@ -26,6 +26,7 @@ export type OrderItem = {
   tax_minor: number;
   total_minor: number;
   returned_qty: number;
+  inventory?: { units_per_sale: number; source: "location" | "legacy" };
 };
 export type OrderDiscount = { type: "percent" | "fixed"; value: number };
 type AppliedRule = {
@@ -177,6 +178,9 @@ export const products = pgTable("product", {
   description: varchar({ length: 1000 }),
   image_url: varchar({ length: 2048 }),
   sku: varchar({ length: 64 }),
+  variant_name: varchar({ length: 80 }),
+  stock_unit: text({ enum: ["unit", "piece", "portion", "gram", "millilitre"] }).default("unit").notNull(),
+  units_per_sale: integer().default(1).notNull(),
   price_minor: money().notNull(),
   categories: jsonb().$type<NamedRef[]>().default([]).notNull(),
   is_available: boolean().default(true).notNull(),
@@ -191,6 +195,8 @@ export const products = pgTable("product", {
   index("products_name_idx").on(t.name),
   check("products_price_check", sql`${t.price_minor} between 0 and 9007199254740991`),
   check("products_low_stock_check", sql`${t.low_stock_threshold} >= 0`),
+  check("product_stock_unit_check", sql`${t.stock_unit} in ('unit', 'piece', 'portion', 'gram', 'millilitre')`),
+  check("product_units_per_sale_check", sql`${t.units_per_sale} between 1 and 1000000`),
 ]).enableRLS();
 
 export const menus = pgTable("menu", {

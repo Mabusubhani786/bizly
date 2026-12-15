@@ -5,6 +5,7 @@ import { currentOrganizationCode, getTradingDatabase, organizationDatabases } fr
 import { business, menus, products } from "../../drizzle/schema.ts";
 import { menuPublications } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "../db/database-address.ts";
+import { sellableName } from "../db/product-units.ts";
 import { formatSuccessResponse } from "../helper/response-formatter.ts";
 import { isSequentialId, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -38,14 +39,14 @@ export async function saveMenuPublication(request: FastifyRequest, reply: Fastif
       if (!publishing) return { published: false };
       const references = menu.items.map(item => item.product_id);
       const catalog = await tx.select({
-        id: products.id, uuid: products.uuid, name: products.name, description: products.description,
+        id: products.id, uuid: products.uuid, name: products.name, description: products.description, variant_name: products.variant_name,
         price: products.price_minor, image: products.image_url,
       }).from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true),
         or(inArray(products.id, references.filter(isSequentialId)), inArray(products.uuid, references.filter(isUuid)))));
       const byId = new Map(catalog.flatMap(product => [[String(product.id), product], [product.uuid, product]] as const));
       const items = [...menu.items].sort((a, b) => a.display_order - b.display_order).flatMap(item => {
         const product = byId.get(String(item.product_id));
-        return product ? [{ name: product.name, description: product.description,
+        return product ? [{ name: sellableName(product), description: product.description,
           price_minor: item.price_minor ?? product.price, image_url: publicImage(product.image) }] : [];
       });
       if (!items.length) throw new RequestError("Add an available item before publishing.", 409);

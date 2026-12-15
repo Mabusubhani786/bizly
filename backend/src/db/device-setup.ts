@@ -70,6 +70,7 @@ export async function createWorkspaceSnapshot(db: TradingDb, ownerUuid: string, 
     const catalog = await tx.select({
       uuid: products.uuid, name: products.name, is_available: products.is_available, price_minor: products.price_minor,
       track_inventory: products.track_inventory, is_taxable: products.is_taxable, category_refs: products.categories,
+      variant_name: products.variant_name, stock_unit: products.stock_unit, units_per_sale: products.units_per_sale,
     }).from(products).where(eq(products.is_deleted, false)).orderBy(products.uuid);
     const activeCategories = await tx.select().from(categories)
       .where(and(eq(categories.is_deleted, false), eq(categories.is_active, true))).orderBy(categories.uuid);

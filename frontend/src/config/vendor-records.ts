@@ -4,7 +4,7 @@ export type EditorField = {
   key: string; label: string; type?: FieldType; required?: boolean; initial?: string | number | boolean
   choices?: string[]; source?: string; max?: number; createOnly?: boolean
 }
-export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "order-total" | "order-type" | "reference" | "count" }
+export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "order-total" | "order-type" | "reference" | "count" | "stock" | "sellable-product" }
 export type VendorRecords = {
   endpoint: string; singular: string; columns: RecordColumn[]; fields?: EditorField[]
   searchable?: boolean; unpaginated?: boolean; deletable?: boolean; filters?: Record<string, string>
@@ -24,16 +24,21 @@ export const vendorRecords: Record<string, VendorRecords> = {
   },
   products: {
     endpoint: "/products", singular: "product", searchable: true, deletable: true,
-    columns: [name, { key: "sku", label: "SKU" }, { key: "price_minor", label: "Price", format: "money" },
-      { key: "stock", label: "Stock" }, { key: "is_available", label: "Available", format: "badge" }],
+    columns: [name, { key: "variant_name", label: "Size" }, { key: "sku", label: "SKU" },
+      { key: "price_minor", label: "Price", format: "money" }, { key: "units_per_sale", label: "Units per sale" },
+      { key: "stock_on_hand", label: "On hand", format: "stock" },
+      { key: "is_available", label: "Available", format: "badge" }],
     fields: [
       label("name", "Name"), label("sku", "SKU", false), { ...description, max: 1000 },
+      { key: "variant_name", label: "Size (e.g. Half plate or 500 g)", max: 80 },
+      { key: "stock_unit", label: "Stock unit", type: "select", choices: ["unit", "piece", "portion", "gram", "millilitre"], initial: "unit", createOnly: true },
+      { key: "units_per_sale", label: "Stock units per sale", type: "number", initial: 1, max: 1000000, createOnly: true },
       { key: "price_minor", label: "Price in minor units", type: "number", required: true },
       { key: "categories", label: "Categories", type: "references", source: "/categories" },
       { key: "is_available", label: "Available", type: "checkbox", initial: true },
       { key: "is_taxable", label: "Taxable", type: "checkbox", initial: true },
       { key: "track_inventory", label: "Track inventory", type: "checkbox" },
-      { key: "stock", label: "Opening stock", type: "number", initial: 0, createOnly: true },
+      { key: "stock", label: "Opening stock in stock units", type: "number", initial: 0, createOnly: true },
       { key: "low_stock_threshold", label: "Low stock threshold", type: "number", initial: 0 },
     ],
   },
@@ -76,6 +81,12 @@ export const vendorRecords: Record<string, VendorRecords> = {
       status, { key: "payment_status", label: "Payment", format: "badge" }],
   },
   inventory: {
+    endpoint: "/stock_balances", singular: "stock balance", searchable: true,
+    columns: [{ key: "product_name", label: "Product", format: "sellable-product" }, { key: "sku", label: "SKU" },
+      { key: "location_name", label: "Location" }, { key: "quantity", label: "On hand", format: "stock" },
+      { key: "updated_time", label: "Updated", format: "date" }],
+  },
+  inventoryLedger: {
     endpoint: "/stock_ledger", singular: "stock movement", searchable: true,
     columns: [{ key: "product", label: "Product", format: "reference" }, { key: "delta", label: "Change" },
       { key: "after", label: "Balance" }, { key: "reason", label: "Reason" }, { key: "created_time", label: "Recorded", format: "date" }],
@@ -142,6 +153,10 @@ export function recordLabel(value: string) {
   return value.replaceAll("_", " ").replace(/^[a-z]/, char => char.toUpperCase())
 }
 
+export function productLabel(product: { name: string; variant_name?: string | null }) {
+  return product.variant_name ? `${product.name} (${product.variant_name})` : product.name
+}
+
 export function editorValues(form: FormData, fields: EditorField[], staff: boolean) {
   const output: RecordRow = staff ? { permissions: form.getAll("permissions").map(String) } : {}
   for (const field of fields) {
@@ -153,7 +168,7 @@ export function editorValues(form: FormData, fields: EditorField[], staff: boole
         ({ product_id: id, name, price_minor: null, display_order })) : refs
     } else if (raw !== null && field.type !== "references") {
       const value = String(raw).trim()
-      if (value || !field.required && ["description", "sku", "address"].includes(field.key)) {
+      if (value || !field.required && ["description", "sku", "address", "variant_name"].includes(field.key)) {
         output[field.key] = field.type === "number" ? Number(value) : value || null
       }
     }

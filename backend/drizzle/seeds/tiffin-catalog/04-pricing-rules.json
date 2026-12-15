@@ -1,0 +1,52 @@
+[
+  {
+    "name": "Takeaway Packing Charge",
+    "kind": "charge",
+    "value_type": "fixed",
+    "value_minor": 500,
+    "scope": "order",
+    "applies_to": "all",
+    "targets": [],
+    "order_types": [
+      "take_away"
+    ],
+    "is_inclusive": false,
+    "is_taxable": false,
+    "is_active": true,
+    "is_auto_apply": true
+  },
+  {
+    "name": "Owner Courtesy Discount",
+    "kind": "discount",
+    "value_type": "percent",
+    "value_minor": 1000,
+    "scope": "order",
+    "applies_to": "all",
+    "targets": [],
+    "order_types": [
+      "dine_in",
+      "take_away"
+    ],
+    "is_inclusive": false,
+    "is_taxable": false,
+    "is_active": true,
+    "is_auto_apply": false
+  },
+  {
+    "name": "Sample Exclusive Tax",
+    "kind": "tax",
+    "value_type": "percent",
+    "value_minor": 500,
+    "scope": "order",
+    "applies_to": "all",
+    "targets": [],
+    "order_types": [
+      "dine_in",
+      "take_away"
+    ],
+    "is_inclusive": false,
+    "is_taxable": false,
+    "is_active": false,
+    "is_auto_apply": false
+  }
+]

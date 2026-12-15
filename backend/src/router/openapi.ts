@@ -1,6 +1,7 @@
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import type { FastifyInstance } from "fastify";
+import { importContracts, maxImportBytes } from "../db/catalog-import-file.ts";
 
 const record = { type: "object", additionalProperties: true };
 const errorEnvelope = {
@@ -43,10 +44,25 @@ const confirmation = jsonObject({ idempotency_key: { ...text, maxLength: 128 }, 
 const credentials = jsonObject({ email: { ...text, format: "email" }, user_name: text, password: { ...text, format: "password" } }, ["password"]);
 const listOf = (items: object) => ({ type: "array", items });
 const reference = jsonObject({ id: { oneOf: [uuid, { type: "integer", minimum: 1 }] }, name: text }, ["id", "name"]);
+const importUpload = jsonObject({
+  entity: { ...text, enum: Object.keys(importContracts) },
+  filename: { ...text, minLength: 1, maxLength: 255, description: "CSV, Excel XLS/XLSX, or JSON." },
+  content: { ...text, format: "byte", maxLength: Math.ceil(maxImportBytes / 3) * 4 },
+  location_uuid: uuid,
+}, ["entity", "filename", "content"]);
+const importPreview = {
+  ...successEnvelope,
+  properties: { ...successEnvelope.properties, data: listOf(jsonObject({
+    total: amount, failed: amount, absent: flag, bundle: flag,
+    rows: listOf(jsonObject({ row_number: amount, natural_key: { ...text, nullable: true }, error: { ...text, nullable: true } })),
+  }, ["total", "failed", "rows", "absent", "bundle"])) },
+};
 const catalogFields = { name: text, description: { ...text, nullable: true }, is_active: flag };
 const workspaceRecordBodies: Record<string, { properties: Record<string, object>; createRequired?: string[] }> = {
   categories: { properties: { ...catalogFields, display_order: amount }, createRequired: ["name"] },
   products: { properties: { name: text, description: { ...text, nullable: true }, sku: { ...text, nullable: true },
+    variant_name: { ...text, maxLength: 80, nullable: true }, units_per_sale: { type: "integer", minimum: 1, maximum: 1000000 },
+    stock_unit: { ...text, enum: ["unit", "piece", "portion", "gram", "millilitre"] },
     price_minor: amount, categories: listOf(reference), is_available: flag, is_taxable: flag,
     track_inventory: flag, stock: amount, low_stock_threshold: amount }, createRequired: ["name", "price_minor"] },
   menus: { properties: { ...catalogFields, items: listOf(record) }, createRequired: ["name"] },
@@ -63,6 +79,8 @@ const workspaceRecordBodies: Record<string, { properties: Record<string, object>
     createRequired: ["name"] },
 };
 const bodySchemas: Record<string, object> = {
+  "/import_batches": importUpload,
+  "/import_batches/preview": importUpload,
   "/auth/verify-customer-code": jsonObject({ customer_code: text }, ["customer_code"]),
   "/auth/sign-in": jsonObject({ ...credentials.properties, customer_code: text }, ["password", "customer_code"]),
   "/platform/auth/sign-in": credentials,
@@ -106,7 +124,7 @@ export async function registerApiDocumentation(server: FastifyInstance) {
         (resource === "auth" && !["me", "change-password"].includes(action ?? "")) ||
         (platform && ["/platform/auth/sign-in", "/platform/auth/refresh"].includes(path));
       const parameters = Array.from(path.matchAll(/:([a-zA-Z_][\w]*)/g), ([, name]) => name!);
-      const success = path === "/ping" ? { type: "string" } : path === "/health" ? record :
+      const success = path === "/ping" ? { type: "string" } : path === "/health" ? record : path === "/import_batches/preview" ? importPreview :
         vendorIdentityRoutes.has(path) ? vendorIdentityResponse : successEnvelope;
       const resourceBody = resource && (!action || action === ":id") ? workspaceRecordBodies[resource] : undefined;
       const body = bodySchemas[path] ?? (resourceBody

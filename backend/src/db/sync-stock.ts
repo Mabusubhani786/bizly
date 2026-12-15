@@ -1,6 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { products } from "../../drizzle/schema.ts";
-import { cashSessions, notificationOutbox, reconciliationExceptions, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, devices, notificationOutbox, reconciliationExceptions, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import type { TradingTransaction } from "./workflow-connections.ts";
 import { queueTradingNotice } from "./workflow-delivery.ts";
@@ -8,6 +9,29 @@ import { queueTradingNotice } from "./workflow-delivery.ts";
 export type Receipt = typeof syncReceipts.$inferSelect;
 export class ReceiptIssue extends Error {
   constructor(readonly kind: string, message: string) { super(message); }
+}
+
+export async function recordConnectedStock(
+  tx: TradingTransaction, input: { location: string; product: string; actor: string; reason: string } &
+    ({ delta: number } | { counted: number }),
+) {
+  const device = createHash("sha256").update("bizly-connected-stock:" + input.location).digest("hex")
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
+  await tx.insert(devices).values({ uuid: device, location_id: input.location, name: "Connected orders", status: "retired" }).onConflictDoNothing();
+  const [sequence] = await tx.update(devices).set({ last_resolved_sequence: sql`${devices.last_resolved_sequence} + 1` })
+    .where(and(eq(devices.uuid, device), eq(devices.location_id, input.location), eq(devices.status, "retired")))
+    .returning({ value: devices.last_resolved_sequence });
+  if (!sequence) throw new ReceiptIssue("stock_device", "Connected stock recording is unavailable.");
+  const at = new Date();
+  const value = "counted" in input ? { counted: input.counted } : { delta: input.delta };
+  const payload = { productUuid: input.product, ...value, reason: input.reason };
+  const [receipt] = await tx.insert(syncReceipts).values({
+    reference: "connected-stock:" + randomUUID(), content_hash: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+    location_id: input.location, device_id: device, user_id: input.actor, sequence: sequence.value,
+    kind: "counted" in input ? "stock_count" : "stock_movement", occurred_at: at, applied_at: at, status: "applied", payload, created_by: input.actor,
+  }).returning();
+  if (!receipt) throw new ReceiptIssue("stock_receipt", "Could not record the connected stock change.");
+  return applyStock(tx, receipt, input.product, value, input.reason);
 }
 
 export async function flagReceipt(tx: TradingTransaction, receipt: Receipt, kind: string, detail: Record<string, unknown>, dedupe = kind + ":" + receipt.reference) {
@@ -66,4 +90,5 @@ export async function applyStock(
       channel: "in_app" as const, payload: { kind: "low_stock", productUuid, quantity, locationUuid: receipt.location_id },
     }))).onConflictDoNothing();
   }
+  return { before: balance?.quantity ?? 0, after: quantity };
 }

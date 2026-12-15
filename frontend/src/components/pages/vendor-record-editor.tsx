@@ -6,10 +6,10 @@ import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
-import { recordLabel, staffGrants, type EditorField, type RecordRow } from "@/config/vendor-records"
+import { productLabel, recordLabel, staffGrants, type EditorField, type RecordRow } from "@/config/vendor-records"
 import { workspaceApi } from "@/lib/api"
 
-type Reference = { id: string | number; uuid: string; name: string; is_active?: boolean }
+type Reference = { id: string | number; uuid: string; name: string; variant_name?: string | null; is_active?: boolean }
 
 function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow }) {
   const [records, setRecords] = useState<Reference[] | null>(null)
@@ -32,10 +32,11 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
           {records.length ? <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
             {records.map(record => {
               const existing = saved.some(item => [record.uuid, String(record.id)].includes(String(item.id ?? item.product_id)))
+              const name = productLabel(record)
               return <Field orientation="horizontal" key={record.uuid}>
-                <Checkbox id={field.key + record.uuid} name={field.key} value={JSON.stringify({ id: record.uuid, name: record.name })}
+                <Checkbox id={field.key + record.uuid} name={field.key} value={JSON.stringify({ id: record.uuid, name })}
                   defaultChecked={existing} />
-                <FieldLabel htmlFor={field.key + record.uuid}>{record.name}</FieldLabel>
+                <FieldLabel htmlFor={field.key + record.uuid}>{name}</FieldLabel>
               </Field>
             })}
           </div> : <p className="text-sm text-muted-foreground">No records available.</p>}

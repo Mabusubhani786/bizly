@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Idli & Vada",
+    "description": "Steamed idlis and savoury lentil fritters.",
+    "display_order": 1,
+    "is_active": true
+  },
+  {
+    "name": "Dosa & Uttapam",
+    "description": "Griddle-made dosas and thick uttapams.",
+    "display_order": 2,
+    "is_active": true
+  },
+  {
+    "name": "Breakfast Bowls",
+    "description": "South Indian breakfast served by the bowl.",
+    "display_order": 3,
+    "is_active": true
+  },
+  {
+    "name": "Evening Snacks",
+    "description": "Small plates prepared for the evening counter.",
+    "display_order": 4,
+    "is_active": true
+  },
+  {
+    "name": "Combos & Meals",
+    "description": "Breakfast combinations and complete meals.",
+    "display_order": 5,
+    "is_active": true
+  },
+  {
+    "name": "Beverages",
+    "description": "Filter coffee, tea, and chilled drinks.",
+    "display_order": 6,
+    "is_active": true
+  }
+]

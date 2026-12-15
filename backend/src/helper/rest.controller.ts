@@ -76,6 +76,7 @@ interface ResourceOptions<T extends DbTable> {
   // Runs before commit so writes made through context.tx roll back together.
   postSave?: (row: T["$inferSelect"], operation: Mutation, context: SaveContext<T>) => void | Promise<void>;
   present?: (row: T["$inferSelect"]) => unknown;
+  readColumns?: (request: FastifyRequest) => Record<string, SQL>;
 }
 
 const pageOfOne = {
@@ -170,15 +171,18 @@ export default class RestController<T extends DbTable> {
       if (column.getSQLType() === "uuid" && !values.every(isUuid)) return sql`false`;
       return inArray(column, values);
     });
+    const readColumns = this.options.readColumns?.(request);
     const terms = search ? this.options.searchable?.map((key) =>
-      sql`strpos(lower(${this.columns[key]}::text), lower(${search})) > 0`,
+      sql`strpos(lower((${readColumns?.[key] ?? this.columns[key]})::text), lower(${search})) > 0`,
     ) : undefined;
     const where = and(this.filter(request), ...conditions, terms?.length ? or(...terms) : undefined);
     const ordering = (this.options.order ?? ["id"]).map((key) => {
       const column = this.columns[key.replace(/^-/, "")]!;
       return key.startsWith("-") ? sql`${desc(column)} nulls last` : asc(column);
     });
-    const rows = getTradingDatabase().select().from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
+    const db = getTradingDatabase();
+    const selection = readColumns ? db.select({ ...this.columns, ...readColumns }) : db.select();
+    const rows = selection.from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
     const records = (await (page.requested ? rows.limit(page.limit).offset(page.skip) : rows)) as T["$inferSelect"][];
     const result = {
       data: records.map((row) => this.present(row)),
@@ -190,7 +194,10 @@ export default class RestController<T extends DbTable> {
   });
 
   readonly getById = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
-    const [row] = await getTradingDatabase().select().from(this.table as PgTable).where(this.byId(request)).limit(1);
+    const db = getTradingDatabase();
+    const readColumns = this.options.readColumns?.(request);
+    const selection = readColumns ? db.select({ ...this.columns, ...readColumns }) : db.select();
+    const [row] = await selection.from(this.table as PgTable).where(this.byId(request)).limit(1);
     return this.readResult(reply, row as T["$inferSelect"] | undefined, "fetched");
   });
 

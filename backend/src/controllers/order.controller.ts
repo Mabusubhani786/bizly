@@ -9,6 +9,7 @@ import { formatSuccessResponse } from "@/helper/response-formatter.ts";
 import { business, orders, pricingRules, products, type NamedRef, type OrderDiscount } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
+import { sellableName } from "../db/product-units.ts";
 import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
@@ -113,7 +114,7 @@ class OrderController extends RestController<typeof orders> {
             for (const item of values.items) {
               const product = records.find(row => row.id === item.product_id || row.uuid === item.product_id);
               if (!product) throw new RequestError("A product in this order is unavailable.", 409);
-              item.name = product.name;
+              item.name = sellableName(product);
               item.unit_price_minor = product.price_minor;
             }
           }

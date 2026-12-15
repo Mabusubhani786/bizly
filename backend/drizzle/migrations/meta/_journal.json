@@ -120,6 +120,20 @@
       "when": 1797329760648,
       "tag": "0016_role_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797337833767,
+      "tag": "0017_import_pricing_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797341906775,
+      "tag": "0018_sellable_product_sizes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,585 @@
+{
+  "seed_version": 1,
+  "business_profile": {
+    "business_name": "Deccan Tiffin Kitchen",
+    "business_description": "A sample South Indian tiffin shop serving Andhra and Karnataka-style breakfast, mini meals, evening snacks, and filter coffee.",
+    "country": "IN",
+    "timezone": "Asia/Kolkata",
+    "currency_code": "INR",
+    "currency_exponent": 2
+  },
+  "location": {
+    "selector": "active_default",
+    "note": "Use the active default location in the selected vendor database. Resolve its UUID before importing opening stock."
+  },
+  "categories": [
+    {
+      "name": "Idli & Vada",
+      "description": "Steamed idlis and savoury lentil fritters.",
+      "display_order": 1,
+      "is_active": true
+    },
+    {
+      "name": "Dosa & Uttapam",
+      "description": "Griddle-made dosas and thick uttapams.",
+      "display_order": 2,
+      "is_active": true
+    },
+    {
+      "name": "Breakfast Bowls",
+      "description": "South Indian breakfast served by the bowl.",
+      "display_order": 3,
+      "is_active": true
+    },
+    {
+      "name": "Evening Snacks",
+      "description": "Small plates prepared for the evening counter.",
+      "display_order": 4,
+      "is_active": true
+    },
+    {
+      "name": "Combos & Meals",
+      "description": "Breakfast combinations and complete meals.",
+      "display_order": 5,
+      "is_active": true
+    },
+    {
+      "name": "Beverages",
+      "description": "Filter coffee, tea, and chilled drinks.",
+      "display_order": 6,
+      "is_active": true
+    }
+  ],
+  "products": [
+    {
+      "sku": "TIF-IDLI-02",
+      "name": "Steamed Idli (2 pcs)",
+      "description": "Two rice and urad dal idlis with sambar and coconut chutney.",
+      "category_name": "Idli & Vada",
+      "price_minor": 4000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 15
+    },
+    {
+      "sku": "TIF-IDLI-PODI",
+      "name": "Podi Idli (2 pcs)",
+      "description": "Two steamed idlis tossed with roasted lentil podi and sesame oil.",
+      "category_name": "Idli & Vada",
+      "price_minor": 5500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-VADA-02",
+      "name": "Medu Vada (2 pcs)",
+      "description": "Two crisp urad dal vadas with coconut chutney.",
+      "category_name": "Idli & Vada",
+      "price_minor": 6000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 10
+    },
+    {
+      "sku": "TIF-VADA-SAM",
+      "name": "Sambar Vada",
+      "description": "One medu vada soaked in vegetable sambar.",
+      "category_name": "Idli & Vada",
+      "price_minor": 4500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-DOSA-PLN",
+      "name": "Plain Dosa",
+      "description": "A crisp fermented rice and lentil crepe with sambar and chutney.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 6500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 8
+    },
+    {
+      "sku": "TIF-DOSA-MAS",
+      "name": "Masala Dosa",
+      "description": "Crisp dosa filled with turmeric potato and onion masala.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 8500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 10
+    },
+    {
+      "sku": "TIF-DOSA-GHEE",
+      "name": "Ghee Masala Dosa",
+      "description": "Masala dosa roasted in ghee with a potato filling.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 11000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 6
+    },
+    {
+      "sku": "TIF-DOSA-RAVA",
+      "name": "Onion Rava Dosa",
+      "description": "Lacy semolina dosa with chopped onion and cumin.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 10500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-DOSA-PES",
+      "name": "Pesarattu",
+      "description": "Andhra-style whole green gram dosa with ginger chutney.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 8500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-UTT-ONI",
+      "name": "Onion Uttapam",
+      "description": "Thick rice and lentil pancake topped with onion and coriander.",
+      "category_name": "Dosa & Uttapam",
+      "price_minor": 8000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 6
+    },
+    {
+      "sku": "TIF-PONGAL",
+      "name": "Ven Pongal",
+      "description": "A bowl of rice and moong dal with pepper, cumin, and ghee.",
+      "category_name": "Breakfast Bowls",
+      "price_minor": 6500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-UPMA",
+      "name": "Vegetable Upma",
+      "description": "Semolina with seasonal vegetables, curry leaves, and mustard seeds.",
+      "category_name": "Breakfast Bowls",
+      "price_minor": 5500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-BATH-LEMON",
+      "name": "Lemon Rice",
+      "description": "Tempered rice with lemon, peanuts, and curry leaves.",
+      "category_name": "Breakfast Bowls",
+      "price_minor": 6000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 4
+    },
+    {
+      "sku": "TIF-BATH-KESARI",
+      "name": "Kesari Bath",
+      "description": "Sweet semolina with ghee, cardamom, and raisins.",
+      "category_name": "Breakfast Bowls",
+      "price_minor": 4500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 4
+    },
+    {
+      "sku": "TIF-PUNUGULU",
+      "name": "Punugulu (6 pcs)",
+      "description": "Six crisp Andhra rice and lentil fritters with peanut chutney.",
+      "category_name": "Evening Snacks",
+      "price_minor": 5500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-BAJJI-MIR",
+      "name": "Mirchi Bajji (2 pcs)",
+      "description": "Two battered green chilli fritters with onion and lemon.",
+      "category_name": "Evening Snacks",
+      "price_minor": 5000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 4
+    },
+    {
+      "sku": "TIF-PANIYARAM",
+      "name": "Kuzhi Paniyaram (6 pcs)",
+      "description": "Six savoury rice and lentil dumplings with coconut chutney.",
+      "category_name": "Evening Snacks",
+      "price_minor": 6500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 4
+    },
+    {
+      "sku": "TIF-COMBO-IV",
+      "name": "Idli Vada Combo",
+      "description": "Two idlis and one medu vada served with sambar and chutney.",
+      "category_name": "Combos & Meals",
+      "price_minor": 7500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 6
+    },
+    {
+      "sku": "TIF-COMBO-MINI",
+      "name": "Mini Breakfast Tiffin",
+      "description": "One idli, one vada, a small scoop of pongal, and filter coffee.",
+      "category_name": "Combos & Meals",
+      "price_minor": 11500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 4
+    },
+    {
+      "sku": "TIF-MEAL-MINI",
+      "name": "Mini South Indian Meals",
+      "description": "Rice with sambar, rasam, vegetable poriyal, curd, and pickle.",
+      "category_name": "Combos & Meals",
+      "price_minor": 13500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 5
+    },
+    {
+      "sku": "TIF-COFFEE",
+      "name": "Filter Coffee",
+      "description": "South Indian coffee decoction with hot milk.",
+      "category_name": "Beverages",
+      "price_minor": 3000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 12
+    },
+    {
+      "sku": "TIF-TEA",
+      "name": "Ginger Tea",
+      "description": "Milk tea brewed with fresh ginger.",
+      "category_name": "Beverages",
+      "price_minor": 2000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 10
+    },
+    {
+      "sku": "TIF-MOR",
+      "name": "Spiced Buttermilk",
+      "description": "Chilled buttermilk with ginger, curry leaves, and cumin.",
+      "category_name": "Beverages",
+      "price_minor": 3000,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 6
+    },
+    {
+      "sku": "TIF-WATER-500",
+      "name": "Packaged Drinking Water (500 ml)",
+      "description": "One sealed 500 ml bottle.",
+      "category_name": "Beverages",
+      "price_minor": 1500,
+      "is_available": true,
+      "track_inventory": true,
+      "low_stock_threshold": 12
+    },
+    {
+      "sku": "TIF-IDLI-HALF",
+      "name": "Steamed Idli",
+      "variant_name": "Half plate",
+      "stock_unit": "piece",
+      "units_per_sale": 1,
+      "category_name": "Idli & Vada",
+      "price_minor": 2200,
+      "low_stock_threshold": 6,
+      "is_available": true,
+      "track_inventory": true
+    },
+    {
+      "sku": "TIF-IDLI-FAMILY",
+      "name": "Steamed Idli",
+      "variant_name": "Family plate",
+      "stock_unit": "piece",
+      "units_per_sale": 4,
+      "category_name": "Idli & Vada",
+      "price_minor": 7500,
+      "low_stock_threshold": 8,
+      "is_available": true,
+      "track_inventory": true
+    },
+    {
+      "sku": "TIF-VADA-SINGLE",
+      "name": "Medu Vada",
+      "variant_name": "Single",
+      "stock_unit": "piece",
+      "units_per_sale": 1,
+      "category_name": "Idli & Vada",
+      "price_minor": 3200,
+      "low_stock_threshold": 5,
+      "is_available": true,
+      "track_inventory": true
+    },
+    {
+      "sku": "TIF-MOR-500ML",
+      "name": "Spiced Buttermilk",
+      "variant_name": "500 ml",
+      "stock_unit": "millilitre",
+      "units_per_sale": 500,
+      "category_name": "Beverages",
+      "price_minor": 6000,
+      "low_stock_threshold": 1000,
+      "is_available": true,
+      "track_inventory": true
+    }
+  ],
+  "menus": [
+    {
+      "name": "Breakfast Tiffins",
+      "description": "Idli, vada, breakfast bowls, and fresh dosas.",
+      "is_active": true,
+      "is_published": false,
+      "product_skus": [
+        "TIF-IDLI-02",
+        "TIF-IDLI-PODI",
+        "TIF-VADA-02",
+        "TIF-VADA-SAM",
+        "TIF-DOSA-PLN",
+        "TIF-DOSA-MAS",
+        "TIF-DOSA-GHEE",
+        "TIF-DOSA-RAVA",
+        "TIF-DOSA-PES",
+        "TIF-UTT-ONI",
+        "TIF-PONGAL",
+        "TIF-UPMA",
+        "TIF-BATH-KESARI",
+        "TIF-COMBO-IV",
+        "TIF-COMBO-MINI",
+        "TIF-COFFEE",
+        "TIF-TEA",
+        "TIF-WATER-500",
+        "TIF-IDLI-HALF",
+        "TIF-IDLI-FAMILY",
+        "TIF-VADA-SINGLE"
+      ]
+    },
+    {
+      "name": "Lunch & Mini Meals",
+      "description": "Rice, mini meals, and cooling drinks.",
+      "is_active": true,
+      "is_published": false,
+      "product_skus": [
+        "TIF-MEAL-MINI",
+        "TIF-BATH-LEMON",
+        "TIF-BATH-KESARI",
+        "TIF-MOR",
+        "TIF-WATER-500",
+        "TIF-MOR-500ML"
+      ]
+    },
+    {
+      "name": "Evening Tiffins & Snacks",
+      "description": "Andhra fritters, evening dosas, and hot drinks.",
+      "is_active": true,
+      "is_published": false,
+      "product_skus": [
+        "TIF-PUNUGULU",
+        "TIF-BAJJI-MIR",
+        "TIF-PANIYARAM",
+        "TIF-DOSA-PLN",
+        "TIF-DOSA-MAS",
+        "TIF-DOSA-RAVA",
+        "TIF-DOSA-PES",
+        "TIF-UTT-ONI",
+        "TIF-COFFEE",
+        "TIF-TEA",
+        "TIF-MOR",
+        "TIF-WATER-500",
+        "TIF-MOR-500ML"
+      ]
+    }
+  ],
+  "pricing_rules": [
+    {
+      "name": "Takeaway Packing Charge",
+      "kind": "charge",
+      "value_type": "fixed",
+      "value": 500,
+      "scope": "order",
+      "applies_to": "all",
+      "targets": [],
+      "order_types": [
+        "take_away"
+      ],
+      "is_inclusive": false,
+      "is_taxable": false,
+      "is_active": true,
+      "is_auto_apply": true
+    },
+    {
+      "name": "Owner Courtesy Discount",
+      "kind": "discount",
+      "value_type": "percent",
+      "value": 1000,
+      "scope": "order",
+      "applies_to": "all",
+      "targets": [],
+      "order_types": [
+        "dine_in",
+        "take_away"
+      ],
+      "is_inclusive": false,
+      "is_taxable": false,
+      "is_active": true,
+      "is_auto_apply": false
+    },
+    {
+      "name": "Sample Exclusive Tax",
+      "kind": "tax",
+      "value_type": "percent",
+      "value": 500,
+      "scope": "order",
+      "applies_to": "all",
+      "targets": [],
+      "order_types": [
+        "dine_in",
+        "take_away"
+      ],
+      "is_inclusive": false,
+      "is_taxable": false,
+      "is_active": false,
+      "is_auto_apply": false
+    }
+  ],
+  "inventory": {
+    "unit": "sellable portion or packaged unit",
+    "opening_counts": [
+      {
+        "sku": "TIF-IDLI-02",
+        "opening_stock": 80
+      },
+      {
+        "sku": "TIF-IDLI-PODI",
+        "opening_stock": 24
+      },
+      {
+        "sku": "TIF-VADA-02",
+        "opening_stock": 48
+      },
+      {
+        "sku": "TIF-VADA-SAM",
+        "opening_stock": 24
+      },
+      {
+        "sku": "TIF-DOSA-PLN",
+        "opening_stock": 40
+      },
+      {
+        "sku": "TIF-DOSA-MAS",
+        "opening_stock": 50
+      },
+      {
+        "sku": "TIF-DOSA-GHEE",
+        "opening_stock": 30
+      },
+      {
+        "sku": "TIF-DOSA-RAVA",
+        "opening_stock": 25
+      },
+      {
+        "sku": "TIF-DOSA-PES",
+        "opening_stock": 24
+      },
+      {
+        "sku": "TIF-UTT-ONI",
+        "opening_stock": 30
+      },
+      {
+        "sku": "TIF-PONGAL",
+        "opening_stock": 24
+      },
+      {
+        "sku": "TIF-UPMA",
+        "opening_stock": 20
+      },
+      {
+        "sku": "TIF-BATH-LEMON",
+        "opening_stock": 18
+      },
+      {
+        "sku": "TIF-BATH-KESARI",
+        "opening_stock": 16
+      },
+      {
+        "sku": "TIF-PUNUGULU",
+        "opening_stock": 20
+      },
+      {
+        "sku": "TIF-BAJJI-MIR",
+        "opening_stock": 18
+      },
+      {
+        "sku": "TIF-PANIYARAM",
+        "opening_stock": 16
+      },
+      {
+        "sku": "TIF-COMBO-IV",
+        "opening_stock": 30
+      },
+      {
+        "sku": "TIF-COMBO-MINI",
+        "opening_stock": 20
+      },
+      {
+        "sku": "TIF-MEAL-MINI",
+        "opening_stock": 25
+      },
+      {
+        "sku": "TIF-COFFEE",
+        "opening_stock": 72
+      },
+      {
+        "sku": "TIF-TEA",
+        "opening_stock": 48
+      },
+      {
+        "sku": "TIF-MOR",
+        "opening_stock": 30
+      },
+      {
+        "sku": "TIF-WATER-500",
+        "opening_stock": 48
+      },
+      {
+        "sku": "TIF-IDLI-HALF",
+        "opening_stock": 30
+      },
+      {
+        "sku": "TIF-IDLI-FAMILY",
+        "opening_stock": 48
+      },
+      {
+        "sku": "TIF-VADA-SINGLE",
+        "opening_stock": 24
+      },
+      {
+        "sku": "TIF-MOR-500ML",
+        "opening_stock": 6000
+      }
+    ],
+    "note": "Opening counts are in each SKU’s stock unit. Existing single-portion SKUs use one unit per sale. The family idli plate consumes four pieces per sale and the 500 ml buttermilk consumes 500 millilitres per sale. Stock is allocated per SKU and combo sales do not deduct ingredient or component SKUs."
+  },
+  "import_notes": [
+    "Sign in as a Vendor Owner in the INR workspace where you want this sample catalog.",
+    "Open Operations → Catalog import and choose this JSON file in the Categories step. Preview and import each section in order. The page keeps the file selected between steps.",
+    "Select the location for opening counts at the Inventory step. Opening stock applies only if a product has no stock history at that location.",
+    "Review the pricing rules before importing. The example tax is inactive. New menus are unpublished and their names do not schedule availability."
+  ]
+}

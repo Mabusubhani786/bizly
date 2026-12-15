@@ -32,7 +32,8 @@ import categoryController from "@/controllers/category.controller.ts";
 import menuController from "@/controllers/menu.controller.ts";
 import { readPublicMenu, saveMenuPublication } from "@/controllers/menu-publication.controller.ts";
 import { issueRealtimeToken } from "@/controllers/realtime.controller.ts";
-import { importBodyLimit, importReport, submitImport } from "@/controllers/import.controller.ts";
+import { importReport, previewImport, submitImport } from "@/controllers/import.controller.ts";
+import { importBodyLimit } from "@/db/catalog-import-file.ts";
 import { activateStaff, changeVendorPassword, confirmPasswordReset, requestPasswordReset, sendStaffInvite } from "@/controllers/account-recovery.controller.ts";
 import { applyVendorTemplate, completeVendorSetup, listVendorTemplates } from "@/controllers/vendor-setup.controller.ts";
 import notificationController from "@/controllers/notification.controller.ts";
@@ -233,6 +234,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     mountReadOnly(api, "/audit_events", auditEventController);
     mountReadOnly(api, "/devices", workspaceDevices);
     mountReadOnly(api, "/import_batches", workspaceImports);
+    api.post(route("/import_batches/preview"), { bodyLimit: importBodyLimit }, previewImport);
     api.post(route("/import_batches"), { bodyLimit: importBodyLimit }, submitImport);
     api.get(route("/import_batches/:id/rows"), importReport);
     mountReadOnly(api, "/reconciliation_exceptions", workspaceExceptions);

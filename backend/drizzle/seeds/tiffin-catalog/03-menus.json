@@ -1,0 +1,66 @@
+[
+  {
+    "name": "Breakfast Tiffins",
+    "description": "Idli, vada, breakfast bowls, and fresh dosas.",
+    "is_active": true,
+    "is_published": false,
+    "product_skus": [
+      "TIF-IDLI-02",
+      "TIF-IDLI-PODI",
+      "TIF-VADA-02",
+      "TIF-VADA-SAM",
+      "TIF-DOSA-PLN",
+      "TIF-DOSA-MAS",
+      "TIF-DOSA-GHEE",
+      "TIF-DOSA-RAVA",
+      "TIF-DOSA-PES",
+      "TIF-UTT-ONI",
+      "TIF-PONGAL",
+      "TIF-UPMA",
+      "TIF-BATH-KESARI",
+      "TIF-COMBO-IV",
+      "TIF-COMBO-MINI",
+      "TIF-COFFEE",
+      "TIF-TEA",
+      "TIF-WATER-500",
+      "TIF-IDLI-HALF",
+      "TIF-IDLI-FAMILY",
+      "TIF-VADA-SINGLE"
+    ]
+  },
+  {
+    "name": "Lunch & Mini Meals",
+    "description": "Rice, mini meals, and cooling drinks.",
+    "is_active": true,
+    "is_published": false,
+    "product_skus": [
+      "TIF-MEAL-MINI",
+      "TIF-BATH-LEMON",
+      "TIF-BATH-KESARI",
+      "TIF-MOR",
+      "TIF-WATER-500",
+      "TIF-MOR-500ML"
+    ]
+  },
+  {
+    "name": "Evening Tiffins & Snacks",
+    "description": "Andhra fritters, evening dosas, and hot drinks.",
+    "is_active": true,
+    "is_published": false,
+    "product_skus": [
+      "TIF-PUNUGULU",
+      "TIF-BAJJI-MIR",
+      "TIF-PANIYARAM",
+      "TIF-DOSA-PLN",
+      "TIF-DOSA-MAS",
+      "TIF-DOSA-RAVA",
+      "TIF-DOSA-PES",
+      "TIF-UTT-ONI",
+      "TIF-COFFEE",
+      "TIF-TEA",
+      "TIF-MOR",
+      "TIF-WATER-500",
+      "TIF-MOR-500ML"
+    ]
+  }
+]

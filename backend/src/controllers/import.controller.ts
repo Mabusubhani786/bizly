@@ -1,127 +1,19 @@
 import { createHash } from "node:crypto";
-import { inflateRawSync } from "node:zlib";
-import { parse as parseCsv } from "csv-parse/sync";
-import { and, asc, eq, gt, sql } from "drizzle-orm";
-import { readSheet } from "read-excel-file/node";
-import { SaxesParser } from "saxes";
+import { and, asc, DrizzleQueryError, eq, gt, inArray, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { getTradingDatabase } from "../../drizzle/index.ts";
-import { business, categories, menus, products } from "../../drizzle/schema.ts";
+import { business, categories, menus, pricingRules, products } from "../../drizzle/schema.ts";
 import { devices, importBatches, importRows, locations, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { importContracts, maxImportBytes, readImportFile, type ImportEntity as Entity, type ImportRow as Row } from "../db/catalog-import-file.ts";
+import { maxUnitsPerSale, sellableName, stockUnits, validateSellableSize } from "../db/product-units.ts";
 import { applyStock, ReceiptIssue } from "../db/sync-stock.ts";
 import type { TradingTransaction } from "../db/workflow-connections.ts";
 import { formatSuccessResponse } from "../helper/response-formatter.ts";
 import { databaseErrorCode, isObject, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
-const maxBytes = 512 * 1024;
-const contracts = {
-  categories: ["name"], products: ["name", "price"], menus: ["name"], inventory: ["sku", "stock"],
-} as const;
-type Entity = keyof typeof contracts;
-type Row = Record<string, string>;
 type ImportLocation = { uuid: string };
 type Actor = { uuid: string };
-export const importBodyLimit = Math.ceil(maxBytes / 3) * 4 + 4096;
-
-function checkWorksheet(xml: Buffer) {
-  let worksheet = false;
-  let cells = 0;
-  let rows = 0;
-  const withinBounds = (value: string) => {
-    const position = /^([A-Z]{1,2})([1-9][0-9]{0,3})$/.exec(value);
-    const column = position?.[1]?.split("").reduce((count, letter) => count * 26 + letter.charCodeAt(0) - 64, 0);
-    return !!position && Number(position[2]) <= 2001 && !!column && column <= 30;
-  };
-  const parser = new SaxesParser();
-  parser.on("doctype", () => { throw new RequestError("Unsupported XLSX XML."); });
-  parser.on("opentag", tag => {
-    const name = tag.name.split(":").at(-1);
-    if (name === "worksheet") worksheet = true;
-    if (!worksheet) return;
-    if (name === "row" && (++rows > 2001 || (tag.attributes.r && !/^[1-9][0-9]{0,3}$/.test(tag.attributes.r)) ||
-      Number(tag.attributes.r) > 2001)) throw new RequestError("Import at most 2,000 rows.");
-    if ((name === "c" && (++cells > 60030 || !withinBounds(tag.attributes.r ?? ""))) ||
-      (name === "dimension" && !(tag.attributes.ref ?? "").split(":").every(withinBounds))) {
-      throw new RequestError("Import at most 2,000 rows and 30 columns.");
-    }
-  });
-  parser.write(new TextDecoder("utf-8", { fatal: true }).decode(xml)).close();
-}
-
-function checkZip(buffer: Buffer) {
-  // Keep workbook expansion bounded before loading its XML.
-  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  if (end < 0 || end + 22 > buffer.length || buffer.readUInt16LE(end + 4) || buffer.readUInt16LE(end + 6)) {
-    throw new RequestError("Invalid XLSX file.");
-  }
-  const entries = buffer.readUInt16LE(end + 10);
-  const directory = buffer.readUInt32LE(end + 16);
-  let offset = directory;
-  let expanded = 0;
-  if (!entries || entries > 200) throw new RequestError("XLSX contains too many parts.");
-  for (let index = 0; index < entries; index++) {
-    if (offset + 46 > end || buffer.readUInt32LE(offset) !== 0x02014b50) throw new RequestError("Invalid XLSX directory.");
-    const compression = buffer.readUInt16LE(offset + 10);
-    const compressed = buffer.readUInt32LE(offset + 20);
-    const size = buffer.readUInt32LE(offset + 24);
-    const local = buffer.readUInt32LE(offset + 42);
-    if ((buffer.readUInt16LE(offset + 8) & 1) || local + 30 > directory || buffer.readUInt32LE(local) !== 0x04034b50) {
-      throw new RequestError("Invalid XLSX entry.");
-    }
-    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
-    if (start + compressed > directory || ![0, 8].includes(compression)) throw new RequestError("Invalid XLSX entry size.");
-    expanded += size;
-    if (expanded > 8 * 1024 * 1024) throw new RequestError("Expanded XLSX exceeds the import limit.");
-    const data = buffer.subarray(start, start + compressed);
-    const entry = compression === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, size) });
-    if (entry.length !== size) throw new RequestError("Invalid XLSX entry size.");
-    const name = buffer.toString("utf8", offset + 46, offset + 46 + buffer.readUInt16LE(offset + 28));
-    if (/\.xml$/i.test(name)) checkWorksheet(entry);
-    offset += 46 + buffer.readUInt16LE(offset + 28) + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32);
-  }
-}
-
-async function readRows(file: Buffer, filename: string, entity: Entity) {
-  let sheet: unknown[][];
-  try {
-    if (/\.xlsx$/i.test(filename)) {
-      checkZip(file);
-      sheet = await readSheet(file, { parseNumber: value => value });
-    } else if (/\.csv$/i.test(filename)) {
-      const csv = new TextDecoder("utf-8", { fatal: true }).decode(file);
-      if (csv.includes("\0")) throw new RequestError("Invalid CSV file.");
-      sheet = parseCsv(csv, { bom: true, relax_column_count: true, max_record_size: 20000 }) as unknown[][];
-    } else throw new RequestError("Choose CSV or XLSX.");
-  } catch (error) {
-    if (error instanceof RequestError) throw error;
-    throw new RequestError("The import file could not be read.");
-  }
-  const headerRow = sheet[0];
-  if (!headerRow?.length) throw new RequestError("The file has no header row.");
-  if (sheet.length > 2001 || headerRow.length > 30) throw new RequestError("Import at most 2,000 rows and 30 columns.");
-  const cell = (value: unknown): string => {
-    if (value == null) return "";
-    if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") return String(value).trim();
-    throw new RequestError("Use plain text or numbers in import cells.");
-  };
-  const headers = headerRow.map(value => cell(value).toLowerCase());
-  while (headers.at(-1) === "") headers.pop();
-  if (headers.some(header => !header) || new Set(headers).size !== headers.length ||
-      !contracts[entity].every(header => headers.includes(header))) throw new RequestError("Required headers are missing or duplicated.");
-  const rows: { number: number; values?: Row; error?: string }[] = [];
-  for (let number = 2; number <= sheet.length; number++) {
-    const row = sheet[number - 1] ?? [];
-    try {
-      const values = Object.fromEntries(headers.map((header, idx) => [header, cell(row[idx])]));
-      if (row.slice(headers.length).some(value => value !== null && value !== "")) throw new RequestError("The row has data outside the headers.");
-      if (Object.values(values).some(Boolean)) rows.push({ number, values });
-    } catch (error) {
-      rows.push({ number, error: error instanceof RequestError ? error.message : "Invalid row." });
-    }
-  }
-  return rows;
-}
 
 function field(row: Row, key: string, length: number, required = false) {
   const value = row[key] ?? "";
@@ -141,6 +33,94 @@ function bool(value: string, label: string) {
   if (["true", "yes", "1"].includes(value.toLowerCase())) return true;
   if (["false", "no", "0"].includes(value.toLowerCase())) return false;
   throw new RequestError("Invalid " + label + ".");
+}
+
+function choice<T extends string>(value: string | undefined, options: readonly T[], label: string): T {
+  const match = options.find(option => option === value);
+  if (!match) throw new RequestError("Invalid " + label + ".");
+  return match;
+}
+
+function names(value: string | undefined, label: string) {
+  const entries = value?.split("|").map(value => value.trim()).filter(Boolean) ?? [];
+  if (entries.length > 250 || new Set(entries).size !== entries.length) throw new RequestError("Invalid " + label + ".");
+  return entries;
+}
+
+function productPrice(row: Row, exponent: number) {
+  if (row.price && row.price_minor) throw new RequestError("Use price or price_minor for each product.");
+  return number(row.price_minor || row.price, "price", row.price_minor ? 0 : exponent, Number.MAX_SAFE_INTEGER);
+}
+
+function sellableSize(row: Row) {
+  return {
+    ...(row.variant_name ? { variant_name: field(row, "variant_name", 80) } : {}),
+    ...(row.stock_unit ? { stock_unit: choice(row.stock_unit, stockUnits, "stock unit") } : {}),
+    ...(row.units_per_sale ? { units_per_sale: number(row.units_per_sale, "units per sale", 0, maxUnitsPerSale) } : {}),
+  };
+}
+
+function pricingDefinition(row: Row, exponent: number) {
+  const kind = choice(row.kind, ["discount", "tax", "charge"], "rule kind");
+  const value_type = choice(row.value_type, ["fixed", "percent"], "value type");
+  const numericLimit = value_type === "percent" ? 10000 : Number.MAX_SAFE_INTEGER;
+  if (row.value && row.value_minor) throw new RequestError("Use value or value_minor for each rule.");
+  const value = number(row.value_minor || row.value, "rule value",
+    row.value_minor ? 0 : value_type === "percent" ? 2 : exponent, numericLimit);
+  const scope = choice(row.scope || "order", ["order", "item"], "rule scope");
+  const applies_to = choice(row.applies_to || "all", ["all", "categories", "products"], "rule targets");
+  const targetNames = names(row.targets, "rule target list");
+  if ((applies_to === "all") !== (targetNames.length === 0)) {
+    throw new RequestError("Provide target names or SKUs only for category or product rules.");
+  }
+  const order_types = names(row.order_types || "dine_in|take_away", "order types")
+    .map(type => choice(type, ["dine_in", "take_away"] as const, "order type"));
+  if (!order_types.length) throw new RequestError("Choose at least one order type.");
+  return { kind, value_type, value, scope, applies_to, targetNames, order_types,
+    is_inclusive: row.inclusive ? bool(row.inclusive, "inclusive") : false,
+    is_taxable: row.taxable ? bool(row.taxable, "taxable") : false,
+    is_active: row.active ? bool(row.active, "active") : true,
+    is_auto_apply: row.auto_apply ? bool(row.auto_apply, "auto apply") : false,
+  };
+}
+
+function validateRow(entity: Entity, row: Row, exponent: number) {
+  const key = entity === "inventory" || entity === "products"
+    ? field(row, "sku", 64, entity === "inventory") : field(row, "name", 150, true);
+  if (row.active) bool(row.active, "active");
+  if (row.low_stock_threshold) number(row.low_stock_threshold, "low stock threshold");
+  if (row.opening_stock) number(row.opening_stock, "opening stock");
+  switch (entity) {
+    case "categories":
+      field(row, "description", 500);
+      if (row.display_order) number(row.display_order, "display order");
+      break;
+    case "products":
+      field(row, "name", 200, true);
+      field(row, "description", 1000);
+      field(row, "category", 150);
+      productPrice(row, exponent);
+      validateSellableSize(sellableSize(row));
+      if (row.track_inventory) bool(row.track_inventory, "track inventory");
+      if (row.taxable) bool(row.taxable, "taxable");
+      break;
+    case "menus":
+      field(row, "description", 500);
+      names(row.products, "menu product list");
+      break;
+    case "pricing_rules":
+      pricingDefinition(row, exponent);
+      break;
+    case "inventory":
+      if (row.stock && row.opening_stock) throw new RequestError("Use stock or opening_stock for each product.");
+      number(row.stock || row.opening_stock, "stock count");
+      break;
+  }
+  return key;
+}
+
+function rowIdentity(entity: Entity, row: Row, key: string) {
+  return entity === "pricing_rules" ? row.kind + ":" + key : key;
 }
 
 async function recordCount(tx: TradingTransaction, productUuid: string, counted: number, location: ImportLocation,
@@ -183,21 +163,40 @@ async function applyRow(tx: TradingTransaction, entity: Entity, row: Row, key: s
     return result!.uuid;
   }
   if (entity === "menus") {
-    const items = [];
-    const skuList = row.products?.split("|").map(value => value.trim()) ?? [];
-    if (skuList.length > 250 || new Set(skuList).size !== skuList.length) throw new RequestError("Invalid menu product list.");
-    for (const sku of skuList) {
-      if (!sku) continue;
-      const [product] = await tx.select({ uuid: products.uuid, name: products.name }).from(products)
-        .where(and(eq(products.sku, sku), eq(products.is_deleted, false)));
+    const skuList = names(row.products, "menu product list");
+    const records = skuList.length ? await tx.select({ uuid: products.uuid, name: products.name, variant_name: products.variant_name, sku: products.sku }).from(products)
+      .where(and(inArray(products.sku, skuList), eq(products.is_deleted, false))) : [];
+    const bySku = new Map(records.map(record => [record.sku, record]));
+    const items = skuList.map((sku, display_order) => {
+      const product = bySku.get(sku);
       if (!product) throw new RequestError("A menu product SKU was not found.");
-      items.push({ product_id: product.uuid, name: product.name, price_minor: null, display_order: items.length });
-    }
+      return { product_id: product.uuid, name: sellableName(product), price_minor: null, display_order };
+    });
     const values = { name: key, ...audit, ...(row.products ? { items } : {}),
+      ...(row.description ? { description: field(row, "description", 500) } : {}),
       ...(row.active ? { is_active: bool(row.active, "active") } : {}) };
     const [result] = await tx.insert(menus).values({ ...values, created_by: actor.uuid })
       .onConflictDoUpdate({ target: menus.name, targetWhere: sql`not ${menus.is_deleted}`, set: values })
       .returning({ uuid: menus.uuid });
+    return result!.uuid;
+  }
+  if (entity === "pricing_rules") {
+    const { targetNames, ...definition } = pricingDefinition(row, exponent);
+    const targets: typeof pricingRules.$inferInsert.targets = [];
+    if (definition.applies_to === "products") {
+      const records = await tx.select({ id: products.uuid, name: products.name }).from(products)
+        .where(and(inArray(products.sku, targetNames), eq(products.is_deleted, false)));
+      targets.push(...records.map(record => ({ ...record, kind: "product" as const })));
+    } else if (definition.applies_to === "categories") {
+      const records = await tx.select({ id: categories.uuid, name: categories.name }).from(categories)
+        .where(and(inArray(categories.name, targetNames), eq(categories.is_deleted, false)));
+      targets.push(...records.map(record => ({ ...record, kind: "category" as const })));
+    }
+    if (targets.length !== targetNames.length) throw new RequestError("A pricing rule target was not found.");
+    const values = { ...definition, ...audit, name: key, targets };
+    const [result] = await tx.insert(pricingRules).values({ ...values, created_by: actor.uuid })
+      .onConflictDoUpdate({ target: [pricingRules.kind, pricingRules.name], targetWhere: sql`not ${pricingRules.is_deleted}`,
+        set: { ...values, version: sql`${pricingRules.version} + 1` } }).returning({ uuid: pricingRules.uuid });
     return result!.uuid;
   }
   const threshold = row.low_stock_threshold ? { low_stock_threshold: number(row.low_stock_threshold, "low stock threshold") } : {};
@@ -205,7 +204,7 @@ async function applyRow(tx: TradingTransaction, entity: Entity, row: Row, key: s
     const [product] = await tx.select({ uuid: products.uuid }).from(products)
       .where(and(eq(products.sku, key), eq(products.is_deleted, false), eq(products.track_inventory, true)));
     if (!location || !product) throw new RequestError("An active location and stock-tracked SKU are required.");
-    await recordCount(tx, product.uuid, number(row.stock, "stock"), location, actor, false, reference, at);
+    await recordCount(tx, product.uuid, number(row.stock || row.opening_stock, "stock"), location, actor, !!row.opening_stock, reference, at);
     if (row.low_stock_threshold) await tx.update(products).set({ ...threshold, ...audit }).where(eq(products.uuid, product.uuid));
     return product.uuid;
   }
@@ -213,15 +212,20 @@ async function applyRow(tx: TradingTransaction, entity: Entity, row: Row, key: s
   const [category] = categoryName ? await tx.select({ id: categories.uuid, name: categories.name }).from(categories)
     .where(and(eq(categories.name, categoryName), eq(categories.is_deleted, false))) : [];
   if (categoryName && !category) throw new RequestError("Category was not found.");
+  const size = sellableSize(row);
   const values = { ...audit, ...threshold, name: field(row, "name", 200, true), sku: key || null,
-    price_minor: number(row.price, "price", exponent, Number.MAX_SAFE_INTEGER),
+    ...(size.variant_name ? { variant_name: size.variant_name } : {}),
+    price_minor: productPrice(row, exponent),
     ...(category ? { categories: [category] } : {}),
     ...(row.description ? { description: field(row, "description", 1000) } : {}),
     ...(row.track_inventory ? { track_inventory: bool(row.track_inventory, "track inventory") } : {}),
+    ...(row.taxable ? { is_taxable: bool(row.taxable, "taxable") } : {}),
     ...(row.active ? { is_available: bool(row.active, "active") } : {}) };
-  const base = tx.insert(products).values({ ...values, created_by: actor.uuid });
+  const base = tx.insert(products).values({ ...values, ...size, created_by: actor.uuid });
   const [result] = await (key ? base.onConflictDoUpdate({ target: products.sku, targetWhere: sql`not ${products.is_deleted}`, set: values }) : base)
-    .returning({ uuid: products.uuid, trackInventory: products.track_inventory });
+    .returning({ uuid: products.uuid, trackInventory: products.track_inventory,
+      stock_unit: products.stock_unit, units_per_sale: products.units_per_sale });
+  validateSellableSize(size, result);
   if (row.opening_stock) {
     if (!location || !result!.trackInventory) throw new RequestError("Opening stock requires an active location and tracked inventory.");
     await recordCount(tx, result!.uuid, number(row.opening_stock, "opening stock"), location, actor, true, reference, at);
@@ -229,24 +233,78 @@ async function applyRow(tx: TradingTransaction, entity: Entity, row: Row, key: s
   return result!.uuid;
 }
 
+function readUpload(request: FastifyRequest) {
+  const actor = tenantAccount(request);
+  if (actor?.role_code !== "VENDOR_OWNER") throw new RequestError("Owner access required.", 403);
+  const body = request.body;
+  if (!isObject(body) || typeof body.entity !== "string" || !Object.hasOwn(importContracts, body.entity) ||
+      typeof body.filename !== "string" || !body.filename.length || body.filename.length > 255 ||
+      typeof body.content !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.content) ||
+      (body.location_uuid !== undefined && !isUuid(body.location_uuid))) throw new RequestError("Invalid import request.");
+  const { filename, location_uuid } = body;
+  const entity = body.entity as Entity;
+  const file = Buffer.from(body.content, "base64");
+  if (file.length > maxImportBytes || file.toString("base64") !== body.content) throw new RequestError("Invalid file or file exceeds 512 KB.");
+  return { actor, filename, location_uuid, entity, file };
+}
+
+function checkCurrency(expected: Awaited<ReturnType<typeof readImportFile>>["currency"], profile: { code: string; currency: number }, entity: Entity) {
+  if ((entity === "products" || entity === "pricing_rules") && expected &&
+      (expected.code !== profile.code || expected.exponent !== profile.currency)) {
+    throw new RequestError("The file currency does not match this workspace's " + profile.code + " settings.");
+  }
+}
+
+function prepareRows(rows: Awaited<ReturnType<typeof readImportFile>>["rows"], entity: Entity, exponent: number) {
+  const seen = new Set<string>();
+  return rows.map(entry => {
+    let naturalKey: string | undefined;
+    let message = entry.error;
+    if (entry.values) {
+      try {
+        naturalKey = validateRow(entity, entry.values, exponent);
+        const identity = rowIdentity(entity, entry.values, naturalKey);
+        if (identity && seen.has(identity)) throw new RequestError("Duplicate key in this file.");
+        if (identity) seen.add(identity);
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        message = error.message;
+        naturalKey ??= (entry.values[entity === "inventory" || entity === "products" ? "sku" : "name"] ?? "").slice(0, 150);
+      }
+    }
+    return { ...entry, naturalKey, error: message };
+  });
+}
+
+export async function previewImport(request: FastifyRequest, reply: FastifyReply) {
+  try {
+    const { filename, entity, file } = readUpload(request);
+    const parsed = await readImportFile(file, filename, entity);
+    const [profile] = await getTradingDatabase().select({ currency: business.currency_exponent, code: business.currency_code })
+      .from(business).where(eq(business.business_key, "business"));
+    if (!profile) throw new RequestError("Business settings unavailable.", 409);
+    checkCurrency(parsed.currency, profile, entity);
+    const rows = prepareRows(parsed.rows, entity, profile.currency).map(row => ({
+      row_number: row.number, natural_key: row.naturalKey || null, error: row.error ?? null,
+    }));
+    return reply.send(formatSuccessResponse({ message: "File preview ready.", data: {
+      total: rows.length, rows, absent: parsed.absent, bundle: parsed.bundle, failed: rows.filter(row => row.error).length,
+    } }));
+  } catch (error) {
+    return respondToError(reply, "import preview", error);
+  }
+}
+
 export async function submitImport(request: FastifyRequest, reply: FastifyReply) {
   try {
-    const actor = tenantAccount(request);
-    if (actor?.role_code !== "VENDOR_OWNER") throw new RequestError("Owner access required.", 403);
-    const body = request.body;
-    if (!isObject(body) || typeof body.entity !== "string" || !Object.hasOwn(contracts, body.entity) ||
-        typeof body.filename !== "string" || !body.filename.length || body.filename.length > 255 ||
-        typeof body.content !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.content) ||
-        (body.location_uuid !== undefined && !isUuid(body.location_uuid))) throw new RequestError("Invalid import request.");
-    const { filename, location_uuid } = body;
-    const entity = body.entity as Entity;
-    const file = Buffer.from(body.content, "base64");
-    if (file.length > maxBytes || file.toString("base64") !== body.content) throw new RequestError("Invalid file or file exceeds 512 KB.");
-    const rows = await readRows(file, filename, entity);
+    const { actor, filename, location_uuid, entity, file } = readUpload(request);
+    const parsed = await readImportFile(file, filename, entity);
+    if (parsed.absent) throw new RequestError("This file does not include " + entity + ".");
     const result = await getTradingDatabase().transaction(async tx => {
-      const [profile] = await tx.select({ uuid: business.uuid, currency: business.currency_exponent })
+      const [profile] = await tx.select({ uuid: business.uuid, currency: business.currency_exponent, code: business.currency_code })
         .from(business).where(eq(business.business_key, "business")).for("update");
       if (!profile) throw new RequestError("Business settings unavailable.", 409);
+      checkCurrency(parsed.currency, profile, entity);
       const [location] = await tx.select({ uuid: locations.uuid }).from(locations).where(and(
         eq(locations.business_id, profile.uuid), eq(locations.is_active, true),
         isUuid(location_uuid) ? eq(locations.uuid, location_uuid) : eq(locations.is_default, true),
@@ -260,19 +318,21 @@ export async function submitImport(request: FastifyRequest, reply: FastifyReply)
         return { uuid: previous.uuid, rows: saved };
       }
       const [batch] = await tx.insert(importBatches).values({ entity, filename, status: "processing", content_hash: contentHash,
-        actor_id: actor.uuid, created_by: actor.uuid }).returning();
+        actor_id: actor.uuid, created_by: actor.uuid }).returning().catch((error: unknown) => {
+          const cause = error instanceof DrizzleQueryError ? error.cause : error;
+          if (entity === "pricing_rules" && isObject(cause) && cause.code === "23514" &&
+              cause.constraint_name === "import_batches_entity_check") {
+            throw new RequestError("Pricing rule imports require migration 0017 on this vendor database. Apply it, then retry the same file.", 409);
+          }
+          throw error;
+        });
       const report = [];
-      const seen = new Set<string>();
-      for (const entry of rows) {
-        let naturalKey: string | undefined;
+      for (const entry of prepareRows(parsed.rows, entity, profile.currency)) {
+        const naturalKey = entry.naturalKey;
         let target: string | undefined;
         let message = entry.error;
-        if (entry.values) {
+        if (entry.values && naturalKey !== undefined && !message) {
           try {
-            naturalKey = entity === "inventory" || entity === "products"
-              ? field(entry.values, "sku", 64, entity === "inventory") : field(entry.values, "name", 150, true);
-            if (naturalKey && seen.has(naturalKey)) throw new RequestError("Duplicate key in this file.");
-            if (naturalKey) seen.add(naturalKey);
             target = await tx.transaction(savepoint => applyRow(savepoint, entity, entry.values!, naturalKey!, profile.currency,
               location, actor, `import:${batch!.uuid}:${entry.number}`, batch!.created_time));
           } catch (error) {

@@ -267,14 +267,14 @@ export const realtimeOutbox = pgTable("realtime_outbox", {
 export const importBatches = pgTable("import_batch", {
   id: recordId(),
   actor_id: uuid().notNull().references(() => users.uuid),
-  entity: text({ enum: ["categories", "products", "menus", "inventory"] }).notNull(),
+  entity: text({ enum: ["categories", "products", "menus", "pricing_rules", "inventory"] }).notNull(),
   filename: varchar({ length: 255 }).notNull(),
   status: text().default("pending").notNull(),
   content_hash: varchar({ length: 64 }).notNull(),
   finished_at: time(),
   ...auditFields(),
 }, (t) => [
-  check("import_batches_entity_check", sql`${t.entity} in ('categories', 'products', 'menus', 'inventory')`),
+  check("import_batches_entity_check", sql`${t.entity} in ('categories', 'products', 'menus', 'pricing_rules', 'inventory')`),
   check("import_batches_status_check", sql`${t.status} in ('pending', 'processing', 'completed', 'rejected')`),
 ]).enableRLS();
 
