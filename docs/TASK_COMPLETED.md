@@ -1,6 +1,6 @@
 # Bizly Task Tracker: Completed Flow
 
-See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+See the [current E2E guide](./E2E_REVIEW.md) for updated verification. The audit and score below remain the 11 December baseline.
 
 > Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.

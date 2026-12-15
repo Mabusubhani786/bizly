@@ -1,4 +1,5 @@
 import RestController, { isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
+import { recordCatalogCreation } from "../db/catalog-notifications.ts";
 import { products } from "../../drizzle/schema.ts";
 
 export default new RestController(products, {
@@ -14,5 +15,8 @@ export default new RestController(products, {
           isObject(ref) && isRecordReference(ref.id) && typeof ref.name === "string",
         ))) throw new RequestError("Invalid product categories");
     return values;
+  },
+  async postSave(product, operation, { tx }) {
+    if (operation === "create") await recordCatalogCreation(tx, "product", product);
   },
 });

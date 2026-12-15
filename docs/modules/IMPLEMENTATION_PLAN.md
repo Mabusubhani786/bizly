@@ -1,5 +1,7 @@
 # Bizly Implementation Plan
 
+See the [E2E guide](../E2E_REVIEW.md) for the 15 December 2026 review of implemented flows and current verification. The tables below describe the 12 December planning baseline.
+
 **Goal** — Finish the vendor and trading workflows in the PRD, document the API contracts, and deliver live updates across authorized devices.
 
 **Architecture** — Keep React, TanStack Router, and shadcn on the frontend, Fastify on the backend, and Drizzle with PostgreSQL for the platform registry and isolated vendor databases. Use private Supabase Broadcast for live invalidation and IndexedDB for durable device-side trading.

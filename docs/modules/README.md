@@ -1,6 +1,8 @@
 # Bizly module worklists
 
-See the [current implementation plan](./IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+See the [current E2E guide](../E2E_REVIEW.md) for setup, flow coverage and verification. The [implementation plan](./IMPLEMENTATION_PLAN.md) tracks delivery and acceptance checks.
+
+The [Supabase Realtime rollout plan](./REALTIME_PLAN.md) covers receipt triggers, Broadcast authorization and the remaining backend, database and security acceptance work.
 
 These worklists expand the [execution plan](../EXECUTION_PLAN.md) with current implementation evidence and pending checklists. The [pending tracker](../TASK_PENDING.md) supplies backlog IDs. Scope comes from the [product PRD](../../PRD/Bizly_Product_Requirements_Specification_v3.md), [architecture and E2E flow](../../PRD/Bizly_Architecture_and_E2E_Flow.md), and [security design](../../PRD/Bizly_Security_Design.md). Proposed controls and open product decisions keep that status.
 
@@ -34,7 +36,7 @@ Each guide records the current code, target flow, pending tasks, and acceptance 
 
 ## Review baseline
 
-The [current implementation plan](./IMPLEMENTATION_PLAN.md) records the latest code audit, delivery sequence, and acceptance gates. The layer worklists below retain their dated findings and PRD traceability. Use the current plan for task status where those findings predate it.
+The [E2E guide](../E2E_REVIEW.md) records the current audit and test results. The layer worklists and implementation plan retain their dated findings, delivery sequence and PRD traceability.
 
 ## PRD flow coverage
 

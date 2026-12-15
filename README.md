@@ -6,12 +6,9 @@ Bizly is a mobile-first, multi-tenant web app that lets independent vendors — 
 single street stall to a multi-location enterprise — take dine-in and take-away
 orders, manage inventory, and track sales analytics.
 
-**Payments are recorded, not processed.** There is no payment gateway, no online
-checkout, and no card/UPI/wallet handling. Staff record how an order was settled
-(e.g. cash) after the customer pays outside the platform.
+Staff record Cash, UPI, or Card after customers pay outside Bizly.
 
-Full product scope: [`proj_prd/Bizly_Product_Requirements_Specification.md`](proj_prd/Bizly_Product_Requirements_Specification.md)
-Implementation plan and current scope: [`proj_prd/Bizly_Implementation_Plan.md`](proj_prd/Bizly_Implementation_Plan.md)
+See the [end-to-end guide and verification](docs/E2E_REVIEW.md), [product requirements](PRD/Bizly_Product_Requirements_Specification_v3.md), and [module worklists](docs/modules/README.md).
 
 ## Roles
 
@@ -32,36 +29,16 @@ HS256, refresh-token rotation), bcryptjs.
 
 ## Getting started
 
-Two terminals.
-
-**Backend** (port 4000):
-```bash
-cd backend
-npm ci
-cp .env.example .env   # for a new checkout; fill in Postgres, JWT and bootstrap settings
-npm run db:setup
-npm run dev
-```
-
-The [backend database setup](backend/drizzle/README.md) describes the Supabase connection strings.
-
-**Frontend**:
-```bash
-cd frontend
-npm install
-npm run dev
-```
+Use Node 24 and install dependencies in each package with `npm ci`. The [E2E guide](docs/E2E_REVIEW.md#run-the-project) covers environment setup, the API, platform worker, frontend and verification.
 
 ## Layout
 
 ```
-backend/    Fastify API (auth, users, roles)
-frontend/   Vite + React web app
-proj_prd/   Product Requirements Specification, tech stack, implementation plan
+backend/    Fastify API, workers and database migrations
+frontend/   Vite and React web app
+PRD/        Product requirements, architecture and security design
+docs/       E2E guide, implementation plans and module worklists
 ```
-
-> **Node version.** Requires Node 20.19+ (Fastify 5 / Vite 8). Run `nvm use`
-> before `npm install` in both apps.
 
 > **Working name.** "Bizly" has not been cleared for trademark, domain, or app-store
 > availability. See OQ-01 in the PRD.

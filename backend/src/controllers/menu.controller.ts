@@ -2,6 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import RestController, { auditActor, isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
 import { menus } from "../../drizzle/schema.ts";
 import { menuPublications } from "../../drizzle/workflow-schema.ts";
+import { recordCatalogCreation } from "../db/catalog-notifications.ts";
 
 export default new RestController(menus, {
   resource: "menus",
@@ -21,7 +22,8 @@ export default new RestController(menus, {
       return { product_id: item.product_id, name: item.name.trim(), price_minor: item.price_minor ?? null, display_order: item.display_order ?? 0 };
     }) };
   },
-  async postSave(menu, _operation, { request, tx }) {
+  async postSave(menu, operation, { request, tx }) {
+    if (operation === "create") await recordCatalogCreation(tx, "menu", menu);
     if (menu.is_active && !menu.is_deleted && menu.is_published) return;
     await tx.update(menuPublications).set({ revoked_at: new Date(), updated_by: auditActor(request) })
       .where(and(eq(menuPublications.menu_id, menu.uuid), isNull(menuPublications.revoked_at)));

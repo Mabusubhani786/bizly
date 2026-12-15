@@ -1,6 +1,6 @@
 # Bizly module execution plan
 
-See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+See the [current E2E guide](./E2E_REVIEW.md) for the latest code review and verification. The execution sequence below is retained as a planning baseline.
 
 Baseline 2026-12-11, commit `c4f4c3f`. The [PRD](../PRD/Bizly_Product_Requirements_Specification_v3.md) defines M1–M16, the [flow review](./E2E_REVIEW.md) records observed behavior, and the [pending tracker](./TASK_PENDING.md) owns task checkboxes. Rows below assign work to frontend, backend, and database and give one shared completion gate.
 

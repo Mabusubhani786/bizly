@@ -14,7 +14,7 @@ import { and, eq } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
 import { images, ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
-import { categories, products, users } from "../../drizzle/schema.ts";
+import { categories, notifications, products, users } from "../../drizzle/schema.ts";
 import { cashSessions, locations } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
@@ -24,6 +24,7 @@ import { hashToken } from "../helper/token.helper.ts";
 import { storedVendorConnection } from "./vendor-credentials.ts";
 import { ensureVendorImageBucket, maxImageBytes } from "./vendor-storage.ts";
 import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
+import { deliverInboxNotifications, publishReceiptUpdates, queueDailyRefundReminders } from "./workflow-delivery.ts";
 
 const fixture = process.env.BIZLY_TEST_CLUSTER_URL;
 assert.ok(fixture && fixture === process.env.DATABASE_URL && new URL(fixture).hostname === "127.0.0.1");
@@ -433,6 +434,89 @@ try {
   await check(201, "POST", payments, renewal, admin.access_token);
   await check(201, "POST", "/categories", { name: "Renewed fixture" }, owner.access_token);
 
+  const day = 86400000;
+  const expiresAt = Date.parse(renewal.expires_at);
+  const weekBeforeExpiry = new Date(expiresAt - 7 * day);
+  await schedulePlatformJobs(parent.db, weekBeforeExpiry);
+  await schedulePlatformJobs(parent.db, weekBeforeExpiry);
+  for (const days of [7, 1]) {
+    const key = `expiry-${days}:${vendor.uuid}:${renewal.expires_at}`;
+    const [job] = await parent.db.select().from(platformJobs).where(eq(platformJobs.key, key));
+    assert.ok(job);
+    const dueAt = new Date(expiresAt - days * day);
+    assert.equal(job.run_after.getTime(), dueAt.getTime());
+    assert.equal(await processPlatformJob(worker, new Date(dueAt.getTime() - 1), [job.id]), false);
+    assert.equal(await processPlatformJob(worker, dueAt, [job.id]), true);
+    assert.equal(await processPlatformJob(worker, dueAt, [job.id]), false);
+  }
+  assert.equal(mail.filter(message => message.to === vendorInput.owner_email && message.text.includes("approaching expiry")).length, 2);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    await deliverInboxNotifications(trading, new Date());
+    assert.equal(await trading.$count(notifications, and(
+      eq(notifications.user_id, ownerRecord!.uuid), eq(notifications.type, "subscription_expiry"),
+    )), 2);
+  });
+
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["tenant.order.cancel"] }, owner.access_token);
+  const noticeProduct = await check(201, "POST", "/products", {
+    name: "Order notice fixture", price_minor: 1000, track_inventory: false,
+  }, owner.access_token);
+  const online = await check(201, "POST", "/orders", {
+    order_type: "take_away", location: { id: site.uuid, name: site.name },
+    items: [{ product_id: noticeProduct.uuid, name: noticeProduct.name, qty: 1, unit_price_minor: 1000 }],
+  }, staffSession.access_token);
+  const onlinePath = `/orders/${online.uuid}`;
+  for (let replay = 0; replay < 2; replay++) {
+    await check(200, "POST", onlinePath + "/confirm", { idempotency_key: "catalog-notice-confirm" }, staffSession.access_token);
+    await check(200, "POST", onlinePath + "/payments", { method: "Cash" }, staffSession.access_token);
+  }
+  await check(200, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
+  await check(409, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const now = new Date();
+    const tomorrow = new Date(now.getTime() + 86400000);
+    const events = new Set<string>();
+    await publishReceiptUpdates(trading, vendor.uuid, async event => {
+      assert.equal(event.resource, "orders");
+      assert.equal(event.topic, `vendor:${vendor.uuid}:location:${site.uuid}`);
+      events.add(event.event_id);
+    }, now);
+    assert.equal(events.size, 3);
+    assert.equal(await queueDailyRefundReminders(trading, now), 0);
+    await Promise.all([queueDailyRefundReminders(trading, tomorrow), queueDailyRefundReminders(trading, tomorrow)]);
+    assert.equal(await queueDailyRefundReminders(trading, tomorrow), 0);
+    await deliverInboxNotifications(trading, tomorrow);
+    const inbox = await trading.select().from(notifications).where(eq(notifications.user_id, ownerRecord!.uuid));
+    assert.deepEqual(inbox.filter(notice => notice.ref?.id === online.uuid).map(notice => notice.type).sort(),
+      ["refund_due", "refund_reminder", "staff_cancellation"]);
+  });
+  await check(200, "POST", onlinePath + "/refunds/cancellation/settle", {}, owner.access_token);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    assert.equal(await queueDailyRefundReminders(trading, new Date(Date.now() + 2 * 86400000)), 0);
+  });
+
+  const paidOrder = await check(201, "POST", "/orders", {
+    order_type: "take_away", currency_code: vendorInput.currency_code, currency_exponent: 2,
+    location: { id: site.uuid, name: site.name },
+    items: [{ product_id: noticeProduct.uuid, name: noticeProduct.name, qty: 1, unit_price_minor: 1000 }],
+  }, owner.access_token);
+  const paidPath = `/orders/${paidOrder.uuid}`;
+  await check(200, "POST", paidPath + "/confirm", { idempotency_key: "refund-return-confirm" }, owner.access_token);
+  await check(200, "POST", paidPath + "/payments", { method: "Card" }, owner.access_token);
+  await check(200, "POST", paidPath + "/complete", {}, owner.access_token);
+  const returned = await check(200, "POST", paidPath + "/returns", { items: [{ item_id: paidOrder.items[0].id, qty: 1 }] }, owner.access_token);
+  assert.equal(returned.refund_pending, true);
+  const nextDay = new Date(Date.now() + day);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    assert.equal(await queueDailyRefundReminders(trading, nextDay), 1);
+  });
+  await check(200, "POST", paidPath + `/refunds/${returned.returns[0].id}/settle`, {}, owner.access_token);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    await deliverInboxNotifications(trading, nextDay);
+    const inbox = await trading.select().from(notifications).where(eq(notifications.user_id, ownerRecord!.uuid));
+    assert.deepEqual(inbox.filter(notice => notice.ref?.id === paidOrder.uuid).map(notice => notice.type), ["refund_due"]);
+  });
+
   const grant = await check(200, "POST", "/vendor/device-grants", { device_uuid: deviceUuid }, owner.access_token);
   const lifecycle = `/platform/vendors/${vendor.uuid}/lifecycle`;
   await check(200, "POST", lifecycle, { action: "suspend", reason: "Fixture suspension" }, admin.access_token);
@@ -459,14 +543,22 @@ try {
   await check(200, "POST", lifecycle, { action: "restore", reason: "Fixture restore" }, admin.access_token);
   await check(200, "POST", "/auth/sign-in", ownerCredentials);
   const { user: adminUser } = await check(200, "GET", "/platform/auth/me", undefined, admin.access_token);
+  const deletedAt = Date.now() - 31 * day;
   await platformLifecycle(parent.db, adminUser.uuid,
-    vendor.uuid, "delete", "Expired fixture deletion", vendor.business_name, new Date(Date.now() - 31 * 86400000));
+    vendor.uuid, "delete", "Expired fixture deletion", vendor.business_name, new Date(deletedAt));
   await check(409, "POST", lifecycle, { action: "restore", reason: "too late" }, admin.access_token);
   const filesRoot = process.env.PLATFORM_VENDOR_FILES_ROOT!;
   const targetFiles = join(filesRoot, vendor.uuid);
   await mkdir(filesRoot);
   await writeFile(targetFiles, "Fixture obstacle");
   await schedulePlatformJobs(parent.db);
+  const deadline = new Date(deletedAt + 30 * day).toISOString();
+  const [warning] = await parent.db.select().from(platformJobs).where(eq(platformJobs.key, `purge-warning:${vendor.uuid}:${deadline}`));
+  assert.ok(warning);
+  assert.equal(warning.run_after.getTime(), deletedAt + 25 * day);
+  assert.equal(await processPlatformJob(worker, new Date(warning.run_after.getTime() - 1), [warning.id]), false);
+  assert.equal(await processPlatformJob(worker, warning.run_after, [warning.id]), true);
+  assert.equal(mail.filter(message => message.to === vendorInput.owner_email && message.text.includes("scheduled for permanent deletion")).length, 1);
   for (let count = 0; count < 20; count++) {
     if (!await processPlatformJob(worker)) break;
   }
@@ -486,7 +578,7 @@ try {
   await check(200, "POST", "/platform/auth/sign-out", undefined, admin.access_token);
   await check(401, "GET", "/platform/overview", undefined, admin.access_token);
   assert.equal(await parent.db.$count(plans, and(eq(plans.code, "fixture"), eq(plans.is_active, true))), 1);
-  console.log("Verified platform API, SMTP retry, activation, billing, device holds, restore and purge.");
+  console.log("Verified platform API, SMTP retry, activation, billing, connected order events, refund and expiry notices, device holds, restore and purge.");
   if (browser) await runBrowser();
 } finally {
   transport.close();

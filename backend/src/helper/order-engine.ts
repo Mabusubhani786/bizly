@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { auditEvents, business, counters, orders, products, stockLedger, users, type NamedRef, type PaymentMethod } from "../../drizzle/schema.ts";
-import { receiptOrders, reversals } from "../../drizzle/workflow-schema.ts";
+import { locations, realtimeOutbox, receiptOrders, reversals } from "../../drizzle/workflow-schema.ts";
+import { queueTradingNotice } from "../db/workflow-delivery.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
 
@@ -98,6 +99,12 @@ async function applyMovement(
 async function saveOrder(tx: Transaction, orderId: number, actor: NamedRef, changes: Partial<typeof orders.$inferInsert>) {
   const [updated] = await tx.update(orders).set({ ...changes, updated_by: String(actor.id) })
     .where(eq(orders.id, orderId)).returning();
+  const locationId = updated?.location.id;
+  if (updated && isUuid(locationId)) {
+    // Older orders can have location snapshots without a corresponding location row.
+    const [location] = await tx.select({ uuid: locations.uuid }).from(locations).where(eq(locations.uuid, locationId));
+    if (location) await tx.insert(realtimeOutbox).values({ order_id: updated.uuid, location_id: location.uuid, created_by: String(actor.id) });
+  }
   return updated!;
 }
 
@@ -170,6 +177,12 @@ export async function cancelOrder({
     }
 
     const amount = amountReceived(order);
+    const reference = { kind: "order", id: order.uuid };
+    if (isUuid(actor.id)) {
+      const [account] = await tx.select({ role: users.role_code }).from(users).where(eq(users.uuid, actor.id));
+      if (account?.role === "VENDOR_STAFF") await queueTradingNotice(tx, "staff_cancellation", order.uuid, reference);
+    }
+    if (amount > 0) await queueTradingNotice(tx, "refund_due", `${order.uuid}:cancellation`, reference);
     return saveOrder(tx, order.id, actor, {
       status: "cancelled",
       cancellation: {
@@ -284,10 +297,12 @@ export async function returnOrderItems({
     }
 
     const amount = returned.reduce((sum, item) => sum + item.refund_minor, 0);
+    const returnId = randomUUID();
+    if (amount > 0) await queueTradingNotice(tx, "refund_due", returnId, { kind: "order", id: order.uuid });
     return saveOrder(tx, order.id, actor, {
       items: order.items,
       returns: [...order.returns, {
-        id: randomUUID(), at: new Date().toISOString(), by: actor,
+        id: returnId, at: new Date().toISOString(), by: actor,
         ...(reasonNote ? { reason_note: reasonNote } : {}), items: returned, refund_minor: amount,
       }],
       status: order.items.every((line) => line.returned_qty === line.qty) ? "fully_returned" : "partially_returned",

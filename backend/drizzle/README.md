@@ -152,9 +152,9 @@ From `backend/`, run `npm run test:platform` against a disposable loopback Postg
 
 From `backend/`, run `npm run test:db:workflows` with local PostgreSQL binaries installed. Set `PG_BIN` to their directory if `pg_config --bindir` does not find them. Set `BIZLY_TEST_PORT` if 41092 is occupied. The command initializes a fresh loopback cluster, provisions two vendors, checks isolation and exercises the PRD database workflows. It stops the cluster and prints its temporary directory for inspection. It uses the scratch connection for migrations and fixture writes.
 
-The database entry points resolve the vendor from the parent registry and validate the actual database and login. The caller supplies its secret resolver. Device receipt intake and business application are separate durable operations. The existing HTTP routes and browser checkout still require integration.
+The database entry points resolve the vendor from the parent registry and validate the actual database and login. Device receipt intake and business application are separate durable operations. See the [E2E guide](../../docs/E2E_REVIEW.md) for coverage of connected checkout, device sync and the remaining browser acceptance checks.
 
-The [schema reference](../../SCHEMA.md) lists the application tables. The existing API binds to one trading database per process. Parent migrations are generated with `npm run db:parent:generate` and are separate from the trading migrations. Legacy data requires a separate import and reconciliation before switching a live deployment.
+The [schema reference](../../SCHEMA.md) lists the application tables. In registry mode, each vendor session resolves its own trading database. Parent migrations are generated with `npm run db:parent:generate` and are separate from the trading migrations. Legacy data requires a separate import and reconciliation before switching a live deployment.
 
 ## Drop or clear Bizly databases
 

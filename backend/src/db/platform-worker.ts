@@ -23,7 +23,7 @@ import { refreshDeviceSnapshots } from "./device-setup.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { eraseVendorImages } from "./vendor-images.ts";
 import { acknowledgeVendorProfile, pendingVendorProfile, publishVendorProfile, publishVendorSites } from "./vendor-profile.ts";
-import { deliverAccountLinks, deliverInboxNotifications, publishReceiptUpdates, supabaseReceiptBroadcast, type ReceiptBroadcast } from "./workflow-delivery.ts";
+import { deliverAccountLinks, deliverInboxNotifications, publishReceiptUpdates, queueDailyRefundReminders, queueTradingNotice, supabaseReceiptBroadcast, type ReceiptBroadcast } from "./workflow-delivery.ts";
 
 const day = 86400000;
 type Job = typeof platformJobs.$inferSelect;
@@ -190,6 +190,11 @@ async function executeJob(worker: Worker, job: Job, now: Date) {
   if (!notice || !noticeText[notice]) throw new DatabaseSetupError("Unknown notice.");
   if (notice === "purge_warning" && (vendor.status !== "pending_deletion" || vendor.purge_after?.toISOString() !== job.payload.expiresAt)) return;
   if (notice === "expiry" && (vendor.status !== "active" || vendor.plan_expires_at?.toISOString() !== job.payload.expiresAt)) return;
+  if (notice === "expiry") {
+    const credentials = storedVendorConnection(worker.db, worker.connections);
+    await withVendorDatabase(worker.db, vendor.uuid, credentials, trading => trading.transaction(tx =>
+      queueTradingNotice(tx, "subscription_expiry", job.uuid, { kind: "subscription", id: vendor.uuid })));
+  }
   await worker.sendMail({ to: owner.email, subject: "Bizly account update",
     text: noticeText[notice] + (job.payload.expiresAt ? "\n" + job.payload.expiresAt : ""),
     messageId: `<bizly-platform-${job.uuid}@bizly.local>` });
@@ -240,6 +245,7 @@ async function sampleTrading(worker: Worker, now: Date) {
       if (token) await acknowledgeVendorProfile(trading, token);
       if (vendor.status === "active") {
         await refreshDeviceSnapshots(trading);
+        await queueDailyRefundReminders(trading, now);
         await deliverInboxNotifications(trading, now);
         await deliverAccountLinks(trading, now, worker.frontendOrigin, worker.sendMail);
         if (worker.broadcast) await publishReceiptUpdates(trading, uuid, worker.broadcast, now);

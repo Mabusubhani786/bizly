@@ -1,5 +1,5 @@
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
-import { notifications, users } from "../../drizzle/schema.ts";
+import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { notifications, orders, users } from "../../drizzle/schema.ts";
 import { notificationOutbox, realtimeOutbox } from "../../drizzle/workflow-schema.ts";
 import type { TradingDb, TradingTransaction } from "./workflow-connections.ts";
 import { decryptVendorPassword, vendorCredentialKey } from "./vendor-credentials.ts";
@@ -9,6 +9,8 @@ const tradeNotices = {
   stock_shortage: "A location has a stock shortage to reconcile.",
   staff_cancellation: "A staff member cancelled an order.",
   refund_due: "An order needs a manual refund.",
+  refund_reminder: "An order still needs a manual refund.",
+  subscription_expiry: "Your Bizly subscription is approaching expiry.",
 } as const;
 
 export async function queueTradingNotice(tx: TradingTransaction, kind: keyof typeof tradeNotices, eventId: string,
@@ -19,6 +21,54 @@ export async function queueTradingNotice(tx: TradingTransaction, kind: keyof typ
   if (recipients.size) await tx.insert(notificationOutbox).values([...recipients].map(recipient_id => ({
     recipient_id, event_key: kind + ":" + eventId, channel: "in_app" as const, payload: { kind, reference },
   }))).onConflictDoNothing();
+}
+
+export async function queueDailyRefundReminders(db: TradingDb, now: Date) {
+  const result = await db.execute(sql`
+    insert into public.notification_outbox (recipient_id, event_key, channel, payload, deliver_after)
+    select owner.uuid, due.event_key, 'in_app',
+      jsonb_build_object('kind', 'refund_reminder', 'reference', jsonb_build_object('kind', 'order', 'id', due.uuid)),
+      ${now.toISOString()}::timestamptz
+    from (
+      select sale.uuid, 'refund_reminder:' || sale.uuid || ':' || local_day.today as event_key
+      from public."order" as sale
+      cross join (
+        select coalesce(zone.name, 'UTC') as timezone
+        from public.business as profile
+        left join pg_catalog.pg_timezone_names as zone on zone.name = profile.timezone
+        where profile.business_key = 'business'
+      ) as profile
+      cross join lateral (
+        select (${now.toISOString()}::timestamptz at time zone profile.timezone)::date as today
+      ) as local_day
+      where sale.refund_pending and (
+        (sale.cancellation->>'refund_due_minor')::bigint > 0
+          and sale.cancellation->>'refund_settled_at' is null
+          and ((sale.cancellation->>'at')::timestamptz at time zone profile.timezone)::date < local_day.today
+        or exists (
+          select 1 from jsonb_array_elements(sale.returns) as refund
+          where (refund->>'refund_minor')::bigint > 0 and refund->>'refund_settled_at' is null
+            and ((refund->>'at')::timestamptz at time zone profile.timezone)::date < local_day.today
+        )
+        or exists (
+          select 1 from public.order_reversal as reversal
+          where reversal.order_id = sale.uuid and reversal.refund_due_minor > 0 and reversal.refund_settled_at is null
+            and (reversal.created_time at time zone profile.timezone)::date < local_day.today
+        )
+      )
+    ) as due
+    cross join public."user" as owner
+    where owner.role_code = 'VENDOR_OWNER' and owner.status = 'active'
+      and not exists (
+        select 1 from public.notification_outbox as queued
+        where queued.event_key = due.event_key and queued.recipient_id = owner.uuid and queued.channel = 'in_app'
+      )
+    order by due.uuid, owner.uuid
+    limit 100
+    on conflict (event_key, recipient_id, channel) do nothing
+    returning id
+  `);
+  return result.length;
 }
 
 export async function deliverInboxNotifications(db: TradingDb, now: Date) {
@@ -40,6 +90,12 @@ export async function deliverInboxNotifications(db: TradingDb, now: Date) {
           .where(eq(notificationOutbox.id, item.id));
         continue;
       }
+      if (notice.type === "refund_reminder" && !await tx.$count(orders, and(
+        eq(orders.uuid, notice.ref.id), eq(orders.refund_pending, true),
+      ))) {
+        await tx.update(notificationOutbox).set({ delivered_at: now }).where(eq(notificationOutbox.id, item.id));
+        continue;
+      }
       const [recipient] = await tx.select({ uuid: users.uuid }).from(users)
         .where(and(eq(users.uuid, item.recipient_id), eq(users.status, "active")));
       if (!recipient) {
@@ -55,7 +111,7 @@ export async function deliverInboxNotifications(db: TradingDb, now: Date) {
   });
 }
 
-export type ReceiptBroadcast = (event: { event_id: string; topic: string; resource: "receipts"; version: 1 }) => Promise<void>;
+export type ReceiptBroadcast = (event: { event_id: string; topic: string; resource: "receipts" | "orders"; version: 1 }) => Promise<void>;
 
 export async function deliverAccountLinks(db: TradingDb, now: Date, origin: string,
   send: (mail: { to: string; subject: string; text: string; messageId: string }) => Promise<void>) {
@@ -117,7 +173,8 @@ export async function publishReceiptUpdates(db: TradingDb, vendorUuid: string, p
     const attempt = row.attempts + 1;
     const lease = and(eq(realtimeOutbox.id, row.id), eq(realtimeOutbox.attempts, attempt), isNull(realtimeOutbox.published_at));
     try {
-      await publish({ event_id: row.uuid, topic: `vendor:${vendorUuid}:location:${row.location_id}`, resource: "receipts", version: 1 });
+      await publish({ event_id: row.uuid, topic: `vendor:${vendorUuid}:location:${row.location_id}`,
+        resource: row.order_id ? "orders" : "receipts", version: 1 });
     } catch {
       const retryAt = new Date(now.getTime() + Math.min(3600000, 2000 * 2 ** attempt));
       await db.update(realtimeOutbox).set(attempt >= 8 ? { failed_at: new Date() } : { available_at: retryAt }).where(lease);

@@ -1,6 +1,6 @@
 # Bizly Task Tracker: Pending Flow
 
-See the [current implementation plan](./modules/IMPLEMENTATION_PLAN.md) for the latest code baseline, pending APIs, and workflow acceptance checks.
+See the [current E2E guide](./E2E_REVIEW.md) for remaining acceptance by flow. The audit and score below remain the 11 December baseline.
 
 > Audit date: 2026-12-11 · `c4f4c3f`
 > Sources: `PRD/Bizly_Product_Requirements_Specification_v3.md`, `PRD/Bizly_Architecture_and_E2E_Flow.md`, `backend/src`, `frontend/src`.
@@ -285,17 +285,17 @@ Status marks: ⬜ not started, 🟡 in progress.
   - [ ] Test: a discount override and a price change each produce exactly one event with before/after.
 - **Done when:** AC-31 passes and the audit trail covers every event listed in F-20.
 
-#### FOUND-03 ⬜ Notification engine (in-app + email)
+#### FOUND-03 🟡 Notification engine (in-app + email)
 
 - **Refs:** F-19, FR-056; PRD §16; AC-30
 - **Depends on:** FOUND-01
-- **Why:** Notifications have a read API only.
 - **Scope:**
-  - [ ] Event producers: low stock, out of stock, order cancelled by staff, refund due, plan expiry, account status, purge warning, platform alerts, waiting/failed records, stock shortage/refund conflict.
-  - [ ] In-app delivery with per-recipient read state.
+  - [x] Connected staff cancellation and manual refund notices, expiry notices and purge warnings.
+  - [ ] Verify the full PRD recipient matrix and finish platform alerts and waiting/failed record notices.
+  - [x] In-app delivery with per-recipient read state.
   - [ ] Email adapter with retry ×3 and manual resend; a failed email never blocks the business action.
   - [ ] Once-per-crossing rule for low stock.
-  - [ ] Daily reminder for unresolved refund-due.
+  - [x] Daily reminders for unresolved manual refunds, deduplicated by Owner, order and vendor-local day.
 - **Done when:** confirming an order that crosses a threshold creates exactly one low-stock notification for the Owner, and a failed email is retried without losing the order.
 
 #### FOUND-04 ⬜ Complete authentication lifecycle

@@ -247,9 +247,10 @@ export const notificationOutbox = pgTable("notification_outbox", {
 
 export const realtimeOutbox = pgTable("realtime_outbox", {
   id: recordId(),
-  receipt_id: uuid().notNull().references(() => syncReceipts.uuid),
+  receipt_id: uuid().references(() => syncReceipts.uuid),
+  order_id: uuid().references(() => orders.uuid),
   location_id: uuid().notNull().references(() => locations.uuid),
-  status: receiptStatus().notNull(),
+  status: receiptStatus(),
   published_at: time(),
   ...auditFields(),
   attempts: integer().default(0).notNull(),
@@ -259,6 +260,8 @@ export const realtimeOutbox = pgTable("realtime_outbox", {
   uniqueIndex("realtime_outbox_receipt_status_key").on(t.receipt_id, t.status),
   index("realtime_outbox_pending_idx").on(t.available_at, t.id).where(sql`${t.published_at} is null and ${t.failed_at} is null`),
   check("realtime_outbox_delivery_check", sql`${t.attempts} >= 0 and (${t.published_at} is null or ${t.failed_at} is null)`),
+  check("realtime_outbox_source_check", sql`(${t.receipt_id} is not null and ${t.status} is not null and ${t.order_id} is null) or
+    (${t.receipt_id} is null and ${t.status} is null and ${t.order_id} is not null)`),
 ]).enableRLS();
 
 export const importBatches = pgTable("import_batch", {

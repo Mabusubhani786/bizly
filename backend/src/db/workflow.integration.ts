@@ -266,6 +266,21 @@ try {
     assert.equal(menu.statusCode, 201, menu.body);
     const [menuRow] = menu.json().data;
     const menuPath = `/api/v1/menus/${menuRow.uuid}`;
+    assert.equal((await api.inject({ method: "PATCH", url: menuPath, headers,
+      payload: { description: "Edited fixture" } })).statusCode, 200);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/products", headers,
+      payload: { name: "Rejected fixture", price_minor: 450, categories: "invalid" } })).statusCode, 400);
+    const inbox = await api.inject({ url: "/api/v1/notifications", headers });
+    assert.equal(inbox.statusCode, 200, inbox.body);
+    const catalogNotices = (inbox.json().data as Array<typeof notifications.$inferSelect>)
+      .filter(notice => notice.type === "menu_created" || notice.type === "product_created");
+    assert.deepEqual(catalogNotices.sort((a, b) => a.type.localeCompare(b.type))
+      .map(({ text, ref, created_by, read_at }) => ({ text, ref, created_by, read_at })), [
+      { text: "You created menu “Public fixture”.", ref: { kind: "menu", id: menuRow.uuid }, created_by: owner.uuid, read_at: null },
+      { text: "You created product “Public menu fixture”.", ref: { kind: "product", id: menuProduct.uuid }, created_by: owner.uuid, read_at: null },
+    ]);
+    assert.equal((await api.inject({ url: `/api/v1/notifications/${catalogNotices[0]!.uuid}`,
+      headers: { authorization: `Bearer ${bravoSession.access_token}` } })).statusCode, 404);
     const publication = await api.inject({ method: "POST", url: menuPath + "/publish", headers });
     assert.equal(publication.statusCode, 200, publication.body);
     const [publicLink] = publication.json().data;
@@ -594,6 +609,28 @@ try {
       .from(realtimeOutbox).innerJoin(syncReceipts, eq(syncReceipts.uuid, realtimeOutbox.receipt_id))
       .where(eq(syncReceipts.reference, offlineSale.reference)).orderBy(realtimeOutbox.id);
     assert.deepEqual(liveUpdates, [{ status: "received", location: location.uuid }, { status: "applied", location: location.uuid }]);
+    const [source] = await tenant.select().from(syncReceipts).where(eq(syncReceipts.reference, offlineSale.reference));
+    assert.ok(source);
+    await tenant.update(syncReceipts).set({ status: source.status }).where(eq(syncReceipts.uuid, source.uuid));
+    await tenant.insert(realtimeOutbox).values({ receipt_id: source.uuid, location_id: source.location_id, status: source.status })
+      .onConflictDoNothing();
+    assert.equal(await tenant.$count(realtimeOutbox, eq(realtimeOutbox.receipt_id, source.uuid)), 2);
+
+    const probe = randomUUID();
+    const rollback = new Error("Rollback receipt trigger fixture");
+    await assert.rejects(tenant.transaction(async tx => {
+      await tx.insert(syncReceipts).values({
+        uuid: probe, reference: `rollback-${probe}`, device_id: source.device_id, user_id: source.user_id,
+        location_id: source.location_id, sequence: 100000, kind: source.kind, payload: source.payload,
+        content_hash: source.content_hash, occurred_at: source.occurred_at, status: "received",
+      });
+      const [queued] = await tx.select().from(realtimeOutbox).where(eq(realtimeOutbox.receipt_id, probe));
+      assert.equal(queued?.status, "received");
+      assert.equal(queued?.created_by, source.user_id);
+      throw rollback;
+    }), error => error === rollback);
+    assert.equal(await tenant.$count(syncReceipts, eq(syncReceipts.uuid, probe)), 0);
+    assert.equal(await tenant.$count(realtimeOutbox, eq(realtimeOutbox.receipt_id, probe)), 0);
     const deliveryTime = new Date();
     const publishedIds = new Set<string>();
     await Promise.all([1, 2].map(() => publishReceiptUpdates(tenant, vendor.uuid, async event => {

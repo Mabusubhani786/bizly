@@ -155,6 +155,24 @@ CREATE TYPE public.user_status AS ENUM (
 
 
 --
+-- Name: bizly_enqueue_receipt_realtime(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bizly_enqueue_receipt_realtime() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  INSERT INTO public.realtime_outbox (receipt_id, location_id, status, created_by)
+  VALUES (NEW.uuid, NEW.location_id, NEW.status, NEW.user_id::text)
+  ON CONFLICT (receipt_id, status) DO NOTHING;
+
+  RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: bizly_set_updated_time(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -946,9 +964,10 @@ CREATE TABLE public.payment_record (
 
 CREATE TABLE public.realtime_outbox (
     id integer NOT NULL,
-    receipt_id uuid NOT NULL,
+    receipt_id uuid,
+    order_id uuid,
     location_id uuid NOT NULL,
-    status public.sync_receipt_status NOT NULL,
+    status public.sync_receipt_status,
     published_at timestamp with time zone,
     created_time timestamp with time zone DEFAULT now() NOT NULL,
     updated_time timestamp with time zone DEFAULT now() NOT NULL,
@@ -959,9 +978,11 @@ CREATE TABLE public.realtime_outbox (
     available_at timestamp with time zone DEFAULT now() NOT NULL,
     failed_at timestamp with time zone,
     CONSTRAINT realtime_outbox_delivery_check CHECK (((attempts >= 0) AND ((published_at IS NULL) OR (failed_at IS NULL)))),
+    CONSTRAINT realtime_outbox_source_check CHECK ((((receipt_id IS NOT NULL) AND (status IS NOT NULL) AND (order_id IS NULL)) OR ((receipt_id IS NULL) AND (status IS NULL) AND (order_id IS NOT NULL)))),
     CONSTRAINT realtime_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT realtime_outbox_uuid_unique UNIQUE (uuid),
     CONSTRAINT realtime_outbox_location_id_location_uuid_fk FOREIGN KEY (location_id) REFERENCES public.location(uuid),
+    CONSTRAINT realtime_outbox_order_id_order_uuid_fk FOREIGN KEY (order_id) REFERENCES public."order"(uuid),
     CONSTRAINT realtime_outbox_receipt_id_sync_receipt_uuid_fk FOREIGN KEY (receipt_id) REFERENCES public.sync_receipt(uuid)
 );
 
@@ -2229,6 +2250,20 @@ CREATE TRIGGER bizly_updated_time BEFORE UPDATE ON public.product FOR EACH ROW E
 --
 
 CREATE TRIGGER bizly_updated_time BEFORE UPDATE ON public.stock_ledger FOR EACH ROW EXECUTE FUNCTION public.bizly_set_updated_time();
+
+
+--
+-- Name: sync_receipt bizly_receipt_realtime_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER bizly_receipt_realtime_insert AFTER INSERT ON public.sync_receipt FOR EACH ROW EXECUTE FUNCTION public.bizly_enqueue_receipt_realtime();
+
+
+--
+-- Name: sync_receipt bizly_receipt_realtime_status; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER bizly_receipt_realtime_status AFTER UPDATE OF status ON public.sync_receipt FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.bizly_enqueue_receipt_realtime();
 
 
 --

@@ -14,12 +14,12 @@ The database workflow suite uses two vendors on a disposable PostgreSQL cluster.
 | Reports and reversals | Current REST analytics attribute returns to the return date for both order formats and exclude cancelled sales. Owners can review exceptions and record a manual refund settlement. Reports expose freshness, order-type counts, and devices with records awaiting application. | Remaining report dimensions, historical projection rebuild, and settlement UI for device reversals. |
 | Receipt and menu access | Vendor-scoped bill lookup, revocable public-menu links, and QR pages. Publications snapshot currency and bills use the browser print dialog for PDF. | Verify browser scanning before and after receipt sync. |
 | Cash and inventory | Role/location-scoped cash review and stock balance reads. Cash opening, movements and blind close use the prepared browser queue. | Offline POS cash sale/refund integration, historical opening-balance reconciliation, and online stock journal cutover. |
-| Delivery | The platform worker delivers stock and device reversal notices to the inbox and sends account links by email. Private, location-scoped Supabase receipt publication and browser refetch are available behind configuration. The publisher uses the platform worker’s one-minute delivery cycle. | Live hosted verification, parent and catalog Realtime, and the remaining notification sources. |
+| Delivery | The platform worker delivers stock, reversal, refund reminder and expiry notices to the inbox and sends account links, expiry notices and purge warnings by email. Private, location-scoped Supabase receipt and order invalidations are available behind configuration. | Live hosted verification, parent and catalog Realtime, and the remaining notification sources. |
 | Catalog and inventory import | Owner uploads CSV or XLSX in Import history. File and header validation run before writes. Valid rows commit together and failing rows produce individual report entries. Inventory counts are journaled at a selected or default site. | Browser acceptance and broader import reporting. Upload a corrected file to retry failing rows. |
 
-### Enable receipt Realtime
+### Enable receipt and order Realtime
 
-1. Apply tenant migration `0011_receipt_delivery_leases` using the existing vendor upgrade flow. It adds durable claim and retry fields to `realtime_outbox`.
+1. Apply tenant migrations through `0015_online_order_realtime` using the existing vendor upgrade flow before deploying the API and worker. Migration `0014` queues receipt inserts and status changes through triggers. Migration `0015` lets the connected order transaction queue location-scoped invalidations. [Rollout order](REALTIME_PLAN.md#rollout-order)
 2. Disable public channel access in the dedicated Supabase Realtime project. Apply the [read-only Broadcast policy](../../backend/supabase/realtime.sql). Import a P-256 JWT signing key and set its private JWK, including its `kid`, in `SUPABASE_REALTIME_SIGNING_JWK`.
 3. Configure `SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_PUBLISHABLE_KEY`, and the worker-only `SUPABASE_REALTIME_SECRET_KEY`. Enable `VITE_RECEIPT_REALTIME=1` for workspace subscriptions. [Backend settings](../../backend/.env.example) · [Frontend settings](../../frontend/.env.example)
 4. Verify two clients with the same assigned location refetch after a receipt commits. Verify a different vendor or unassigned location receives no events. Events contain only a stable event ID and invalidation metadata. REST still checks live access and returns authoritative data. [Supabase Broadcast](https://supabase.com/docs/guides/realtime/broadcast) · [Realtime authorization](https://supabase.com/docs/guides/realtime/authorization)
@@ -178,7 +178,8 @@ F-21 leaves multi-currency reporting and AI forecasting unconfirmed. Keep existi
 **Implemented to date** — Tenant notifications retain per-recipient read state. Stock transactions enqueue low-stock, out-of-stock and shortage notifications. Device reversals enqueue staff-cancellation and refund-due notices. The outbox stores attempts, the next delivery time, a terminal failure timestamp and a short error code for the SMTP worker.
 
 - [x] Deliver account emails with retries and materialize stock and reversal events in the recipient inbox.
-- [ ] Add retention, daily refund reminders, the remaining notification sources, and equivalent notices from legacy order paths.
+- [x] Queue connected staff cancellation and refund-due notices. Run daily reminders for unresolved manual refunds, plus subscription expiry and pre-purge warnings.
+- [ ] Add retention and the remaining notification sources. Verify scheduler and notice delivery on the hosted deployment.
 
 **Traceability** — `J-1`, `J-3`, `J-4`, `J-7`, `W-04`, `E2E-5`, `E2E-1`, `E2E-7`. **Backlog** — `FOUND-03`. **PRD checks** — F-19 · AC-30, PRD §16.
 
