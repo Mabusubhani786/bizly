@@ -111,15 +111,8 @@ const postAuth = <T>(path: string, body: unknown) =>
 /**
  * In-flight `getUserById` calls, keyed by id.
  *
- * React 19 StrictMode (main.tsx) mounts, unmounts and remounts every component in
- * development, so the sidebar's effect fires twice and issued two identical
- * requests. The cleanup only stops the first *result* being applied — it does not
- * abort the request already on the wire. Keying the promise collapses both callers
- * onto one.
- *
- * Deleted as soon as it settles, so this dedupes only genuinely concurrent calls:
- * a later mount refetches and picks up an edited user rather than serving a stale
- * record for the life of the tab.
+ * Concurrent lookups share a promise. It is removed as soon as it settles so
+ * later calls can read the latest user record.
  */
 const userInFlight = new Map<string, Promise<User>>()
 

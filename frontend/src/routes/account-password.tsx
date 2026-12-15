@@ -75,8 +75,7 @@ function AccountPassword() {
         </>}
         <Button type="submit" disabled={busy}>{request ? "Send reset link" : "Save password"}</Button>
       </form>}
-      {workspace.trim() ? <Link to="/$customer_code/sign-in" params={{ customer_code: workspace.trim() }} className="underline">Sign in</Link>
-        : <Link to="/sign-in" className="underline">Sign in</Link>}
+      {workspace.trim() && <Link to="/$customer_code/sign-in" params={{ customer_code: workspace.trim() }} className="underline">Sign in</Link>}
     </CardContent></Card>
   </main>
 }

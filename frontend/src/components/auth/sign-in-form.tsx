@@ -13,7 +13,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
 
-export function SignInForm({ authenticate }: { authenticate: (identifier: string, password: string) => Promise<void> }) {
+export function SignInForm({ authenticate, identifierPlaceholder = "bizly" }: {
+  authenticate: (identifier: string, password: string) => Promise<void>
+  identifierPlaceholder?: string
+}) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
@@ -60,7 +63,7 @@ export function SignInForm({ authenticate }: { authenticate: (identifier: string
             required
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
-            placeholder="bizly"
+            placeholder={identifierPlaceholder}
             disabled={pending}
           />
         </Field>

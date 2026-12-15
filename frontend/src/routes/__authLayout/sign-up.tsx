@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -73,13 +73,7 @@ function RouteComponent() {
       </form>
 
       <p className="text-center text-sm text-muted-foreground">
-        Already have an account?{" "}
-        <Link
-          to="/sign-in"
-          className="underline underline-offset-4 hover:text-primary"
-        >
-          Sign in
-        </Link>
+        Already have an account? Open the sign-in link provided by your vendor.
       </p>
     </div>
   )

@@ -40,6 +40,24 @@ test("platform admin provisions a vendor and its owner activates the account", a
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXx0AAAAASUVORK5CYII=", "base64"),
   }
 
+  await page.goto(frontend + "/sign-in")
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible()
+  await expect(page.getByText(/customer code is missing/i)).toBeVisible()
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0)
+  if (captureDir) await page.screenshot({ path: join(captureDir, "sign-in-missing-code.png"), animations: "disabled" })
+
+  await page.goto(frontend + "/no_such_vendor29/sign-in")
+  await expect(page.getByRole("alert")).toContainText("This customer code is unavailable.")
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0)
+  if (captureDir) await page.screenshot({ path: join(captureDir, "sign-in-invalid-code.png"), animations: "disabled" })
+
+  const verifyUrl = "**/api/v1/auth/verify-customer-code"
+  await page.route(verifyUrl, route => route.fulfill({ status: 409, json: { message: "Activation required" } }))
+  await page.goto(frontend + "/pending_vendor1/sign-in")
+  await expect(page.getByRole("alert")).toContainText("Ask the vendor owner to activate this workspace")
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0)
+  await page.unroute(verifyUrl)
+
   await page.goto(frontend + "/platform")
   await page.getByLabel("Email or username").fill(process.env.SUPER_ADMIN_EMAIL!)
   await page.getByLabel("Password", { exact: true }).fill(process.env.SUPER_ADMIN_PASSWORD!)
@@ -156,7 +174,24 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByRole("button", { name: "Activate account" }).click()
     const vendorLink = ownerPage.getByRole("link", { name: "Sign in to your workspace" })
     const vendorSignIn = new URL((await vendorLink.getAttribute("href"))!, frontend).href
+    const verifyCodeUrl = "**/api/v1/auth/verify-customer-code"
+    await ownerPage.route(verifyCodeUrl, route => route.fulfill({ status: 503, json: { message: "Unavailable" } }))
     await vendorLink.click()
+    await expect(ownerPage.getByRole("alert")).toContainText("verification is temporarily unavailable")
+    await expect(ownerPage.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0)
+    await ownerPage.unroute(verifyCodeUrl)
+    await ownerPage.getByRole("button", { name: "Try again" }).click()
+    await expect(ownerPage.getByRole("heading", { name: "Vendor sign-in", exact: true })).toBeVisible()
+    await expect(ownerPage.getByRole("link", { name: "Use a different customer code" })).toHaveCount(0)
+    if (captureDir) {
+      const viewport = ownerPage.viewportSize()!
+      await ownerPage.setViewportSize({ width: 1586, height: 992 })
+      await ownerPage.screenshot({ path: join(captureDir, "vendor-sign-in-desktop.png"), animations: "disabled" })
+      await ownerPage.setViewportSize({ width: 390, height: 844 })
+      expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      await ownerPage.screenshot({ path: join(captureDir, "vendor-sign-in-mobile.png"), animations: "disabled" })
+      await ownerPage.setViewportSize(viewport)
+    }
     await ownerPage.getByLabel("Email or username").fill(email)
     await ownerPage.getByLabel("Password", { exact: true }).fill(password)
     await ownerPage.getByRole("button", { name: "Sign in", exact: true }).click()
