@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { business, categories, notifications, products, orders, users } from "../../drizzle/schema.ts";
+import { business, categories, notifications, pricingRules, products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -423,18 +423,19 @@ try {
     }
   });
 
-  const { location, product, staff } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+  const { location, product, staff, rule } = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
     await assertPhysicalLayout(tenant, tradingSchema);
     const [location] = await tenant.select().from(locations).where(eq(locations.is_default, true));
     assert.ok(location);
     const [product] = await tenant.insert(products).values({ name: "Coffee", price_minor: 100, track_inventory: true })
       .returning();
+    const [rule] = await tenant.insert(pricingRules).values({ kind: "tax", name: "Fixture tax", value_type: "fixed", value: 10 }).returning();
     const [staff] = await tenant.insert(users).values({
       name: "Cashier", email: "staff@example.test", role_code: "VENDOR_STAFF", status: "active",
       locations: [{ id: location.uuid, name: location.name }],
     }).returning();
-    assert.ok(product && staff);
-    return { location, product, staff };
+    assert.ok(product && staff && rule);
+    return { location, product, staff, rule };
   });
 
   const [a, b] = await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
@@ -486,7 +487,10 @@ try {
   await upload(ownerTill, event("opening-stock", 1, 1, "stock_count", { productUuid: product.uuid, counted: 10, reason: "Opening" }));
   const ownerSale = sale("TILL-A-1", 7);
   const staffSale = sale("TILL-B-1", 7);
-  const offlineSale = event("sale-b", 1, 3, "sale", staffSale);
+  const offlineSale = event("sale-b", 1, 3, "sale", { ...staffSale, rules: [
+    { uuid: rule.uuid, name: rule.name, version: rule.version, kind: rule.kind, valueType: rule.value_type,
+      inclusive: rule.is_inclusive, value: 0, amountMinor: 0 },
+  ] });
   assert.equal(await findVendorReceipt(db, vendor.uuid, credentials, staff.uuid, staffSale.orderUuid), undefined);
   await upload(staffTill, offlineSale);
   assert.equal((await findVendorReceipt(db, vendor.uuid, credentials, staff.uuid, staffSale.orderUuid))?.number, staffSale.number);
@@ -495,6 +499,14 @@ try {
   await upload(ownerTill, event("sale-a", 2, 2, "sale", ownerSale));
   assert.equal(await stock(), -4);
   assert.deepEqual(await receive(staffTill, offlineSale), { reference: "sale-b", status: "applied", duplicate: true });
+  await withVendorDatabase(db, vendor.uuid, credentials, async (tenant) => {
+    const [storedSale] = await tenant.select().from(syncReceipts).where(eq(syncReceipts.reference, offlineSale.reference));
+    assert.ok(storedSale);
+    const review = await tenant.select().from(reconciliationExceptions).where(eq(reconciliationExceptions.kind, "rule_snapshot_mismatch"));
+    assert.equal(review.length, 1);
+    assert.equal(review[0]?.receipt_id, storedSale.uuid);
+    assert.deepEqual(review[0]?.detail, { ruleUuid: rule.uuid, version: rule.version });
+  });
 
   await upload(ownerTill, event("new-count", 3, 8, "stock_count", { productUuid: product.uuid, counted: 6, reason: "Count" }));
   await upload(ownerTill, event("late-stock", 4, 7, "stock_movement", { productUuid: product.uuid, delta: 2, reason: "Late delivery already counted" }));

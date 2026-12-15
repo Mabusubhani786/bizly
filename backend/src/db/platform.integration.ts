@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import fastify from "fastify";
 import cors from "@fastify/cors";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
 import { images, ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
-import { categories, notifications, products, users } from "../../drizzle/schema.ts";
+import { auditEvents, categories, notifications, products, users } from "../../drizzle/schema.ts";
 import { cashSessions, locations } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
@@ -457,7 +457,9 @@ try {
     )), 2);
   });
 
-  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["tenant.order.cancel"] }, owner.access_token);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, {
+    permissions: ["tenant.order.cancel"], discount_limit_bps: 1000, discount_max_minor: 50,
+  }, owner.access_token);
   const noticeProduct = await check(201, "POST", "/products", {
     name: "Order notice fixture", price_minor: 1000, track_inventory: false,
   }, owner.access_token);
@@ -466,15 +468,27 @@ try {
     items: [{ product_id: noticeProduct.uuid, name: noticeProduct.name, qty: 1, unit_price_minor: 1000 }],
   }, staffSession.access_token);
   const onlinePath = `/orders/${online.uuid}`;
+  const confirmation = { idempotency_key: "catalog-notice-confirm", discount: { type: "fixed", value: 50 } };
+  await check(403, "POST", onlinePath + "/confirm", {
+    ...confirmation, discount: { type: "fixed", value: 51 },
+  }, staffSession.access_token);
+  assert.equal((await check(200, "GET", onlinePath, undefined, staffSession.access_token)).status, "draft");
   for (let replay = 0; replay < 2; replay++) {
-    await check(200, "POST", onlinePath + "/confirm", { idempotency_key: "catalog-notice-confirm" }, staffSession.access_token);
+    const confirmed = await check(200, "POST", onlinePath + "/confirm", confirmation, staffSession.access_token);
+    assert.equal(confirmed.totals.grand_minor, 950);
     await check(200, "POST", onlinePath + "/payments", { method: "Cash" }, staffSession.access_token);
   }
+  await check(409, "POST", onlinePath + "/confirm", { ...confirmation, discount: null }, staffSession.access_token);
   await check(200, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
   await check(409, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
   await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
     const now = new Date();
     const tomorrow = new Date(now.getTime() + 86400000);
+    const audit = await trading.select().from(auditEvents).where(and(
+      eq(auditEvents.action, "order.confirmed"), sql`${auditEvents.entity}->>'id' = ${online.uuid}`,
+    ));
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0]?.actor.id, staffRecord.uuid);
     const events = new Set<string>();
     await publishReceiptUpdates(trading, vendor.uuid, async event => {
       assert.equal(event.resource, "orders");

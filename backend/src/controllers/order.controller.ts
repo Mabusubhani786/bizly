@@ -6,11 +6,10 @@ import { cancelOrder, completeOrder, confirmOrder, recordOrderPayment, returnOrd
 import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
-import { business, orders, pricingRules, products, type NamedRef } from "../../drizzle/schema.ts";
+import { business, orders, pricingRules, products, type NamedRef, type OrderDiscount } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
-import { computeOrderTotals } from "../helper/order-totals.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
   const claims = (request as AuthedRequest).auth;
@@ -30,27 +29,16 @@ type OrderRequest = FastifyRequest<{ Params: { id: string } }>;
 function orderAction(
   message: string,
   run: (id: string, actor: NamedRef, body: Record<string, unknown>) => Promise<unknown>,
+  options?: { locationCheckedInTransaction: true },
 ) {
   return async (request: OrderRequest, reply: FastifyReply) => {
     try {
       const id = request.params.id;
       const account = tenantAccount(request);
-      if (account?.role_code === "VENDOR_STAFF") {
-        const [order] = await getTradingDatabase().select({ items: orders.items, rules: orders.rules }).from(orders)
+      if (!options?.locationCheckedInTransaction && account?.role_code === "VENDOR_STAFF") {
+        const [order] = await getTradingDatabase().select({ id: orders.id }).from(orders)
           .where(and(recordIdentity(orders, id), staffOrderLocation(request)));
         if (!order) throw new RequestError("Order not found", 404);
-        const discount = isObject(request.body) && isObject(request.body.discount) ? request.body.discount : null;
-        if (message === "Order confirmed") {
-          const selected = discount && (discount.type === "fixed" || discount.type === "percent") &&
-            typeof discount.value === "number" && Number.isSafeInteger(discount.value) && discount.value >= 0
-            ? { type: discount.type, value: discount.value } as Parameters<typeof computeOrderTotals>[2] : null;
-          const totals = computeOrderTotals(order.items, order.rules, selected);
-          if (!Number.isSafeInteger(totals.subtotal_minor)) throw new RequestError("Order total exceeds the supported range.", 422);
-          const discountMaximum = Number(BigInt(totals.subtotal_minor) * BigInt(account.discount_limit_bps) / 10000n);
-          if (totals.discount_minor > Math.min(discountMaximum, account.discount_max_minor ?? Infinity)) {
-            throw new RequestError("Discount exceeds your allowed limit.", 403);
-          }
-        }
       }
       const body = request.body ?? {};
       if (!isObject(body)) throw new RequestError("Expected an object body");
@@ -158,18 +146,22 @@ class OrderController extends RestController<typeof orders> {
     if (key !== undefined && (typeof key !== "string" || !key.trim() || key.trim().length > 128)) {
       throw new RequestError("Invalid confirmation reference");
     }
-    const discount = body.discount;
-    if (discount != null && (!isObject(discount) || (discount.type !== "percent" && discount.type !== "fixed") ||
-        typeof discount.value !== "number" || !Number.isSafeInteger(discount.value) ||
-        discount.value < 0 || (discount.type === "percent" && discount.value > 10000))) {
-      throw new RequestError("Invalid discount");
+    let discount: OrderDiscount | null = null;
+    const input = body.discount;
+    if (input != null) {
+      if (!isObject(input) || (input.type !== "percent" && input.type !== "fixed") ||
+          typeof input.value !== "number" || !Number.isSafeInteger(input.value) ||
+          input.value < 0 || (input.type === "percent" && input.value > 10000)) {
+        throw new RequestError("Invalid discount");
+      }
+      discount = { type: input.type, value: input.value };
     }
     return confirmOrder({
       orderId, actor,
       ...(typeof key === "string" ? { idempotencyKey: key.trim() } : {}),
-      discount: discount as Parameters<typeof confirmOrder>[0]["discount"] ?? null,
+      discount,
     });
-  });
+  }, { locationCheckedInTransaction: true });
 
   readonly cancel = orderAction("Order cancelled", (orderId, actor, body) => {
     if (typeof body.reason_code !== "string" || !body.reason_code.trim()) throw new RequestError("A cancellation reason is required", 422);

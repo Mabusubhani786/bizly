@@ -10,6 +10,7 @@
     "storage:setup": "node --import tsx src/db/setup-vendor-storage.ts",
     "db:passwords:demo": "node --import tsx src/db/reset-demo-user-passwords.ts",
     "platform:worker": "node --import tsx src/db/platform-worker.ts",
+    "supabase:resume": "node --env-file-if-exists=.env scripts/resume-supabase.mjs",
     "test": "node --import tsx src/helper/order-totals.test.ts",
     "test:db:workflows": "bash scripts/test-db-workflows.sh",
     "db:sql:export": "node --import tsx scripts/export-database-sql.ts",

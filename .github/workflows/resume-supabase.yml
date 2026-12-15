@@ -1,0 +1,39 @@
+name: Resume paused Supabase project
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: Check the project status without requesting a resume
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resume-supabase-project
+  cancel-in-progress: false
+
+jobs:
+  resume:
+    if: ${{ vars.SUPABASE_PROJECT_REF != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Supabase project and resume if paused
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.check_only }}
+        run: |
+          if [ "$CHECK_ONLY" = "true" ]; then
+            npm --prefix backend run supabase:resume -- --check
+          else
+            npm --prefix backend run supabase:resume
+          fi

@@ -114,11 +114,40 @@ export async function confirmOrder({
   try {
     return await getTradingDatabase().transaction(async (tx) => {
       const order = await lockOrder(tx, orderId);
-      if (idempotencyKey && order.idempotency_key === idempotencyKey) return order;
+      const [account] = await tx.select({ role: users.role_code, locations: users.locations,
+        discountBps: users.discount_limit_bps, discountMax: users.discount_max_minor,
+      }).from(users).where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active"))).for("share");
+      if (!account || (account.role !== "VENDOR_OWNER" && account.role !== "VENDOR_STAFF")) {
+        throw new OrderError("Workspace access denied", "WORKSPACE_ACCESS_DENIED", 403);
+      }
+      if (account.role === "VENDOR_STAFF" && !account.locations.some(site => String(site.id) === String(order.location.id))) {
+        throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
+      }
+      if (idempotencyKey && order.idempotency_key === idempotencyKey) {
+        if (order.discount?.type !== discount?.type || order.discount?.value !== discount?.value) {
+          throw new OrderError("Confirmation reference was used with a different discount", "REFERENCE_MISMATCH", 409);
+        }
+        return order;
+      }
       if (order.status !== "draft") {
         throw new OrderError("Only draft orders can be confirmed", "INVALID_STATUS", 409);
       }
       if (!order.items.length) throw new OrderError("Cannot confirm an order with no items", "EMPTY_ORDER", 422);
+
+      const [site] = await tx.select({ uuid: locations.uuid }).from(locations)
+        .where(and(recordIdentity(locations, String(order.location.id)), eq(locations.is_active, true))).for("share");
+      if (!site) throw new OrderError("Choose an active order location", "INACTIVE_LOCATION", 409);
+      const totals = computeOrderTotals(order.items, order.rules, discount);
+      if (!Object.values(totals).every(Number.isSafeInteger)) {
+        throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
+      }
+      if (account.role === "VENDOR_STAFF") {
+        const percentageCap = BigInt(totals.subtotal_minor) * BigInt(account.discountBps) / 10000n;
+        if (BigInt(totals.discount_minor) > percentageCap ||
+            (account.discountMax !== null && totals.discount_minor > account.discountMax)) {
+          throw new OrderError("Discount exceeds your allowed limit", "DISCOUNT_LIMIT", 403);
+        }
+      }
 
       const at = new Date();
       const day = at.toISOString().slice(0, 10).replaceAll("-", "");
@@ -127,10 +156,6 @@ export async function confirmOrder({
         .onConflictDoUpdate({ target: counters.counter_key, set: { seq: sql`${counters.seq} + 1` } })
         .returning();
       const number = `${location}-${day}-${String(counter!.seq).padStart(4, "0")}`;
-      const totals = computeOrderTotals(order.items, order.rules, discount);
-      if (!Object.values(totals).every(Number.isSafeInteger)) {
-        throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
-      }
 
       const locked = await lockProducts(tx, order);
       for (const line of order.items) {
@@ -145,6 +170,11 @@ export async function confirmOrder({
         await applyMovement(tx, product, -line.qty, order.uuid, actor, "order_confirmed");
       }
 
+      await tx.insert(auditEvents).values({
+        actor: { id: actor.id, name: account.role === "VENDOR_OWNER" ? "Vendor Owner" : "Vendor Staff", role: account.role },
+        action: "order.confirmed", entity: { type: "order", id: order.uuid },
+        before: { status: order.status }, after: { status: "confirmed", order_number: number }, created_by: String(actor.id),
+      });
       return saveOrder(tx, order.id, actor, {
         order_number: number, bill_code: number, status: "confirmed", totals, confirmed_at: at,
         discount: discount ? { ...discount, rule_id: null, limit_bps: null } : null,

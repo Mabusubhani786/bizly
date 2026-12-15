@@ -92,17 +92,22 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
       const rule = object(value, "rule");
       const ruleUuid = uuid(rule.uuid, "rule UUID");
       const version = int(rule.version, "rule version", 1);
-      const [current] = await tx.select().from(pricingRules).where(eq(pricingRules.uuid, ruleUuid));
-      if (!current || current.version !== version || current.is_deleted || !current.is_active) {
-        await flagReceipt(tx, receipt, "outdated_rule", { ruleUuid, version }, "outdated_rule:" + receipt.reference + ":" + ruleUuid);
-      }
       if ((rule.kind !== "tax" && rule.kind !== "discount" && rule.kind !== "charge") ||
           (rule.valueType !== "percent" && rule.valueType !== "fixed")) {
         throw new ReceiptIssue("invalid_rules", "Invalid rule snapshot type.");
       }
+      const valueMinor = money(rule.value, "rule value");
+      const inclusive = boolean(rule.inclusive, "rule inclusive flag");
+      const [current] = await tx.select().from(pricingRules).where(eq(pricingRules.uuid, ruleUuid));
+      if (!current || current.version !== version || current.is_deleted || !current.is_active) {
+        await flagReceipt(tx, receipt, "outdated_rule", { ruleUuid, version }, "outdated_rule:" + receipt.reference + ":" + ruleUuid);
+      } else if (current.kind !== rule.kind || current.value_type !== rule.valueType ||
+          current.value !== valueMinor || current.is_inclusive !== inclusive) {
+        await flagReceipt(tx, receipt, "rule_snapshot_mismatch", { ruleUuid, version }, `rule_snapshot_mismatch:${receipt.reference}:${ruleUuid}`);
+      }
       rules.push({
         rule_id: ruleUuid, kind: rule.kind, name: text(rule.name, "rule name", 150), value_type: rule.valueType,
-        value: money(rule.value, "rule value"), is_inclusive: boolean(rule.inclusive, "rule inclusive flag"),
+        value: valueMinor, is_inclusive: inclusive,
         amount_minor: money(rule.amountMinor, "rule amount"), rule_version: version,
       });
     }
