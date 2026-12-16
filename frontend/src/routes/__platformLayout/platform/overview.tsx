@@ -37,32 +37,35 @@ function Overview() {
   ] as const
 
   return (
-    <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-5 sm:gap-6">
+    <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-4">
       <PlatformTabs page="Overview" actions={
-        <Button variant="outline" className="min-h-11 sm:min-h-0" disabled={refreshing} onClick={() => void router.invalidate()}>
+        <Button variant="outline" disabled={refreshing} onClick={() => void router.invalidate()}>
           {refreshing ? <Spinner aria-hidden /> : <RotateCw aria-hidden />} Refresh
         </Button>
       } />
 
-      <dl aria-label="Service health" className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+      <section aria-labelledby="platform-service-health" className="flex flex-col gap-3">
+        <h2 id="platform-service-health" className="text-lg font-semibold tracking-tight">Service health</h2>
+        <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {metrics.map(({ title, value, icon: Icon }) => (
           <div key={title} className="min-w-0 rounded-xl border bg-card p-4 sm:p-5">
-            <dt className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Icon aria-hidden className="size-4 shrink-0 text-primary" />{title}
+            <dt className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>{title}</span><span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-primary"><Icon aria-hidden className="size-4" /></span>
             </dt>
             <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">{value}</dd>
           </div>
         ))}
-      </dl>
+        </dl>
+      </section>
 
-      <div className="grid items-start gap-5 lg:grid-cols-2 2xl:grid-cols-3 sm:gap-6">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {groups.map(({ title, rows, icon: Icon, ...action }) => (
-          <section key={title} aria-label={title} className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
+          <section key={title} aria-label={title} className="min-w-0 rounded-xl border bg-card p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
                 <Icon aria-hidden className="size-4 text-primary" />{title}
               </h2>
-              {"to" in action && action.to && <Link to={action.to} className="flex min-h-11 items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              {"to" in action && action.to && <Link to={action.to} className="flex min-h-9 items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
                 {action.to === "/platform/vendors" ? "View vendors" : "View plans"} <ArrowRight aria-hidden className="size-4" />
               </Link>}
             </div>
@@ -82,7 +85,7 @@ function Overview() {
         ))}
       </div>
 
-      <section className="rounded-xl border bg-card p-4 sm:p-6" aria-labelledby="platform-sync">
+      <section className="rounded-xl border bg-card p-3 sm:p-4" aria-labelledby="platform-sync">
         <h2 id="platform-sync" className="text-lg font-semibold tracking-tight">Trading operations</h2>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2">
           <div className="rounded-lg border bg-background/50 p-3">

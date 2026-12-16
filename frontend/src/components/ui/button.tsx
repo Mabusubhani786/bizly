@@ -5,7 +5,7 @@ import { buttonVariants, type ButtonVariants } from "./buttonVariants"
 function Button({
   className,
   variant = "default",
-  size = "default",
+  size = "sm",
   ...props
 }: ButtonPrimitive.Props & ButtonVariants) {
   return (

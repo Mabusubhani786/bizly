@@ -122,13 +122,8 @@ const unwrap = <T>(envelope: SuccessEnvelope<T>): T => {
 const postAuth = <T>(path: string, body: unknown) =>
   request<T>(path, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10000) }, false)
 
-/**
- * In-flight `getUserById` calls, keyed by id.
- *
- * Concurrent lookups share a promise. It is removed as soon as it settles so
- * later calls can read the latest user record.
- */
 const userInFlight = new Map<string, Promise<User>>()
+let recentUser: { key: string; user: User; expiresAt: number } | undefined
 
 /**
  * One user by UUID, with the role label (`role_name`) joined by the backend from
@@ -138,14 +133,22 @@ const userInFlight = new Map<string, Promise<User>>()
  * token's `sub` — so this asks for exactly the user the token was issued to.
  * Display data only: the server re-checks the token on every request anyway.
  */
-export const getUserById = (id: string): Promise<User> => {
-  const key = JSON.stringify([readSession()?.customer_code, id])
+export const getUserById = (id: string, { fresh = false } = {}): Promise<User> => {
+  const session = readSession()
+  const token = session?.access_token
+  const key = JSON.stringify([session?.customer_code, token, id])
+  if (!fresh && token && recentUser?.key === key && recentUser.expiresAt > Date.now()) {
+    return Promise.resolve(recentUser.user)
+  }
   const existing = userInFlight.get(key)
   if (existing) return existing
 
-  const pending = request<User>(`/users/${encodeURIComponent(id)}`).finally(() =>
-    userInFlight.delete(key),
-  )
+  const pending = request<User>(`/users/${encodeURIComponent(id)}`).then(user => {
+    if (token && readSession()?.access_token === token) {
+      recentUser = { key, user, expiresAt: Date.now() + 30_000 }
+    }
+    return user
+  }).finally(() => userInFlight.delete(key))
 
   userInFlight.set(key, pending)
   return pending
@@ -390,7 +393,7 @@ export async function getPublicMenu(token: string, page: number, signal?: AbortS
 export type VendorReceipt = {
   number: string; confirmedAt: string; orderType: string; status: string; settlementStatus: string
   currencyCode: string; currencyExponent: number; location: { name: string }
-  items: { id: string; name: string; qty: number; total_minor: number }[]
+  items: { id: string; name: string; qty: number; unit_price_minor?: number; total_minor: number }[]
   totals: { grand_minor: number; subtotal_minor: number; discount_minor: number; tax_minor: number; charge_minor: number } | null
   paymentMethods: string[]
 }

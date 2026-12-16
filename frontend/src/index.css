@@ -1,7 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist";
+@import "@fontsource/instrument-serif/400.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -17,7 +18,8 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-display: "Instrument Serif", Georgia, serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
   --text-xs: 0.75rem;
   --text-xs--line-height: 1.4;
@@ -75,6 +77,11 @@
 }
 
 @theme static {
+  --color-matte-black: #101312;
+  --color-deep-emerald: #173c32;
+  --color-refined-emerald: #38a17a;
+  --color-soft-white: #f3f5f1;
+  --color-pure-white: #ffffff;
   --color-ink-black: var(--color-ink-black-500);
   --color-ink-black-100: #000405;
   --color-ink-black-200: #00070a;
@@ -267,39 +274,38 @@
   color-scheme: light;
   --radius: 0.75rem;
 
-  /* White reading surfaces and a dark navigation shell. */
-  --background: #f7f5f0;
-  --foreground: var(--color-ink-black-500);
-  --card: #ffffff;
+  --background: var(--color-soft-white);
+  --foreground: var(--color-matte-black);
+  --card: var(--color-pure-white);
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #174b36;
-  --primary-foreground: #ffffff;
-  --secondary: var(--color-vanilla-custard-800);
-  --secondary-foreground: var(--color-vanilla-custard-100);
-  --muted: #eeeee7;
-  --muted-foreground: var(--color-dark-teal-400);
-  --accent: var(--color-pearl-aqua-800);
-  --accent-foreground: var(--color-dark-teal-300);
+  --primary: var(--color-deep-emerald);
+  --primary-foreground: var(--color-pure-white);
+  --secondary: #e2eee8;
+  --secondary-foreground: var(--color-deep-emerald);
+  --muted: #e9eee8;
+  --muted-foreground: #46534c;
+  --accent: var(--secondary);
+  --accent-foreground: var(--primary);
   --destructive: var(--color-oxidized-iron-500);
-  --border: #dedfd5;
-  --input: var(--color-pearl-aqua-300);
-  --ring: var(--color-dark-cyan-400);
-  --overlay: var(--color-ink-black-500);
+  --border: #dce2dc;
+  --input: #7a8880;
+  --ring: var(--color-deep-emerald);
+  --overlay: var(--color-matte-black);
 
-  --sidebar: #102b22;
-  --sidebar-foreground: var(--color-vanilla-custard-900);
-  --sidebar-muted: var(--color-pearl-aqua-500);
-  --sidebar-primary: var(--color-vanilla-custard-500);
-  --sidebar-primary-foreground: var(--color-ink-black-500);
-  --sidebar-accent: #234637;
-  --sidebar-accent-foreground: #f3f5ee;
-  --sidebar-border: #335246;
-  --sidebar-ring: var(--color-golden-orange-500);
+  --sidebar: var(--color-matte-black);
+  --sidebar-foreground: var(--color-soft-white);
+  --sidebar-muted: #b3c0b6;
+  --sidebar-primary: var(--color-deep-emerald);
+  --sidebar-primary-foreground: var(--color-pure-white);
+  --sidebar-accent: var(--color-deep-emerald);
+  --sidebar-accent-foreground: var(--color-pure-white);
+  --sidebar-border: #303b34;
+  --sidebar-ring: var(--color-refined-emerald);
 
-  --chart-1: var(--color-dark-teal-500);
-  --chart-2: var(--color-dark-cyan-500);
+  --chart-1: var(--color-deep-emerald);
+  --chart-2: var(--color-refined-emerald);
   --chart-3: var(--color-golden-orange-400);
   --chart-4: var(--color-burnt-caramel-500);
   --chart-5: var(--color-rusty-spice-500);
@@ -322,7 +328,6 @@
 @media (min-width: 48rem) {
   :root {
     --gutter: 1rem;
-    --header-height: 3.25rem;
     --sidebar-width: 4rem; /* collapsed rail */
     --content-max: 60rem;
     --control-height: 2.125rem;
@@ -335,7 +340,6 @@
 @media (min-width: 64rem) {
   :root {
     --gutter: 1.25rem;
-    --header-height: 3.5rem;
     --sidebar-width: 13.5rem;
     --content-max: 75rem;
     --touch-target: 2rem; /* pointer input, tightest controls */
@@ -367,8 +371,8 @@
 
 .dark {
   /* Keep the content canvas white in both preferences. */
-  --sidebar: var(--color-ink-black-300);
-  --sidebar-accent: var(--color-dark-teal-200);
+  --sidebar: #090c0a;
+  --sidebar-accent: #204a3c;
 }
 
 /* STATUS KEYS (from the PRD "Approvals and statuses" table).
@@ -643,11 +647,11 @@
 }
 
 @utility workspace-content {
-  @apply min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-4 sm:p-6 lg:p-8;
+  @apply min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-3 sm:p-4 lg:p-6;
 }
 
 @utility workspace-header {
-  @apply border-border bg-background text-foreground;
+  @apply border-border bg-card text-foreground;
 }
 
 /* Card padding that grows with the screen. */

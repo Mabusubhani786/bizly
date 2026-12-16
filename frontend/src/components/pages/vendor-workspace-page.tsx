@@ -1,7 +1,7 @@
 import { toast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRight, Plus } from "lucide-react"
+import { ArrowUpRight, Bell, Pencil, Plus, Trash2 } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -10,13 +10,17 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { SheetTrigger } from "@/components/ui/sheet"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
+import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
 import { CatalogImport } from "@/components/pages/catalog-import"
@@ -27,23 +31,43 @@ import { WorkspaceRadioField } from "@/components/workspace-radio-field"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
+import { TruncatedText } from "@/components/truncated-text"
 import { vendorTabs, type WorkspacePage } from "@/config/menu"
 import { analyticsPeriods, editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, workspaceApi, type PageInfo } from "@/lib/api"
 import { downloadImportCsv } from "@/lib/catalog-import"
 import type { User } from "@/lib/types"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
+import { useIsMobile } from "@/hooks/use-mobile"
 
 function errorText(error: unknown) {
   return error instanceof ApiError ? error.message : "The request could not be completed."
 }
 
-function showValue(row: RecordRow, column: RecordColumn, currency?: { code: string; exponent: number }) {
+type RecordCurrency = { code: string; exponent: number }
+
+function ActivityBadge({ active, availability = false }: { active: boolean; availability?: boolean }) {
+  return <Badge variant={active ? "secondary" : "destructive"}>
+    {availability ? active ? "Available" : "Paused" : active ? "Active" : "Inactive"}
+  </Badge>
+}
+
+function showValue(row: RecordRow, column: RecordColumn, currency?: RecordCurrency) {
   if (column.format === "stock" && row.track_inventory === false) return "Not tracked"
   const raw = column.format === "order-total"
     ? (row[column.key] as { grand_minor?: number } | null | undefined)?.grand_minor
     : row[column.key]
   if (raw == null || raw === "") return "—"
+  if ((column.key === "is_active" || column.key === "is_available") && typeof raw === "boolean") {
+    return <ActivityBadge active={raw} availability={column.key === "is_available"} />
+  }
+  if (column.format === "pricing-method") return raw === "percent" ? "Percentage" : raw === "fixed" ? "Fixed amount" : String(raw)
+  if (column.format === "pricing-value" && typeof raw === "number" && Number.isFinite(raw)) {
+    if (row.value_type === "percent") return new Intl.NumberFormat(undefined, {
+      style: "percent", maximumFractionDigits: 2,
+    }).format(raw / 10_000)
+    if (row.value_type === "fixed") return showValue(row, { ...column, format: "money" }, currency)
+  }
   if (column.format === "sellable-product" && typeof raw === "string") {
     return productLabel({ name: raw, variant_name: typeof row.variant_name === "string" ? row.variant_name : null })
   }
@@ -80,7 +104,45 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: { code: stri
   return typeof raw === "string" || typeof raw === "number" ? String(raw) : "—"
 }
 
-type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
+function RecordDetails({ columns, row, identityKey, pricing, currency }: {
+  columns: readonly RecordColumn[]
+  row: RecordRow
+  identityKey?: string
+  pricing: boolean
+  currency?: RecordCurrency
+}) {
+  const fields = columns.filter(column => column.key !== identityKey &&
+    !(pricing && (column.key === "value" || column.key === "is_active")))
+  if (pricing) {
+    if (typeof row.is_auto_apply === "boolean") fields.push({ key: "is_auto_apply", label: "Apply automatically", format: "badge" })
+    if (row.kind === "tax" && typeof row.is_inclusive === "boolean") {
+      fields.push({ key: "is_inclusive", label: "Tax included in price", format: "badge" })
+    }
+    if (row.kind === "charge" && typeof row.is_taxable === "boolean") {
+      fields.push({ key: "is_taxable", label: "Taxable", format: "badge" })
+    }
+  }
+  return <div className="border-y text-sm">
+    {pricing && <div className="flex flex-wrap items-start justify-between gap-2 bg-secondary/45 px-3 py-4 sm:px-4">
+      <dl className="min-w-0 space-y-1">
+        <dt className="text-muted-foreground">Rule value</dt>
+        <dd className="text-3xl leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere">
+          {showValue(row, { key: "value", label: "Value", format: "pricing-value" }, currency)}
+        </dd>
+      </dl>
+      {typeof row.is_active === "boolean" ? <ActivityBadge active={row.is_active} /> : <Badge variant="outline">Unknown status</Badge>}
+    </div>}
+    <dl className="divide-y">
+      {fields.map(column => <div key={column.key}
+        className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-3 px-3 py-2.5 sm:px-4">
+        <dt className="text-muted-foreground wrap-anywhere">{column.label}</dt>
+        <dd className="min-w-0 font-medium tabular-nums wrap-anywhere">{showValue(row, column, currency)}</dd>
+      </div>)}
+    </dl>
+  </div>
+}
+
+type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "deactivate" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 type WorkspaceFilters = {
@@ -96,10 +158,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const config = vendorRecords[inventory && showInventoryLedger ? "inventoryLedger" : workspace.id]
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
+  const productPage = workspace.id === "products"
+  const mobile = useIsMobile()
   const analytics = workspace.id === "analytics"
   const importing = workspace.id === "imports"
   const [locations, setLocations] = useState<{ uuid: string; id: number; name: string }[]>([])
-  const [currency, setCurrency] = useState<{ code: string; exponent: number }>()
+  const [currency, setCurrency] = useState<RecordCurrency>()
   const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pagination?: PageInfo; details?: RecordRow; error?: string }>()
@@ -115,7 +179,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const filters = new URLSearchParams(config.filters)
   filters.set("page", String(page))
   filters.set("limit", "25")
-  if (query && config.searchable) filters.set("q", query)
+  if (query && config.searchPlaceholder) filters.set("q", query)
   if (orderPage && status) filters.set("status", status)
   if (analytics) {
     filters.set("period", period)
@@ -125,6 +189,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const key = url + "#" + revision
   const loaded = result?.key.startsWith(url + "#") ? result : undefined
   const refreshing = Boolean(loaded && loaded.key !== key)
+  const report = analytics && loaded?.rows.length === 1 ? loaded.rows[0] : undefined
 
   useEffect(() => {
     const abort = new AbortController()
@@ -146,14 +211,14 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       void workspaceApi.all<{ uuid: string; id: number; name: string; is_active: boolean }>("/locations", abort.signal)
         .then(rows => { if (!abort.signal.aborted) setLocations(importing ? rows.filter(site => site.is_active) : rows) }).catch(() => {})
     }
-    if (workspace.id === "products" || workspace.id === "cash") {
+    if (productPage || workspace.id === "cash" || workspace.id === "pricing") {
       void workspaceApi.get<{ currency_code: string; currency_exponent: number }>("/business", abort.signal)
         .then(settings => {
           if (!abort.signal.aborted) setCurrency({ code: settings.currency_code, exponent: settings.currency_exponent })
         }).catch(() => {})
     }
     return () => abort.abort()
-  }, [analytics, importing, workspace.id])
+  }, [analytics, importing, productPage, workspace.id])
 
   useEffect(() => {
     if (!cashReviewId) return
@@ -240,29 +305,45 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       Number((row.cancellation as RecordRow).refund_due_minor) > 0 && !(row.cancellation as RecordRow).refund_settled_at
       ? [{ id: "cancellation", refund_minor: Number((row.cancellation as RecordRow).refund_due_minor) }] : []),
   ] : []
-  const title = panel?.mode === "create" ? orderPage ? "Create order" : "Create " + config.singular
+  const title = panel?.mode === "create" ? orderPage ? "New order" : "Create " + config.singular
     : panel?.mode === "edit" ? "Edit " + config.singular : panel?.mode === "delete" ? "Delete " + config.singular
+      : panel?.mode === "deactivate" ? "Deactivate menu"
       : panel?.mode === "payment" ? "Record payment" : panel?.mode === "cancel" ? "Cancel order"
         : panel?.mode === "return" ? "Return items" : panel?.mode === "resolve" ? "Resolve exception"
           : recordLabel(config.singular) + " details"
-  const dialogDescription = panel?.mode === "delete" ? "This record will be removed from the active workspace."
+  const identityColumn = panel?.mode === "view"
+    ? config.columns.find(column => (column.key === "name" || column.key === "order_number") &&
+      typeof panel.row[column.key] === "string" && String(panel.row[column.key]).trim())
+    : undefined
+  const dialogDescription = panel?.mode === "delete" ? `Remove ${String(panel.row.name ?? `this ${config.singular}`)} from the active workspace.`
+    : panel?.mode === "deactivate" ? `Deactivating ${String(panel.row.name ?? "this menu")} revokes its public link. Publish the menu again to share a new link.`
     : panel?.mode === "create" && orderPage ? "Add products and save an order draft."
       : panel?.mode === "payment" ? "Record the payment method used for this order."
         : panel?.mode === "cancel" ? "Enter a reason to cancel this order."
           : panel?.mode === "return" ? "Enter the quantities being returned and whether to restock them."
-            : panel?.mode === "view" ? "Review this workspace record." : "Enter the details, then save."
-  const canToggleAvailability = workspace.id === "products" && (owner ||
+            : panel?.mode === "view" ? identityColumn &&
+              <span className="block pt-1 text-2xl leading-tight font-semibold tracking-tight text-foreground wrap-anywhere">
+                {showValue(panel.row, identityColumn)}
+              </span>
+              : "Enter the details, then save."
+  const canToggleAvailability = productPage && (owner ||
     account.permissions?.some(grant => grant === "catalog.edit" || grant === "tenant.catalog.edit"))
   const canCancel = owner || account.permissions?.some(grant => ["order.cancel", "tenant.order.cancel"].includes(grant))
   const canEditOrder = owner || account.permissions?.some(grant => ["order.edit", "tenant.order.edit"].includes(grant))
   const canReturn = owner || account.permissions?.some(grant => ["order.return", "tenant.order.return"].includes(grant))
+  const canDelete = canEdit && config.deletable
+  const editLabel = panel?.mode === "view" && (canEdit ? "Edit"
+    : orderPage && canEditOrder && panel.row.status === "draft" ? "Edit draft" : undefined)
 
   const columns: WorkspaceColumn<RecordRow>[] = config.columns.map(column => ({
     key: column.key,
     label: column.label,
-    className: orderPage && !["order_number", "status", "totals"].includes(column.key) ? "hidden sm:table-cell" : undefined,
-    cell: record => orderPage && column.key === "order_number" ? <>
-      <Button variant="link" className="h-auto min-h-11 w-full justify-start whitespace-normal px-0 text-left underline underline-offset-4 [overflow-wrap:anywhere] sm:hidden"
+    className: cn(column.className, orderPage && !["order_number", "status", "totals"].includes(column.key) && "hidden sm:table-cell"),
+    cell: record => column.key === "description" && typeof record.description === "string" && record.description.trim()
+      ? <TruncatedText text={record.description} className="max-w-[min(32ch,55vw)]" />
+      : column.key === "is_active" || column.key === "is_available" ? recordActivity(record, column.key)
+      : orderPage && column.key === "order_number" ? <>
+      <Button variant="link" className="h-auto min-h-9 w-full max-sm:h-auto justify-start whitespace-normal px-0 text-left underline underline-offset-4 [overflow-wrap:anywhere] sm:hidden"
         aria-label={`View order ${record.order_number ?? "draft"}`} onClick={() => show({ mode: "view", row: record })}>
         {String(record.order_number ?? "Draft order")}
       </Button>
@@ -271,71 +352,121 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   }))
   if (!analytics) columns.push({
     key: "actions",
-    label: <span className="sr-only">Actions</span>,
-    className: cn("text-right", orderPage && "hidden sm:table-cell"),
-    cell: record => <Button variant="ghost" size="sm" onClick={() => show({ mode: "view", row: record })}>
-      View<ArrowUpRight aria-hidden data-icon="inline-end" />
-    </Button>,
+    label: "Actions",
+    className: cn("w-px text-right", orderPage && "hidden sm:table-cell"),
+    cell: recordActions,
   })
 
+  function recordActions(record: RecordRow, size: "xs" | "sm" = "xs") {
+    return <div className="inline-flex items-center gap-1">
+      <SheetTrigger render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
+        View<ArrowUpRight aria-hidden data-icon="inline-end" />
+      </SheetTrigger>
+      {canDelete && <SheetTrigger disabled={busy} render={<Button variant="outline" size={size}
+        className="text-destructive hover:text-destructive" aria-label={`Delete ${String(record.name ?? config.singular)}`} />}
+        onClick={() => show({ mode: "delete", row: record })}>
+        <Trash2 aria-hidden data-icon="inline-start" />Delete
+      </SheetTrigger>}
+    </div>
+  }
+
+  function recordActivity(record: RecordRow, key: "is_active" | "is_available") {
+    const active = record[key]
+    if (typeof active !== "boolean") return "—"
+    const availability = key === "is_available"
+    const canToggle = availability ? canToggleAvailability : canEdit && config.fields?.some(field => field.key === key)
+    return <div className="inline-flex items-center gap-2">
+      <ActivityBadge active={active} availability={availability} />
+      {canToggle && <Switch size="sm" checked={active} disabled={busy || refreshing}
+        className="data-unchecked:bg-destructive dark:data-unchecked:bg-destructive"
+        aria-label={`${availability ? "Availability" : "Active status"} for ${String(record.name)}`}
+        onCheckedChange={checked => {
+          if (!checked && workspace.id === "menus" && record.is_published === true) {
+            show({ mode: "deactivate", row: record })
+            return
+          }
+          runRowAction(record, "", "PATCH", availability ? "Availability updated." : `${recordLabel(config.singular)} ${checked ? "activated" : "deactivated"}.`, { [key]: checked })
+        }} />}
+    </div>
+  }
+
   const tabs = vendorTabs(account, workspace)
-  const actionInSearch = !tabs.pages?.length && config.searchable
+  const searchInTabs = Boolean(tabs.pages?.length) && !importing && workspace.id !== "cash"
+  const actionInSearch = !tabs.pages?.length && config.searchPlaceholder
   const pageAction = canEdit || orderPage ? (
-    <SheetTrigger render={<Button type="button" className="h-11 sm:h-9" />} onClick={() => show({ mode: "create" })}>
-      <Plus aria-hidden data-icon="inline-start" /> Create {config.singular}
+    <SheetTrigger render={<Button type="button" />} onClick={() => show({ mode: "create" })}>
+      <Plus aria-hidden data-icon="inline-start" /> {orderPage ? "New order" : `Create ${config.singular}`}
     </SheetTrigger>
   ) : workspace.id === "notifications" ? (
-    <Button type="button" className="h-11 sm:h-9" variant="outline" disabled={busy} onClick={() => run(async () => {
+    <Button type="button" variant="outline" disabled={busy} onClick={() => run(async () => {
       await workspaceApi.action("/notifications/read-all", "PATCH")
     }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button>
   ) : null
 
+  const search = config.searchPlaceholder && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
+    query={query} placeholder={config.searchPlaceholder}
+    actions={actionInSearch ? pageAction : undefined} onSearch={q => setFilters({ q, page: 1 })}>
+    {orderPage && <Field className="min-w-0 sm:w-44">
+      <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
+      <WorkspaceCombobox id="workspace-order-status" value={status}
+        onValueChange={value => setFilters({ status: value, page: 1 })}
+        options={[{ value: "", label: "All statuses" },
+          ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
+            .map(value => ({ value, label: recordLabel(value) }))]} />
+    </Field>}
+  </WorkspaceSearch>
+
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
-    <div className="flex flex-col gap-5">
-      <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} actions={actionInSearch ? undefined : pageAction} />
+    <div className="flex flex-col gap-4">
+      <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path}
+        actions={actionInSearch ? undefined : pageAction} toolbar={searchInTabs ? search : undefined}
+        filter={inventory && <Select value={view} onValueChange={value => {
+          if (value === "balances" || value === "ledger") setFilters({ view: value, q: "", page: 1 })
+        }} items={{ balances: "Balances", ledger: "Order ledger" }}>
+          <SelectTrigger aria-label="Inventory view" className="w-32 shrink-0"><SelectValue /></SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0">
+            <SelectItem value="balances">Balances</SelectItem>
+            <SelectItem value="ledger">Order ledger</SelectItem>
+          </SelectContent>
+        </Select>} />
       {importing && owner && <>
         <p className="text-sm text-muted-foreground">Use a file for each step or bring a complete catalog JSON. Preview each step before saving rows to your workspace.</p>
         <CatalogImport key={account.uuid} locations={locations} onImported={() => setRevision(current => current + 1)} />
-        <h2 className="mt-3 text-xl font-semibold tracking-tight">Import history</h2>
+        <h2 className="mt-2 text-xl font-semibold tracking-tight">Import history</h2>
       </>}
-      {workspace.id === "cash" && <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />}
-      {inventory && <Field className="w-full sm:max-w-xs">
-        <FieldLabel htmlFor="inventory-view">Inventory view</FieldLabel>
-        <WorkspaceCombobox id="inventory-view" value={view}
-          onValueChange={value => setFilters({ view: value === "ledger" ? "ledger" : "balances", q: "", page: 1 })}
-          options={[{ value: "balances", label: "Stock balances" }, { value: "ledger", label: "Connected order ledger" }]} />
-      </Field>}
-      {config.searchable && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
-        query={query} placeholder={workspace.id === "notifications" ? "Search…" : undefined}
-        actions={actionInSearch ? pageAction : undefined} onSearch={q => setFilters({ q, page: 1 })}>
-        {orderPage && <Field className="min-w-0 sm:w-44">
-          <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
-          <WorkspaceCombobox id="workspace-order-status" value={status}
-            onValueChange={value => setFilters({ status: value, page: 1 })}
-            options={[{ value: "", label: "All statuses" },
-              ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
-                .map(value => ({ value, label: recordLabel(value) }))]} />
-        </Field>}
-      </WorkspaceSearch>}
+      {workspace.id === "cash" && <>
+        <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />
+        <h2 className="text-xl font-semibold tracking-tight">Session history</h2>
+      </>}
+      {!searchInTabs && search}
       {analytics && <div className="grid max-w-xl gap-2 sm:grid-cols-2">
         <Field><FieldLabel htmlFor="analytics-period">Period</FieldLabel>
           <WorkspaceCombobox id="analytics-period" value={period} onValueChange={value => setFilters({ period: value, page: 1 })}
             options={Object.entries(analyticsPeriods).map(([value, label]) => ({ value, label }))} /></Field>
         <Field><FieldLabel htmlFor="analytics-location">Location</FieldLabel>
           <WorkspaceCombobox id="analytics-location" value={location} onValueChange={value => setFilters({ location: value, page: 1 })}
-            options={[{ value: "", label: "All available locations" }, ...locations.map(item => ({ value: item.uuid, label: item.name }))]} /></Field>
+            options={[{ value: "", label: owner ? "All locations" : "Assigned locations" }, ...locations.map(item => ({ value: item.uuid, label: item.name }))]} /></Field>
       </div>}
       {analytics && typeof loaded?.details?.as_of === "string" && <p className="text-sm text-muted-foreground">
         As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
       </p>}
+      {report && <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {config.columns.filter(column => ["paid_minor", "order_count", "gross_minor", "refund_minor"].includes(column.key)).map(column => (
+          <div className="min-w-0 rounded-xl border bg-card p-4" key={column.key}>
+            <dt className="text-sm text-muted-foreground">{column.label}</dt>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">{showValue(report, column, currency)}</dd>
+          </div>
+        ))}
+      </dl>}
       {workspace.id === "notifications" && !loaded ? (
         <div className="divide-y rounded-lg border bg-card" role="status" aria-label="Loading notifications">
           {[0, 1, 2].map(row => <div className="p-4" key={row}><Skeleton className="h-4 w-2/3" /></div>)}
         </div>
       ) : workspace.id === "notifications" && loaded && !loaded.error ? (
-        loaded.rows.length ? <Accordion className="rounded-lg border bg-card" aria-label="Notifications" aria-busy={refreshing}>
-          {loaded.rows.map(record => <AccordionItem key={String(record.uuid)} value={String(record.uuid)}>
-            <AccordionTrigger className="items-center gap-3 px-4 hover:bg-muted/30 hover:no-underline">
+        loaded.rows.length ? <Accordion className="gap-2" aria-label="Notifications" aria-busy={refreshing}>
+          {loaded.rows.map(record => <AccordionItem key={String(record.uuid)} value={String(record.uuid)} className="rounded-lg border bg-card">
+            <AccordionTrigger className="items-center gap-3 px-4 py-3 hover:bg-muted/30 hover:no-underline">
+              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-secondary text-primary"><Bell className="size-4" aria-hidden /></span>
               <span className="min-w-0 flex-1 truncate group-aria-expanded/accordion-trigger:wrap-anywhere group-aria-expanded/accordion-trigger:whitespace-pre-wrap">{String(record.text ?? "")}</span>
               {!record.read_at && <Badge variant="secondary">Unread</Badge>}
             </AccordionTrigger>
@@ -350,18 +481,58 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         </Accordion> : <Empty className="border bg-card"><EmptyHeader><EmptyDescription>
           {query ? "No notifications match your search." : "No notifications on this page."}
         </EmptyDescription></EmptyHeader></Empty>
-      ) : <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
-        rowKey={(record, index) => String(record.uuid ?? record.currency_code ?? index)}
-        error={loaded?.error} onRetry={() => setRevision(current => current + 1)}
-        emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />}
+      ) : productPage && mobile && !loaded ? (
+        <div className="flex flex-col gap-2" role="status" aria-label="Loading products">
+          {[0, 1, 2].map(row => <div key={row} aria-hidden="true" className="space-y-2 rounded-lg border bg-card p-3">
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-3 w-1/4" />
+          </div>)}
+        </div>
+      ) : productPage && mobile && !!loaded?.rows.length && !loaded.error ? (
+        <ul aria-label="Products" aria-busy={refreshing} className="flex flex-col gap-2">
+          {loaded.rows.map(record => <li key={String(record.uuid)} className="grid gap-2 rounded-lg border bg-card p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold wrap-anywhere">{productLabel({ name: String(record.name), variant_name: typeof record.variant_name === "string" ? record.variant_name : null })}</p>
+                <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground tabular-nums">
+                  <span>{showValue(record, { key: "price_minor", label: "Price", format: "money" }, currency)}</span>
+                  <span>On hand {showValue(record, { key: "stock_on_hand", label: "On hand", format: "stock" })}</span>
+                </div>
+              </div>
+              {recordActivity(record, "is_available")}
+            </div>
+            <div className="justify-self-end">{recordActions(record, "sm")}</div>
+          </li>)}
+        </ul>
+      ) : (
+        <div className={cn(report && "grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]")}>
+          <div className="min-w-0">
+          {analytics && <h2 className="mb-3 text-lg font-semibold">Sales breakdown</h2>}
+          <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
+            rowKey={(record, index) => String(record.uuid ?? record.currency_code ?? index)}
+            error={loaded?.error} onRetry={() => setRevision(current => current + 1)}
+            emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />
+          </div>
+          {report && <section className="rounded-xl border bg-card p-4" aria-label="Order mix">
+            <h2 className="text-lg font-semibold">Order mix</h2>
+            {Number(report.dine_in_count) > 0 || Number(report.takeaway_count) > 0
+              ? <DashboardOrderMix dineIn={Number(report.dine_in_count) || 0} takeaway={Number(report.takeaway_count) || 0} />
+              : <p className="mt-2 text-sm text-muted-foreground">No dine-in or takeaway orders in this period.</p>}
+          </section>}
+        </div>
+      )}
       <WorkspacePagination pagination={loaded?.pagination} onPageChange={page => setFilters({ page })} />
     </div>
     {panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
-      actions={panel.mode === "view" ? undefined : <Button disabled={busy} type="submit" form="vendor-record-form" className="min-h-11 sm:min-h-0"
-        variant={panel.mode === "delete" ? "destructive" : "default"}>
+      closeLabel={panel.mode === "view" ? "Close" : undefined}
+      actions={panel.mode === "view" ? editLabel && <Button key="edit" disabled={busy} type="button"
+        onClick={() => show({ mode: "edit", row: panel.row })}>
+        <Pencil aria-hidden data-icon="inline-start" />{editLabel}
+      </Button> : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
+        variant={panel.mode === "delete" || panel.mode === "deactivate" ? "destructive" : "default"}>
         {busy && <Spinner aria-hidden data-icon="inline-start" />}
         {{ create: orderPage ? "Save draft" : "Create", edit: orderPage ? "Save changes" : "Update", delete: "Delete", payment: "Record payment",
-          cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
+          deactivate: "Deactivate", cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
@@ -379,6 +550,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
               <Field><FieldLabel htmlFor="workspace-resolution-note">Resolution note</FieldLabel>
                 <Input id="workspace-resolution-note" name="note" maxLength={500} required /></Field>
             </form>
+            : panel.mode === "deactivate" ? <form id="vendor-record-form" onSubmit={event => {
+              event.preventDefault()
+              runRowAction(panel.row, "", "PATCH", "Menu deactivated.", { is_active: false })
+            }} />
             : panel.mode === "delete" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
               runRowAction(panel.row, "", "DELETE", recordLabel(config.singular) + " deleted.")
@@ -389,7 +564,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                 runRowAction(panel.row, "/cancel", "POST", "Order cancelled.", { reason_code: "other", reason_note: reason })
               }}>
                 <Field><FieldLabel htmlFor="workspace-cancellation-reason">Cancellation reason</FieldLabel>
-                  <Input id="workspace-cancellation-reason" name="reason" maxLength={500} required /></Field>
+                  <Textarea id="workspace-cancellation-reason" name="reason" maxLength={500} required /></Field>
               </form>
                 : panel.mode === "return" ? <form id="vendor-record-form" onSubmit={event => {
                   event.preventDefault()
@@ -398,28 +573,31 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                     restock: fields.has("restock-" + item.id) })).filter(item => item.qty > 0)
                   if (!items.length) { setProblem("Enter a quantity for at least one item."); return }
                   runRowAction(panel.row, "/returns", "POST", "Return recorded.", { items, reason_note: fields.get("reason") })
-                }} className="space-y-3">
-                  {returnable.map(item => <div key={item.id} className="space-y-1">
+                }} className="flex flex-col gap-4">
+                  {returnable.map(item => <div key={item.id} className="grid items-end gap-x-3 gap-y-2 rounded-lg border bg-card p-3 sm:grid-cols-[1fr_auto]">
                     <Field><FieldLabel htmlFor={"return-" + item.id}>{item.name}</FieldLabel>
-                      <Input id={"return-" + item.id} name={"qty-" + item.id} type="number" min={0} max={item.qty - item.returned_qty} defaultValue={0} required /></Field>
-                    <Field orientation="horizontal"><Checkbox id={"restock-" + item.id} name={"restock-" + item.id} />
+                      <Input className="w-24 tabular-nums" id={"return-" + item.id} name={"qty-" + item.id} type="number" min={0} max={item.qty - item.returned_qty} defaultValue={0} required /></Field>
+                    <Field orientation="horizontal" className="w-auto pb-1"><Checkbox id={"restock-" + item.id} name={"restock-" + item.id} />
                       <FieldLabel htmlFor={"restock-" + item.id}>Restock {item.name}</FieldLabel></Field>
                   </div>)}
                   <Field><FieldLabel htmlFor="workspace-return-reason">Return reason</FieldLabel>
-                    <Input id="workspace-return-reason" name="reason" maxLength={500} /></Field>
+                    <Textarea id="workspace-return-reason" name="reason" maxLength={500} /></Field>
                 </form>
               : panel.mode === "payment" ? <form id="vendor-record-form" onSubmit={event => {
                 event.preventDefault()
                 runRowAction(panel.row, "/payments", "POST", "Payment recorded.", { method: new FormData(event.currentTarget).get("method") })
-              }}>
+              }} className="flex flex-col gap-4">
+                <dl className="flex items-center justify-between gap-3 rounded-lg border bg-background p-4">
+                  <dt className="text-sm text-muted-foreground">Order total</dt>
+                  <dd className="text-xl font-semibold tabular-nums">{showValue(panel.row, { key: "totals", label: "Total", format: "order-total" }, currency)}</dd>
+                </dl>
                 <WorkspaceRadioField name="method" label="Payment method" defaultValue="Cash"
                   options={["Cash", "UPI", "Card"].map(method => ({ value: method, label: method }))} />
+                <p className="text-sm text-muted-foreground">Record a payment already made to your business.</p>
               </form>
                 : <div className="flex flex-col gap-4">
-                  <dl className="grid grid-cols-2 gap-3 text-sm">
-                    {config.columns.map(column => <div key={column.key}><dt className="text-muted-foreground">{column.label}</dt>
-                      <dd className="wrap-break-word">{showValue(panel.row, column, currency)}</dd></div>)}
-                  </dl>
+                  <RecordDetails columns={config.columns} row={panel.row} identityKey={identityColumn?.key}
+                    pricing={workspace.id === "pricing"} currency={currency} />
                   {cashReviewId && (cashReview?.id !== cashReviewId
                     ? <Skeleton className="h-10" />
                     : cashReview.error
@@ -432,10 +610,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                           .map(column => <div key={column.key}><dt className="text-muted-foreground">{column.label}</dt>
                             <dd>{showValue(cashReview.result ?? {}, column as RecordColumn, currency)}</dd></div>)}
                       </dl>)}
-                  {orderItems.length > 0 && <div className="space-y-2">
-                    <h3 className="font-medium">Items</h3>
+                  {orderItems.length > 0 && <div className="overflow-hidden rounded-lg border bg-card">
+                    <h3 className="border-b px-4 py-3 font-semibold">Order items</h3>
                     <Table><TableBody>{orderItems.map(item =>
-                      <TableRow key={item.id}><TableCell>{item.name}</TableCell><TableCell>{item.qty}</TableCell></TableRow>)}</TableBody></Table>
+                      <TableRow key={item.id}><TableCell className="whitespace-normal">{item.name}</TableCell><TableCell className="text-right tabular-nums">× {item.qty}</TableCell></TableRow>)}</TableBody></Table>
                   </div>}
                   <div className="flex flex-wrap gap-2">
                     {workspace.id === "devices" && owner && panel.row.status === "pending" &&
@@ -470,16 +648,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                         setMenuLink(undefined)
                         runRowAction(panel.row, "/publication", "DELETE", "Menu link revoked.")
                       }}>Unpublish menu</Button>}
-                    {canEdit && <Button variant="outline" onClick={() => show({ mode: "edit", row: panel.row })}>Edit</Button>}
-                    {canEdit && config.deletable && <Button variant="destructive" onClick={() => show({ mode: "delete", row: panel.row })}>Delete</Button>}
                     {canToggleAvailability && !owner && <Button variant="outline" disabled={busy} onClick={() =>
                       runRowAction(panel.row, "", "PATCH", "Availability updated.", { is_available: !panel.row.is_available })}>
                       {panel.row.is_available ? "Mark unavailable" : "Mark available"}
                     </Button>}
                     {orderPage && panel.row.status === "draft" && <Button disabled={busy} onClick={() =>
                       runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", { idempotency_key: String(panel.row.uuid) })}>Confirm order</Button>}
-                    {orderPage && canEditOrder && panel.row.status === "draft" && <Button variant="outline" disabled={busy}
-                      onClick={() => show({ mode: "edit", row: panel.row })}>Edit draft</Button>}
                     {orderPage && ["confirmed", "completed"].includes(String(panel.row.status)) && panel.row.payment_status !== "paid" &&
                       <Button onClick={() => show({ mode: "payment", row: panel.row })}>Record payment</Button>}
                     {orderPage && panel.row.status === "confirmed" && <Button variant="outline" disabled={busy} onClick={() =>

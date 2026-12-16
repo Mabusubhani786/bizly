@@ -1,5 +1,5 @@
 import { toast } from "@/components/ui/toast"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { AlertCircle, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,9 +14,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
 
-export function SignInForm({ authenticate, identifierPlaceholder = "bizly" }: {
+export function SignInForm({ authenticate, identifierPlaceholder = "bizly", passwordAction }: {
   authenticate: (identifier: string, password: string) => Promise<void>
   identifierPlaceholder?: string
+  passwordAction?: ReactNode
 }) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
@@ -70,9 +71,10 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly" }: {
         </Field>
 
         <Field data-disabled={pending}>
-          <FieldLabel htmlFor="password" className="text-sm">
-            Password
-          </FieldLabel>
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <FieldLabel htmlFor="password" className="text-sm">Password</FieldLabel>
+            {passwordAction}
+          </div>
           <InputGroup>
             <InputGroupInput
               id="password"

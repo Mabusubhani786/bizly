@@ -149,7 +149,7 @@ function Vendors() {
 
   const columns: WorkspaceColumn<PlatformVendor>[] = [
     { key: "vendor", label: "Vendor", cell: vendor => (
-      <SheetTrigger render={<Button variant="ghost" disabled={busy} className="min-h-11 sm:min-h-0" />} onClick={() => {
+      <SheetTrigger render={<Button variant="ghost" size="xs" disabled={busy} />} onClick={() => {
         setDetail(null)
         setViewId(vendor.uuid)
         void run(() => loadVendor(vendor.uuid))
@@ -162,12 +162,13 @@ function Vendors() {
     { key: "code", label: "Customer code", cell: vendor => <span className="font-mono">{vendor.customer_code}</span> },
     { key: "status", label: "Status", cell: vendor => <Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge> },
     { key: "plan", label: "Plan", cell: vendor => vendor.plan_name },
+    { key: "database", label: "Provisioning", className: "hidden lg:table-cell", cell: vendor => <Badge variant="outline">{readableStatus(vendor.database_status)}</Badge> },
   ]
 
   return (
     <WorkspaceSheetRoot open={sheetOpen} busy={busy} onClose={closeSheet}>
       <PlatformTabs page="Vendors" actions={
-        <SheetTrigger render={<Button className="min-h-11 sm:min-h-0" disabled={busy || !plans.some(plan => plan.is_active)} />}
+        <SheetTrigger render={<Button disabled={busy || !plans.some(plan => plan.is_active)} />}
           onClick={() => { closeSheet(); setCountry("IN"); setCreateKey(crypto.randomUUID()) }}>
           <Plus aria-hidden data-icon="inline-start" /> Create vendor
         </SheetTrigger>
@@ -234,8 +235,8 @@ function Vendors() {
         </WorkspaceSheet>
       )}
       <div className="mt-4">
-        <WorkspaceSearch label="Search vendors" query={search.q} placeholder="Name or customer code" onSearch={filter}
-          actions={<Button className="h-11 sm:h-9" variant="outline" type="button" disabled={busy}
+        <WorkspaceSearch label="Search vendors" query={search.q} placeholder="Name, code, or email" onSearch={filter}
+          actions={<Button variant="outline" type="button" disabled={busy}
             onClick={() => void run(refresh)}>
             <RotateCw aria-hidden data-icon="inline-start" />Refresh
           </Button>}>
@@ -256,10 +257,11 @@ function Vendors() {
           </Field>
         </WorkspaceSearch>
       </div>
-      <div className="mt-4">
+      <section className="mt-5 flex flex-col gap-3" aria-labelledby="vendor-directory-title">
+        <h2 id="vendor-directory-title" className="text-lg font-semibold tracking-tight">Vendor directory</h2>
         <WorkspaceTable label="Vendors" columns={columns} rows={vendors} rowKey={vendor => vendor.uuid}
           emptyMessage="No vendors match these filters." />
-      </div>
+      </section>
       <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { ...search, page } })} />
     </WorkspaceSheetRoot>
   )

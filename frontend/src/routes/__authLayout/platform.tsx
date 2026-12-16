@@ -19,7 +19,7 @@ function PlatformSignIn() {
   const { checkFailed } = Route.useRouteContext()
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-center text-lg font-semibold tracking-tight">Platform admin sign-in</h1>
+      <h1 className="font-display text-4xl leading-tight">Platform admin sign-in</h1>
       {checkFailed && <p role="status" className="text-sm text-muted-foreground">We couldn’t verify your session. You can try signing in again.</p>}
       <SignInForm authenticate={async (identifier, password) => {
         await signInPlatform(identifier, password)

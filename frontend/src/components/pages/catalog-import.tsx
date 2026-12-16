@@ -147,7 +147,7 @@ export function CatalogImport({ locations, onImported }: {
                   setFile(selected)
                   setReview(undefined)
                 }} />
-              <Attachment className="w-full flex-nowrap" state={busy === "commit" ? "uploading" : busy === "preview" ? "processing"
+              <Attachment className="min-h-24 w-full flex-nowrap border-dashed bg-background p-4" state={busy === "commit" ? "uploading" : busy === "preview" ? "processing"
                 : currentFile ? "done" : "idle"}>
                 <AttachmentMedia>{busy ? <Spinner aria-hidden /> : currentFile ? <FileSpreadsheet aria-hidden /> : <FileUp aria-hidden />}</AttachmentMedia>
                 <AttachmentContent>
@@ -160,7 +160,7 @@ export function CatalogImport({ locations, onImported }: {
                   aria-describedby="catalog-import-formats"
                   disabled={fileLocked} className="cursor-pointer disabled:cursor-default" onClick={() => input.current?.click()} />
                 {currentFile && !fileLocked && <AttachmentActions>
-                  <AttachmentAction type="button" size="default" className="size-8 p-0" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
+                  <AttachmentAction type="button" size="icon-sm" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
                 </AttachmentActions>}
               </Attachment>
               <FieldDescription id="catalog-import-formats">CSV, XLS, XLSX, or JSON. Up to 512 KB. For Excel, use the first worksheet.</FieldDescription>
@@ -189,21 +189,21 @@ export function CatalogImport({ locations, onImported }: {
           {canImport && vendor && <p className="break-words text-sm text-muted-foreground">Import destination <strong>{vendor}</strong></p>}
         </CardContent>
         <CardFooter className="flex flex-wrap items-center justify-between gap-3">
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => downloadImportCsv(`${step.entity}-template.csv`, step.columns, [step.example])}>
+          <Button type="button" variant="outline" onClick={() => downloadImportCsv(`${step.entity}-template.csv`, step.columns, [step.example])}>
             <Download aria-hidden data-icon="inline-start" /> Download template
           </Button>
           <div className="flex flex-wrap items-center gap-2">
-            {stepIndex > 0 && <Button type="button" variant="ghost" className="min-h-11" disabled={Boolean(busy)} onClick={() => goTo(stepIndex - 1)}>Back</Button>}
+            {stepIndex > 0 && <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => goTo(stepIndex - 1)}>Back</Button>}
             {result ? <>
-              {result.failed > 0 && <Button type="button" variant="outline" className="min-h-11" onClick={() => { setCorrecting(true); changeFile() }}>Upload correction</Button>}
-              <Button type="button" className="min-h-11" onClick={() => goTo(stepIndex + 1)}>{stepIndex === importSteps.length - 1 ? "Review results" : "Next step"}
+              {result.failed > 0 && <Button type="button" variant="outline" onClick={() => { setCorrecting(true); changeFile() }}>Upload correction</Button>}
+              <Button type="button" onClick={() => goTo(stepIndex + 1)}>{stepIndex === importSteps.length - 1 ? "Review results" : "Next step"}
                 <ArrowRight aria-hidden data-icon="inline-end" />
               </Button>
             </> : <>
-              <Button type="button" variant="ghost" className="min-h-11" disabled={Boolean(busy)} onClick={skip}>Skip step</Button>
-              {canImport ? <Button type="button" className="min-h-11" disabled={Boolean(busy)} onClick={() => void commit()}>
+              <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={skip}>Skip step</Button>
+              {canImport ? <Button type="button" disabled={Boolean(busy)} onClick={() => void commit()}>
                 {busy === "commit" && <Spinner aria-hidden data-icon="inline-start" />}{busy === "commit" ? "Importing…" : "Import rows"}
-              </Button> : <Button type="button" className="min-h-11" disabled={!currentFile || Boolean(busy)} onClick={() => void reviewFile()}>
+              </Button> : <Button type="button" disabled={!currentFile || Boolean(busy)} onClick={() => void reviewFile()}>
                 {busy === "preview" && <Spinner aria-hidden data-icon="inline-start" />}{busy === "preview" ? "Checking file…" : "Preview file"}
               </Button>}
             </>}

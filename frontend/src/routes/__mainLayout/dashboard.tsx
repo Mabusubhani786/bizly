@@ -1,15 +1,18 @@
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { ArrowRight, ChevronRight, RotateCw, ShoppingBag } from "lucide-react"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
+import { WorkspaceTable } from "@/components/workspace-table"
+import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { canOpenPage, vendorPages, workspaceIcon } from "@/config/menu"
 import { analyticsPeriods, recordLabel, vendorRecords } from "@/config/vendor-records"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { workspaceApi } from "@/lib/api"
 import type { User } from "@/lib/types"
 
@@ -39,9 +42,7 @@ type Order = {
 
 type SalesLocation = { uuid: string; name: string }
 
-const DashboardOrderMix = lazy(() => import("@/components/pages/dashboard-order-mix").then(module => ({ default: module.DashboardOrderMix })))
-
-const panel = "min-w-0 rounded-xl border bg-card p-4 sm:p-6"
+const panel = "min-w-0 rounded-xl border bg-card p-3 sm:p-4"
 const panelTitle = "text-lg font-semibold tracking-tight sm:text-xl"
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 
@@ -81,24 +82,22 @@ function Dashboard({ account }: { account: User }) {
   const sales = showSales && <SalesOverview account={account} revision={revision} retry={refresh} />
 
   return (
-    <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-5 sm:gap-6">
+    <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-4">
       <WorkspaceTabs label="Dashboard" actions={
-        <Button className="min-h-11" nativeButton={false} render={<Link to="/workspace/$section" params={{ section: "orders" }} />}>
+        <Button nativeButton={false} render={<Link to="/workspace/$section" params={{ section: "orders" }} />}>
           <ShoppingBag aria-hidden data-icon="inline-start" /> Open orders
         </Button>
       } />
 
       {owner ? (
         <>
-          <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] sm:gap-6">
-            {sales}
-            {orders}
-          </div>
+          {sales}
+          {orders}
           <Shortcuts account={account} owner />
         </>
       ) : (
         <>
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] sm:gap-6">
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             {orders}
             <Shortcuts account={account} owner={false} />
           </div>
@@ -145,7 +144,7 @@ function SalesOverview({ account, revision, retry }: { account: User; revision: 
               label: visibleRows.some(other => other !== row && other.currency_code === row.currency_code)
                 ? `${row.currency_code} (scale ${row.currency_exponent})` : row.currency_code,
             }))} />}
-          <Button aria-label="Refresh sales and orders" variant="outline" className="size-11 p-0" size="default" disabled={pending} onClick={retry}>
+          <Button aria-label="Refresh sales and orders" variant="outline" size="icon-sm" disabled={pending} onClick={retry}>
             {pending ? <Spinner aria-hidden /> : <RotateCw aria-hidden />}
           </Button>
         </div>
@@ -190,7 +189,7 @@ function SalesFigures({ row, showCurrency }: { row: Sales; showCurrency: boolean
     <>
       <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
         {metrics.map(metric => (
-          <div key={metric.label} className="min-w-0 rounded-lg border bg-background/50 px-3 py-3 first:col-span-2 sm:px-4 sm:first:col-span-1">
+          <div key={metric.label} className="min-w-0 rounded-lg border bg-background px-3 py-2 first:col-span-2 sm:first:col-span-1">
             <dt className="text-sm text-muted-foreground">{metric.label}</dt>
             <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-2xl">{metric.value}</dd>
           </div>
@@ -202,7 +201,7 @@ function SalesFigures({ row, showCurrency }: { row: Sales; showCurrency: boolean
           {showCurrency && <span className="text-sm text-muted-foreground">{row.currency_code}</span>}
         </div>
         {row.dine_in_count || row.takeaway_count
-          ? <Suspense fallback={<Skeleton className="h-36 w-full" />}><DashboardOrderMix dineIn={row.dine_in_count} takeaway={row.takeaway_count} /></Suspense>
+          ? <DashboardOrderMix dineIn={row.dine_in_count} takeaway={row.takeaway_count} />
           : <p className="py-6 text-sm text-muted-foreground">No dine-in or takeaway orders in this period.</p>}
       </div>
     </>
@@ -212,35 +211,39 @@ function SalesFigures({ row, showCurrency }: { row: Sales; showCurrency: boolean
 function RecentOrders({ revision, retry }: { revision: number; retry: () => void }) {
   const result = useDashboardRecords<Order>(`${vendorRecords.orders.endpoint}?page=1&limit=5`, revision)
   const rows = result?.response?.data ?? []
+  const mobile = useIsMobile()
   return (
     <section className={panel} aria-labelledby="recent-orders-title">
-      <h2 id="recent-orders-title" className={panelTitle}>Recent orders</h2>
-      <div className="mt-4" aria-busy={result?.revision !== revision}>
-        {!result ? <PanelSkeleton label="Loading orders" /> : result.failed ? (
-          <PanelError message="Recent orders couldn’t be loaded." retry={retry} />
-        ) : !rows.length ? (
-          <div className="grid min-h-40 place-content-center gap-2 rounded-lg border border-dashed px-4 text-center text-sm text-muted-foreground">
-            <ShoppingBag className="mx-auto size-5" aria-hidden />
-            <p>No orders in your workspace yet.</p>
-          </div>
-        ) : (
-          <ul className="divide-y border-y">
-            {rows.map(row => {
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="recent-orders-title" className={panelTitle}>Recent orders</h2>
+        <Link to="/workspace/$section" params={{ section: "orders" }} className="text-sm font-medium text-primary hover:underline">View all orders</Link>
+      </div>
+      <div className="mt-4">
+        {result && !result.failed && !rows.length ? <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">No orders in your workspace yet.</p>
+        : mobile && rows.length ? <ul className="divide-y border-y" aria-busy={result?.revision !== revision}>
+          {rows.map(row => {
+            const at = row.confirmed_at ?? row.created_time
+            return <li key={row.uuid} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+              <div className="min-w-0 wrap-anywhere">
+                <p className="font-semibold">{row.order_number ?? "Draft order"}</p>
+                <p className="text-xs text-muted-foreground"><time dateTime={at}>{dateTime.format(new Date(at))}</time>{row.location?.name && ` · ${row.location.name}`}</p>
+              </div>
+              <Badge variant="status" data-status={row.status}>{recordLabel(row.status)}</Badge>
+            </li>
+          })}
+        </ul> : <WorkspaceTable label="Recent orders" rowKey={row => row.uuid} rows={result ? rows : undefined}
+          refreshing={result?.revision !== revision} onRetry={retry}
+          error={result?.failed ? "Recent orders couldn’t be loaded." : undefined}
+          emptyMessage="No orders in your workspace yet."
+          columns={[
+            { key: "order", label: "Order", cell: row => <span className="font-semibold">{row.order_number ?? "Draft order"}</span> },
+            { key: "location", label: "Location", className: "hidden sm:table-cell", cell: row => row.location?.name ?? "—" },
+            { key: "created", label: "Time", cell: row => {
               const at = row.confirmed_at ?? row.created_time
-              return (
-                <li key={row.uuid} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 py-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium wrap-anywhere">{row.order_number ?? "Draft order"}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-                      <time dateTime={at}>{dateTime.format(new Date(at))}</time>{row.location?.name && ` · ${row.location.name}`}
-                    </p>
-                  </div>
-                  <Badge variant="status" data-status={row.status}>{recordLabel(row.status)}</Badge>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+              return <time dateTime={at} className="text-muted-foreground">{dateTime.format(new Date(at))}</time>
+            } },
+            { key: "status", label: "Status", cell: row => <Badge variant="status" data-status={row.status}>{recordLabel(row.status)}</Badge> },
+          ]} />}
       </div>
     </section>
   )
@@ -260,18 +263,18 @@ function Shortcuts({ account, owner }: { account: User; owner: boolean }) {
   return (
     <section className={panel} aria-labelledby="shortcuts-title">
       <h2 id="shortcuts-title" className={panelTitle}>{owner ? "Shortcuts" : "Shift tools"}</h2>
-      <ul className={`mt-4 grid gap-2.5 ${owner ? "md:grid-cols-3" : ""}`}>
+      <ul className={`mt-4 grid grid-cols-3 gap-2 ${owner ? "" : "xl:grid-cols-1"}`}>
         {links.map(({ page, description }) => {
           const Icon = workspaceIcon(page)
           return (
             <li key={page.id}>
-              <Link to={page.path} className="flex min-h-16 items-center gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
+              <Link to={page.path} className="flex h-full min-h-16 flex-col items-center justify-center gap-1.5 rounded-lg border p-1.5 text-center transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring md:flex-row md:justify-start md:gap-3 md:p-3 md:text-left">
                 <Icon aria-hidden className="size-5 shrink-0 text-primary" />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{page.label}</span>
-                  <span className="block text-xs leading-relaxed text-muted-foreground">{description}</span>
+                  <span className="block text-xs font-semibold sm:text-sm">{page.label}</span>
+                  <span className="hidden text-xs leading-relaxed text-muted-foreground md:block">{description}</span>
                 </span>
-                <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <ChevronRight aria-hidden className="hidden size-4 shrink-0 text-muted-foreground md:block" />
               </Link>
             </li>
           )
@@ -293,6 +296,6 @@ function PanelSkeleton({ label }: { label: string }) {
 function PanelError({ message, retry }: { message: string; retry: () => void }) {
   return <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm">
     <p>{message}</p>
-    <Button variant="outline" className="min-h-11" onClick={retry}>Try again <ArrowRight aria-hidden /></Button>
+    <Button variant="outline" onClick={retry}>Try again <ArrowRight aria-hidden /></Button>
   </div>
 }

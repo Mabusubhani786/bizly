@@ -24,7 +24,7 @@ export interface WorkspacePage {
   staffRevenueVisibility?: boolean
 }
 
-type Account = { role_code: string; permissions?: string[]; revenue_visible?: boolean }
+export type WorkspaceAccount = { role_code: string; permissions?: string[]; revenue_visible?: boolean }
 type WorkspaceMenuGroup = Pick<WorkspacePage, "id" | "label" | "icon"> & { children: readonly WorkspacePage[] }
 type WorkspaceMenuItem = WorkspacePage | WorkspaceMenuGroup
 
@@ -33,7 +33,7 @@ export const parentPages: readonly WorkspacePage[] = parentConfig
 export const vendorPages = vendorMenu.flatMap(item => "children" in item ? item.children : [item])
 export const settingsTabs = vendorConfig.settingsTabs
 
-export function vendorNavigation(account: Account) {
+export function vendorNavigation(account: WorkspaceAccount) {
   const visible = (page: WorkspacePage) => !page.hidden && canOpenPage(account, page)
   return vendorMenu.flatMap<WorkspaceMenuItem>(item => {
     if (!("children" in item)) return visible(item) ? [item] : []
@@ -42,14 +42,14 @@ export function vendorNavigation(account: Account) {
   })
 }
 
-export function vendorTabs(account: Account, page: WorkspacePage) {
+export function vendorTabs(account: WorkspaceAccount, page: WorkspacePage) {
   const group = vendorNavigation(account).find(item => "children" in item && item.children.some(child => child.id === page.id))
   return group && "children" in group
     ? { navigationLabel: group.label, pages: group.children }
     : {}
 }
 
-export function canOpenPage(user: Account, page: WorkspacePage) {
+export function canOpenPage(user: WorkspaceAccount, page: WorkspacePage) {
   if (page.roles.includes(user.role_code)) return true
   return user.role_code === "VENDOR_STAFF" && (
     Boolean(page.staffRevenueVisibility && user.revenue_visible) ||

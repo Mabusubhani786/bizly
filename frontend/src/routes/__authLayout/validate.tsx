@@ -43,11 +43,11 @@ function RouteComponent() {
               pattern="[0-9]*"
               placeholder="000000"
               maxLength={6}
-              className="h-9 tracking-[0.3em]"
+              className="tracking-[0.3em]"
             />
           </Field>
 
-          <Button type="submit" className="h-9 w-full">
+          <Button type="submit" className="w-full">
             Verify
           </Button>
         </FieldGroup>

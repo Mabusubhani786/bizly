@@ -1,16 +1,20 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { Link } from "@tanstack/react-router"
+import { cn } from "cn"
 
 type WorkspaceTab = { path: string; label: string }
 
-export function WorkspaceTabs({ label, activePath, navigationLabel = label, pages, actions }: {
+export function WorkspaceTabs({ label, activePath, navigationLabel = label, pages, actions, toolbar, filter }: {
   label: string
   activePath?: string
   navigationLabel?: string
   pages?: readonly WorkspaceTab[]
   actions?: ReactNode
+  toolbar?: ReactNode
+  filter?: ReactNode
 }) {
   const rail = useRef<HTMLElement>(null)
+  const hasToolbar = Boolean(toolbar || filter)
 
   useLayoutEffect(() => {
     const nav = rail.current
@@ -33,21 +37,29 @@ export function WorkspaceTabs({ label, activePath, navigationLabel = label, page
     }
   }, [activePath])
 
-  if (!pages && !actions) return <h1 className="sr-only">{label}</h1>
-
   return (
-    <div className="flex min-w-0 items-center gap-2 border-b sm:gap-4">
-      <h1 className="sr-only">{label}</h1>
-      {pages && <nav ref={rail} aria-label={`${navigationLabel} tabs`}
-        className="relative flex min-w-0 flex-1 items-stretch overflow-x-auto overscroll-x-contain px-1 [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:bg-muted-foreground/50">
-        {pages.map(page => <Link key={page.path} to={page.path}
-          activeOptions={{ exact: true, includeSearch: false, includeHash: false }}
-          aria-current={page.path === activePath ? "page" : undefined}
-          className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-2 pt-0.5 text-sm font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:text-foreground sm:px-3">
-          {page.label}
-        </Link>)}
-      </nav>}
-      {actions && <div className="ml-auto flex shrink-0 items-center gap-2 pb-1 sm:pb-0">{actions}</div>}
+    <div className="@container flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{label}</h1>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {pages && <div className={cn("min-w-0",
+        hasToolbar && "grid gap-2 @min-[44rem]:items-end @min-[44rem]:border-b",
+        hasToolbar && (filter ? "@min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,27rem)]"
+          : "@min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,21rem)]"))}>
+        <nav ref={rail} aria-label={`${navigationLabel} tabs`}
+          className={cn("relative flex min-w-0 items-stretch overflow-x-auto overscroll-x-contain border-b [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:bg-muted-foreground/50", hasToolbar && "@min-[44rem]:border-b-0")}>
+          {pages.map(page => <Link key={page.path} to={page.path} preload={page.path === activePath ? false : "intent"}
+            activeOptions={{ exact: true, includeSearch: false, includeHash: false }}
+            className="inline-flex min-h-9 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-2 pt-0.5 text-sm font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:text-foreground sm:px-3">
+            {page.label}
+          </Link>)}
+        </nav>
+        {hasToolbar && <div className="flex min-w-0 items-center gap-2 @min-[44rem]:pb-1">
+          {filter}
+          {toolbar && <div className="min-w-0 flex-1">{toolbar}</div>}
+        </div>}
+      </div>}
     </div>
   )
 }

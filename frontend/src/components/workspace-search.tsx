@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react"
 import { Search, X } from "lucide-react"
 import { cn } from "cn"
+import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 
@@ -18,24 +19,23 @@ export function WorkspaceSearch({ label, query, placeholder, children, actions, 
   if (draft.query !== query) setDraft({ query, value: query })
 
   return (
-    <form role="search" aria-label={label} className="rounded-lg border bg-card p-2 sm:p-3" onSubmit={event => {
+    <form role="search" aria-label={label} onSubmit={event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
       onSearch(String(fields.get("q") ?? "").trim(), fields)
     }}>
-      <FieldGroup className={cn("flex flex-row flex-wrap items-end gap-2.5",
-        "sm:[&_[role=combobox]]:h-9 sm:[&_[data-slot=field]_[data-slot=input-group]]:h-9",
-        children && "[&>[data-slot=field]:not(:first-child)]:w-auto [&>[data-slot=field]:not(:first-child)]:flex-[0_1_9rem]")}>
-        <Field className={cn("min-w-40 sm:max-w-md", children ? "flex-[1_1_100%] sm:flex-[1_1_13rem]" : "flex-[1_1_11rem]")}>
-          <FieldLabel htmlFor={inputId} className="sr-only">{label}</FieldLabel>
-          <InputGroup className="h-11 rounded-control border-border bg-background sm:h-9">
-            <InputGroupInput ref={input} id={inputId} name="q" type="search" className="h-full min-w-0 text-base placeholder:text-muted-foreground sm:text-sm [&::-webkit-search-cancel-button]:hidden"
-              value={draft.value} placeholder={placeholder ?? label}
-              onChange={event => setDraft({ query, value: event.currentTarget.value })} />
-            <InputGroupAddon><Search aria-hidden /></InputGroupAddon>
-            <InputGroupAddon align="inline-end" className="gap-1 py-0">
-              {(draft.value || query) && <InputGroupButton size="sm" className="size-11 p-0 sm:size-8" aria-label="Clear search"
-                onClick={event => {
+      <FieldGroup className="flex flex-row flex-wrap items-end gap-2 [&>[data-slot=field]]:min-w-0 [&>[data-slot=field]]:flex-[1_1_8rem] sm:[&>[data-slot=field]]:max-w-36">
+        <div className={cn("flex min-w-0 items-center gap-2 sm:max-w-md",
+          children ? "flex-[1_1_100%] sm:flex-[1_1_15rem]" : "flex-[1_1_12rem]")}>
+          <Field className="min-w-0 flex-1">
+            <FieldLabel htmlFor={inputId} className="sr-only">{label}</FieldLabel>
+            <InputGroup className="bg-background">
+              <InputGroupInput ref={input} id={inputId} name="q" type="search" className="[&::-webkit-search-cancel-button]:hidden"
+                value={draft.value} placeholder={placeholder ?? label}
+                onChange={event => setDraft({ query, value: event.currentTarget.value })} />
+              <InputGroupAddon><Search aria-hidden /></InputGroupAddon>
+              {(draft.value || query) && <InputGroupAddon align="inline-end" className="py-0">
+                <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={event => {
                   const form = event.currentTarget.form
                   setDraft({ query, value: "" })
                   if (query && form) {
@@ -45,14 +45,13 @@ export function WorkspaceSearch({ label, query, placeholder, children, actions, 
                   }
                   input.current?.focus()
                 }}>
-                <X aria-hidden />
-              </InputGroupButton>}
-              <InputGroupButton type="submit" size="sm" variant="secondary" className="h-11 border-l border-border sm:h-7">
-                Search
-              </InputGroupButton>
-            </InputGroupAddon>
-          </InputGroup>
-        </Field>
+                  <X aria-hidden />
+                </InputGroupButton>
+              </InputGroupAddon>}
+            </InputGroup>
+          </Field>
+          <Button type="submit" size="sm" variant="outline">Search</Button>
+        </div>
         {children}
         {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
       </FieldGroup>

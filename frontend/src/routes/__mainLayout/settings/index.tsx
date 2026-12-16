@@ -5,6 +5,7 @@ import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet
 import { WorkspacePagination } from "@/components/workspace-pagination"
 import { VendorImages } from "@/components/pages/vendor-images"
 import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
+import { WorkspaceCardsSkeleton } from "@/components/pages/platform-page-state"
 import { SheetTrigger } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
@@ -23,6 +24,9 @@ import { vendorProfilePayload } from "@/lib/vendor-media"
 import { readSession } from "@/lib/session"
 
 export const Route = createFileRoute("/__mainLayout/settings/")({
+  pendingMs: 0,
+  pendingMinMs: 0,
+  pendingComponent: () => <WorkspaceCardsSkeleton label="Loading settings" />,
   component: Settings,
 })
 
@@ -80,10 +84,10 @@ function Settings() {
   }
 
   return (
-    <div className="flex flex-col items-start gap-5">
+    <div className="grid items-start gap-5 lg:grid-cols-2">
       {owner && (
         <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
-          <Card className="w-full max-w-xl">
+          <Card className="lg:col-span-2">
             <CardHeader><CardTitle><h2>Workspace setup</h2></CardTitle></CardHeader>
             <CardContent>
               <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
@@ -92,7 +96,7 @@ function Settings() {
               }}>Review setup</SheetTrigger>
             </CardContent>
           </Card>
-          <Card className="w-full max-w-xl">
+          <Card className="h-full">
             <CardHeader><CardTitle><h2>Business profile</h2></CardTitle></CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
@@ -100,6 +104,11 @@ function Settings() {
                 setProfile(null)
                 void loadProfile()
               }}>Edit business profile</SheetTrigger>
+            </CardContent>
+          </Card>
+          <Card className="h-full">
+            <CardHeader><CardTitle><h2>Vendor images</h2></CardTitle></CardHeader>
+            <CardContent>
               <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("images")
                 setTargets(undefined)
@@ -107,7 +116,7 @@ function Settings() {
               }}>Manage images</SheetTrigger>
             </CardContent>
           </Card>
-          <Card className="w-full max-w-xl">
+          <Card className="lg:col-span-2">
             <CardHeader><CardTitle><h2>Uploads awaiting account review</h2></CardTitle></CardHeader>
             <CardContent>
               <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
@@ -117,10 +126,10 @@ function Settings() {
               }}>Check held uploads</SheetTrigger>
             </CardContent>
           </Card>
-          <Card className="w-full max-w-xl">
+          <Card className="border-destructive/30 lg:col-span-2">
             <CardHeader><CardTitle><h2>Request account deletion</h2></CardTitle></CardHeader>
             <CardContent>
-              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              <SheetTrigger render={<Button variant="destructive" disabled={busy} />} onClick={() => {
                 setError("")
                 setPanel("deletion")
               }}>Request account deletion</SheetTrigger>

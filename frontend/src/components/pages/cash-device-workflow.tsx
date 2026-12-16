@@ -189,8 +189,11 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
     : panel === "move" ? "Record cash movement" : "Close cash drawer"
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
     <Card><CardContent className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold tracking-tight">Current drawer</h2>
         <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Unregistered"}</Badge>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         {!!binding?.deadline && <span className="text-sm">{outbox.waiting} waiting · {outbox.held} need attention</span>}
         {!binding && <Button size="sm" variant="outline" onClick={() => { setProblem(""); setPanel("register") }}>Register this browser</Button>}
         {binding && !ready && <Button size="sm" variant="outline" disabled={busy} onClick={prepare}>Prepare approved device</Button>}

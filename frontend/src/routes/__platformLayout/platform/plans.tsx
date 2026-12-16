@@ -9,13 +9,13 @@ import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { ApiError, platformRequest, type PageInfo } from "@/lib/api"
 import { WorkspacePagination } from "@/components/workspace-pagination"
+import { WorkspaceTable } from "@/components/workspace-table"
 import type { PlatformPlan } from "@/lib/platform-types"
 
 export const Route = createFileRoute("/__platformLayout/platform/plans")({
@@ -42,6 +42,12 @@ function Plans() {
   const plan = panel && panel.mode !== "create" ? panel.plan : null
   const viewing = panel?.mode === "view" && plan !== null
 
+  function planRate(item: PlatformPlan) {
+    if (item.price_minor === null || !item.price_currency) return "—"
+    const format = new Intl.NumberFormat(undefined, { style: "currency", currency: item.price_currency })
+    return format.format(item.price_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2))
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const values = new FormData(event.currentTarget)
@@ -67,7 +73,7 @@ function Plans() {
   return (
     <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
       <PlatformTabs page="Plans" actions={
-        <SheetTrigger render={<Button className="min-h-11 sm:min-h-0" />} onClick={() => { setPanel({ mode: "create" }) }}>
+        <SheetTrigger render={<Button />} onClick={() => { setPanel({ mode: "create" }) }}>
           <Plus aria-hidden data-icon="inline-start" /> Create plan
         </SheetTrigger>
       } />
@@ -91,7 +97,7 @@ function Plans() {
                 ["Staff limit", plan.staff_limit],
                 ["Location limit", plan.location_limit],
                 ["Billing period", plan.billing_period],
-                ["Price", plan.price_minor === null ? "—" : `${plan.price_minor} ${plan.price_currency ?? ""} minor units`],
+                ["Price", planRate(plan)],
               ].map(([label, value]) => (
                 <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>
               ))}
@@ -126,23 +132,19 @@ function Plans() {
           )}
         </WorkspaceSheet>
       )}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {plans.map(item => (
-          <Card key={item.id}>
-            <CardHeader>
-              <CardTitle><h2>{item.name}</h2></CardTitle>
-              <CardDescription>{item.is_active ? "Active" : "Retired"} · {item.billing_period}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col items-start gap-3">
-              <p>{item.staff_limit} staff · {item.location_limit} locations</p>
-              <ButtonGroup aria-label={`Actions for ${item.name}`}>
-                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</SheetTrigger>
-                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</SheetTrigger>
-              </ButtonGroup>
-            </CardContent>
-          </Card>
-        ))}
-        {!plans.length && <Empty className="col-span-full"><EmptyHeader><EmptyDescription>No plans yet.</EmptyDescription></EmptyHeader></Empty>}
+      <div className="mt-5">
+        <WorkspaceTable label="Subscription plans" rows={plans} rowKey={item => item.id} emptyMessage="No plans yet."
+          columns={[
+            { key: "name", label: "Plan", cell: item => <div><h2 className="font-semibold">{item.name}</h2><span className="text-xs text-muted-foreground">{item.code}</span></div> },
+            { key: "rate", label: "Rate", cell: item => planRate(item) },
+            { key: "staff", label: "Staff limit", className: "hidden sm:table-cell", cell: item => item.staff_limit },
+            { key: "location", label: "Location limit", className: "hidden sm:table-cell", cell: item => item.location_limit },
+            { key: "availability", label: "Availability", cell: item => <Badge variant="status" data-status={item.is_active ? "active" : "retired"}>{item.is_active ? "Active" : "Retired"} · {item.billing_period}</Badge> },
+            { key: "actions", label: "Actions", className: "w-px text-right", cell: item => <ButtonGroup aria-label={`Actions for ${item.name}`}>
+                <SheetTrigger render={<Button size="xs" variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</SheetTrigger>
+                <SheetTrigger render={<Button size="xs" variant="outline" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</SheetTrigger>
+              </ButtonGroup> },
+          ]} />
       </div>
       <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { page } })} />
     </WorkspaceSheetRoot>

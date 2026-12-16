@@ -18,7 +18,7 @@ export function WorkspaceDateTime({ name, label, calendarLabel }: { name: string
       <Input name={name} id={name} type="datetime-local" value={value}
         onChange={event => setValue(event.currentTarget.value)} required />
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button size="default" variant="outline" type="button" aria-label={calendarLabel} />}>
+        <PopoverTrigger render={<Button variant="outline" type="button" aria-label={calendarLabel} />}>
           <CalendarDays aria-hidden />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-auto p-0">

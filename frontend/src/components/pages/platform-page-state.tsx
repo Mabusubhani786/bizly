@@ -10,43 +10,45 @@ import { WorkspaceTabs } from "@/components/workspace-tabs"
 import { parentPages, workspacePage } from "@/config/menu"
 
 export function PlatformTabs({ page, actions }: { page: string; actions?: ReactNode }) {
-  return <WorkspaceTabs label={page} navigationLabel="Platform" pages={parentPages}
+  return <WorkspaceTabs label={page === "Overview" ? "Platform overview" : page} navigationLabel="Platform" pages={parentPages}
     activePath={parentPages.find(item => item.label === page)?.path} actions={actions} />
 }
 
 export function PlatformPageSkeleton({ page }: { page: string }) {
   return (
-    <section aria-label={`Loading ${page}`} aria-busy="true" className="space-y-6">
-      {page === "Workspace" ? <Skeleton aria-hidden="true" className="h-11 w-full motion-reduce:animate-none" />
-        : <PlatformTabs page={page} actions={<Skeleton aria-hidden="true" className="h-8 w-24 motion-reduce:animate-none" />} />}
+    <section aria-label={`Loading ${page}`} className="space-y-4">
+      <PlatformTabs page={page} actions={<Skeleton aria-hidden="true" className="h-9 w-24 sm:h-7" />} />
       <span role="status" className="sr-only">Loading {page.toLowerCase()}…</span>
-      {page === "Vendors" ? (
-        <div aria-hidden="true" className="space-y-4">
-          <Card><CardContent className="grid gap-3 sm:grid-cols-4">
-            {Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="h-9 motion-reduce:animate-none" />
-            ))}
-          </CardContent></Card>
-          <Card><CardContent className="flex flex-col gap-3">
-            <Skeleton className="h-5 w-1/2 motion-reduce:animate-none" />
-            {Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="h-9 motion-reduce:animate-none" />
-            ))}
-          </CardContent></Card>
-        </div>
+      {page === "Overview" ? (
+        <WorkspaceCardsSkeleton columns="grid-cols-2 lg:grid-cols-4" />
       ) : (
-        <div aria-hidden="true" className={page === "Overview" ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
-          {Array.from({ length: page === "Overview" ? 6 : 3 }, (_, index) => (
-            <Card key={index}><CardContent className="flex flex-col gap-3">
-              <Skeleton className="h-4 w-3/4 motion-reduce:animate-none" />
-              <Skeleton className="h-6 w-1/3 motion-reduce:animate-none" />
-              {page === "Plans" && <Skeleton className="h-8 w-20 motion-reduce:animate-none" />}
-            </CardContent></Card>
-          ))}
+        <div aria-hidden="true" className="space-y-4">
+          {page === "Vendors" && <div className="flex flex-wrap gap-2">
+            <Skeleton className="h-9 w-full max-w-sm rounded-none sm:h-7" />
+            {[0, 1, 2].map(filter => <Skeleton key={filter} className="h-9 w-24 rounded-none sm:h-7" />)}
+          </div>}
+          <div className="divide-y rounded-lg border bg-card">
+            {[0, 1, 2, 3, 4].map(row => <div key={row} className="grid h-9 grid-cols-3 items-center gap-3 px-3">
+              <Skeleton className="h-3 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>)}
+          </div>
         </div>
       )}
     </section>
   )
+}
+
+export function WorkspaceCardsSkeleton({ label, columns = "sm:grid-cols-2" }: { label?: string; columns?: string }) {
+  return <div role={label ? "status" : undefined} aria-label={label} className={`grid gap-3 ${columns}`}>
+    {[0, 1, 2, 3].map(index => <Card key={index} aria-hidden="true">
+      <CardContent className="space-y-3">
+        <Skeleton className="h-4 w-1/2" />
+        <Skeleton className="h-6 w-2/3" />
+      </CardContent>
+    </Card>)}
+  </div>
 }
 
 export function PlatformPageError({ error, reset, workspace = "platform" }: ErrorComponentProps & { workspace?: "platform" | "vendor" }) {

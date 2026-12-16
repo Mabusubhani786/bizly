@@ -11,7 +11,7 @@ function SettingsLayout() {
   const pathname = useRouterState({ select: state => state.location.pathname.replace(/\/+$/, "") })
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <WorkspaceTabs label={pathname === "/settings" ? "Settings" : "Bizly color palette"}
+      <WorkspaceTabs label="Settings"
         navigationLabel="Settings" activePath={pathname} pages={settingsTabs} />
       <Outlet />
     </div>

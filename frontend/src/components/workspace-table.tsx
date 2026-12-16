@@ -35,26 +35,30 @@ export function WorkspaceTable<Row>({
   )
 
   const loading = !rows || refreshing
+  const tableColumns = columns.map(column => ({
+    ...column,
+    spacing: cn("px-2.5 sm:px-3", column.key === "actions" && "w-px whitespace-nowrap", column.className),
+  }))
 
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border bg-card text-card-foreground">
       {loading && <span role="status" className="sr-only">Loading {label.toLowerCase()}…</span>}
       <div aria-busy={loading}>
         <Table aria-label={label} className="tabular-nums">
-          <TableHeader className="bg-muted/65">
-            <TableRow>{columns.map(column => (
-              <TableHead key={column.key} scope="col" className={cn("h-10 px-3 sm:px-4", column.className)}>{column.label}</TableHead>
+          <TableHeader className="bg-muted">
+            <TableRow>{tableColumns.map(column => (
+              <TableHead key={column.key} scope="col" className={cn("h-8", column.spacing)}>{column.label}</TableHead>
             ))}</TableRow>
           </TableHeader>
           <TableBody>
             {rows ? rows.map((row, index) => (
-              <TableRow key={rowKey(row, index)}>{columns.map(column => (
-                <TableCell key={column.key} className={cn("h-11 px-3 sm:px-4", column.className)}>{column.cell(row)}</TableCell>
+              <TableRow key={rowKey(row, index)}>{tableColumns.map(column => (
+                <TableCell key={column.key} className={cn("h-9 whitespace-normal wrap-anywhere", column.spacing)}>{column.cell(row)}</TableCell>
               ))}</TableRow>
             )) : Array.from({ length: 5 }, (_, index) => (
-              <TableRow key={index} aria-hidden>{columns.map(column => (
-                <TableCell key={column.key} className={cn("h-11 px-3 sm:px-4", column.className)}>
-                  <Skeleton className="h-3 w-14 motion-reduce:animate-none" />
+              <TableRow key={index} aria-hidden>{tableColumns.map(column => (
+                <TableCell key={column.key} className={cn("h-9", column.spacing)}>
+                  <Skeleton className="inline-block h-3 w-full max-w-14 align-middle" />
                 </TableCell>
               ))}</TableRow>
             ))}

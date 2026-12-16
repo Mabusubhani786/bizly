@@ -1,62 +1,101 @@
-# Bizly pages and their purpose
+# Bizly pages, menus, and data
 
-This inventory follows the [frontend route tree](../frontend/src/routeTree.gen.ts), [vendor navigation](../frontend/src/config/vendor-pages.json) and [platform navigation](../frontend/src/config/parent-pages.json). The [project overview](./PROJECT_OVERVIEW.md) explains how the pages fit into the business workflows.
+Use this inventory to find a page by role, see where it sits in the sidebar or tab row, and identify the records it displays or changes. Navigation comes from the [vendor menu](../frontend/src/config/vendor-pages.json), [platform menu](../frontend/src/config/parent-pages.json), and [route tree](../frontend/src/routeTree.gen.ts). Record names refer to the [parent schema](../backend/drizzle/parent/schema.ts), [vendor schema](../backend/drizzle/schema.ts), and [vendor workflow schema](../backend/drizzle/workflow-schema.ts).
 
-## Sign-in and account access
+The `bizly` parent database holds platform accounts, the vendor directory, plans, and provisioning and lifecycle records. Each vendor database holds its own users, catalog, trading records, and operational history.
 
-| Page               | Route                      | Who uses it            | Purpose                                                                                                                                     |
-| ------------------ | -------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vendor sign-in     | `/<customer_code>/sign-in` | Vendor Owner and Staff | Open the correct vendor workspace and authenticate. The vendor provides the organization-specific link.                                     |
-| Platform sign-in   | `/platform`                | Super Admin            | Sign in to platform administration. An existing platform session opens Platform Overview.                                                   |
-| Vendor activation  | `/activate`                | Invited Vendor Owner   | Set the initial password using the activation link and prepare the account for its first sign-in.                                           |
-| Account password   | `/account-password`        | Vendor Owner and Staff | Request a reset email, accept a staff invitation, set a new password from a reset link, or change the password on an authenticated account. |
-| Sign-up            | `/sign-up`                 | Visitor                | Placeholder form for account registration. Vendor onboarding uses provisioning and invitation links.                                        |
-| Email verification | `/validate`                | Visitor                | Placeholder form for entering a verification code. Verify and resend actions are unwired.                                                   |
+## Role-based navigation
 
-## Platform administration
+| Role | Sidebar in display order |
+| --- | --- |
+| Super Admin (`SUPER_ADMIN`) | **Platform** opens Overview. The platform sidebar footer links to the public Color palette reference and provides Sign out. |
+| Vendor Owner (`VENDOR_OWNER`) | Dashboard → Orders → Catalog → Operations → Analytics → Notifications → Management → Settings. The account menu includes Change password, Settings, and Log out. |
+| Vendor Staff (`VENDOR_STAFF`) | Dashboard → Orders → Catalog → Operations → Analytics if revenue access is enabled → Notifications → Management. The account menu includes Change password and Log out. |
 
-These pages require a Super Admin session.
+A vendor sidebar group opens its first accessible page. The group’s child pages appear as tabs in the page content. Staff access to an individual action depends on the permission and location rules in the [tenant access guard](../backend/src/router/tenant-access.ts).
 
-| Page     | Route                | Purpose                                                                                                                                                                                       |
-| -------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview | `/platform/overview` | Review platform health and trading operations, then follow up in Vendors or Plans.                                                                                                            |
-| Vendors  | `/platform/vendors`  | Provision vendors, review activation and provisioning status, manage profiles and plans, record subscription payments, and review lifecycle actions such as suspension, deletion and restore. |
-| Plans    | `/platform/plans`    | Review, create and edit subscription plans, including pricing, billing periods, availability, staff limits and location limits.                                                               |
+| Sidebar menu | Page tabs in display order | Staff access |
+| --- | --- | --- |
+| Platform | Overview → Vendors → Plans | Super Admin only |
+| Catalog | Products → Categories → Menus → Pricing rules | Products, Categories, and Menus. The group opens Products. |
+| Operations | Inventory → Cash sessions → Reconciliation → Catalog import | Cash sessions plus Inventory with `inventory.adjust`. The group opens Inventory if granted, otherwise Cash sessions. |
+| Management | Staff → Locations → Devices → Audit log | Locations only. The group opens Locations. |
+| Settings | Workspace → Color palette | Vendor Owner only |
 
-## Vendor workspace
+Dashboard, Orders, Analytics, and Notifications are standalone pages. Inventory uses a view selector for Stock balances and Connected order ledger. Catalog import uses a stepper. The Business profile form uses Logo URL and Upload image tabs inside the Sheet.
 
-The access column describes who can open each page. The UI and API also check permissions for individual actions and apply location scope where relevant.
+## Super Admin pages
 
-| Page                    | Route                       | Access                                  | Purpose                                                                                                                                                                                            |
-| ----------------------- | --------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dashboard               | `/dashboard`                | Owner and Staff                         | See recent orders and open common workspaces. Sales cards follow the account's Analytics access.                                                                                                   |
-| Orders                  | `/workspace/orders`         | Owner and Staff                         | Browse orders by status, create or edit drafts, confirm sales, record payment, complete orders and open bills. Eligible users can cancel or return items, and Owners can record refund settlement. |
-| Products                | `/workspace/products`       | Owner and Staff                         | Browse sellable items, variants, prices, availability and stock. Owners manage product records. Staff with `catalog.edit` can toggle availability.                                                 |
-| Categories              | `/workspace/categories`     | Owner and Staff                         | Browse product categories. Owners organize products by maintaining categories and their display order.                                                                                             |
-| Menus                   | `/workspace/menus`          | Owner and Staff                         | Build menus from products. Owners can publish a customer-facing link and QR code or revoke publication.                                                                                            |
-| Pricing rules           | `/workspace/pricing`        | Owner                                   | Manage discounts, taxes and charges, including whether each rule applies automatically.                                                                                                            |
-| Inventory               | `/workspace/inventory`      | Owner and Staff with `inventory.adjust` | Review balances by product and location and inspect the stock movement ledger.                                                                                                                     |
-| Cash sessions           | `/workspace/cash`           | Owner and Staff                         | Open and close a drawer, record cash in and out, and view session history. Owners can review session details.                                                                                      |
-| Reconciliation          | `/workspace/reconciliation` | Owner                                   | Review exceptions from stock, cash and device uploads and record how they were resolved.                                                                                                           |
-| Catalog import          | `/workspace/imports`        | Owner                                   | Import catalog data from CSV or XLSX, review batch history and inspect per-row results.                                                                                                            |
-| Analytics               | `/workspace/analytics`      | Owner and Staff with revenue visibility | Review order counts, paid sales, discounts, tax, charges and refunds by time period and location.                                                                                                  |
-| Notifications           | `/workspace/notifications`  | Owner and Staff                         | Read operational alerts and mark messages as read.                                                                                                                                                 |
-| Staff                   | `/workspace/staff`          | Owner                                   | Invite and manage team members, assign locations, and set permissions, discount limits and revenue visibility.                                                                                     |
-| Locations               | `/workspace/locations`      | Owner and Staff                         | View business sites and the default location. Owners manage the location records.                                                                                                                  |
-| Devices                 | `/workspace/devices`        | Owner                                   | Review device status and last sync, approve pending devices, publish snapshots and manage the device lifecycle.                                                                                    |
-| Audit log               | `/workspace/audit`          | Owner                                   | Search recorded business actions and see the affected record, actor and time.                                                                                                                      |
-| Settings                | `/settings`                 | Owner                                   | Finish workspace setup, maintain the business profile and images, review held uploads and request account deletion.                                                                                |
-| Workspace color palette | `/settings/color-palette`   | Owner                                   | View the app's color reference from the Settings tabs.                                                                                                                                             |
-| About                   | `/about`                    | Owner and Staff                         | Placeholder for product information. The route is hidden from the main navigation.                                                                                                                 |
+| Page | Route | Page structure and actions | Records displayed or maintained |
+| --- | --- | --- | --- |
+| Overview | `/platform/overview` | Platform tabs, service health cards, vendor and plan counts, background jobs, and trading totals. Refresh reloads the summary. | API uptime, error rate, p95 latency, worker availability, vendor counts by status and plan, job counts, orders across active vendors, and sync records awaiting review. The page reads aggregate data. |
+| Vendors | `/platform/vendors` | Search and filter by business type, status, or plan. The paginated directory opens Create vendor and Vendor details Sheets. Details support profile and image management, plan changes, payment recording, activation delivery, provisioning retry, suspend, resume, schedule deletion, and restore when eligible. | Parent vendor record and customer code, owner contact details, registered sites, country, timezone, currency, business profile and images, assigned plan, activation, provisioning jobs, subscription payments, and lifecycle history. |
+| Plans | `/platform/plans` | Paginated plan cards with Create, View, and Edit Sheets. | Plan code and name, staff and location limits, price and currency, monthly or yearly billing period, and availability for assignment. |
 
-New Order, Order Details, Record Payment, Cancel and Return open as panels within Orders. Setup opens from Settings. The vendor workspace uses a shared `/workspace/$section` route for its operational pages.
+## Vendor workspace pages
 
-## Shared pages and routing states
+### Standalone pages
 
-| Page or state           | Route                                 | Who uses it                          | Purpose                                                                                                                            |
-| ----------------------- | ------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Published menu          | `/public-menu/<token>`                | Customer or anyone with a valid link | Browse published menu items, images and prices without signing in.                                                                 |
-| Bill                    | `/bill/<code>`                        | Authorized vendor users              | Retrieve a sale receipt, view line items and payment status, and print or save as PDF. The QR points to this protected route.      |
-| Color palette reference | `/color-palette`                      | Visitor                              | View Bizly's palette outside the vendor workspace.                                                                                 |
-| Workspace entry         | `/` and `/home`                       | Vendor users                         | Enter the vendor workspace. These routes redirect to Dashboard after the main layout's access checks.                              |
-| Page not found          | Unmatched route, including `/sign-in` | Anyone                               | Explain that the page is unavailable. For `/sign-in`, ask for the organization-specific link because the customer code is missing. |
+| Page | Route | Access | Page structure, actions, and data |
+| --- | --- | --- | --- |
+| Dashboard | `/dashboard` | Owner and Staff | Shows recent orders and Owner shortcuts or Staff shift tools. The sales overview, order mix, and period, location, or currency filters follow Analytics access. Reads orders and computed sales metrics. |
+| Orders | `/workspace/orders` | Owner and Staff | Search and filter by status. Sheets handle draft creation and edits, details, payment, cancellation, and returns. Records contain order number, site, order type, customer details, items, totals, payment status and method, and returns. Cash, UPI, and Card record externally collected payments. Owners can settle refunds. Staff edits, cancellations, and returns require the corresponding grants. |
+| Analytics | `/workspace/analytics` | Owner and Staff with revenue access | Select a period and location. Shows computed order counts, dine-in and takeaway counts, gross and paid sales, discounts, taxes, charges, refunds, and device sync freshness. |
+| Notifications | `/workspace/notifications` | Owner and Staff | Search a paginated accordion of the signed-in user's notices. Each entry shows the message, received time, and read state. Mark one or all as read updates the read timestamp and shows a toast. |
+
+### Catalog tabs
+
+| Tab | Route | Access | Page structure, actions, and data |
+| --- | --- | --- | --- |
+| Products | `/workspace/products` | Owner and Staff | Search and paginate products. Owner Sheets maintain name, description, SKU, size or variant, stock unit, units per sale, price, category links, availability, tax, inventory tracking, opening stock, and low-stock threshold. The list displays on-hand stock from balances. Staff with `catalog.edit` can change availability. |
+| Categories | `/workspace/categories` | Owner and Staff | Search and paginate categories. Owners maintain name, description, display order, and active state. |
+| Menus | `/workspace/menus` | Owner and Staff | Search and paginate menus. Owners maintain name, description, active state, and ordered product references. Publishing creates a customer-facing menu snapshot with a link and QR code. Owners can revoke it. |
+| Pricing rules | `/workspace/pricing` | Owner | Search and paginate rules. Owners maintain discounts, taxes, and charges, with fixed amounts or percentage rates, active state, automatic application, and inclusive or taxable options. |
+
+### Operations tabs
+
+| Tab | Route | Access | Page structure, actions, and data |
+| --- | --- | --- | --- |
+| Inventory | `/workspace/inventory` | Owner and Staff with `inventory.adjust` | Stock balances shows product, SKU, location, on-hand quantity, and last update from `stock_balance`. Connected order ledger shows quantity changes, balances, reasons, and times from `stock_ledger`. Import counts update balances and their movement history, so a balance can exist with an empty connected-order ledger. |
+| Cash sessions | `/workspace/cash` | Owner and Staff | Shows device setup and cash session history. Eligible users can open or close a drawer and record cash in or out. Stores drawer references, location, opening float, cash movements, counted close, and notes. Owners can review session details. The cash workflow uses a browser device binding and an IndexedDB queue for pending events. |
+| Reconciliation | `/workspace/reconciliation` | Owner | Search and open stock, cash, and device sync exceptions. Shows exception type, report time, resolution, and resolution time. Eligible cases can be marked reviewed. |
+| Catalog import | `/workspace/imports` | Owner | Upload CSV, XLS, XLSX, or JSON up to 512 KB. Steps run in order through Categories, Products, Menus, Pricing rules, and Inventory. Preview validation before committing catalog records or location-specific stock counts. Search batch history and download per-row reports. Stores batch metadata, status, and row results. |
+
+### Management tabs
+
+| Tab | Route | Access | Page structure, actions, and data |
+| --- | --- | --- | --- |
+| Staff | `/workspace/staff` | Owner | Search staff and open management Sheets. The vendor user record holds identity, invitation or account status, assigned locations, grants, discount limits, and revenue visibility. |
+| Locations | `/workspace/locations` | Owner and Staff | Paginated list of sites with name, code, address, default flag, and active state. Owners create and edit locations. Staff see their assigned sites. |
+| Devices | `/workspace/devices` | Owner | Search registered devices and review status, ready date, and last sync. Eligible actions include approval, snapshot publication, suspension, and retirement. Device records and snapshots live in the vendor database. Browser registration and preparation start from Cash sessions. |
+| Audit log | `/workspace/audit` | Owner | Search recorded business actions. Entries show the action, affected record, actor, and timestamp. |
+
+### Settings tabs
+
+| Tab | Route | Access | Page structure, actions, and data |
+| --- | --- | --- | --- |
+| Workspace | `/settings` | Owner | Sheets cover starter setup, Business profile, Manage images, Held uploads, and Request account deletion. Maintains business type, description, logo and other image references, and setup status. Held uploads lists qualifying sync receipts and supports retry. Deletion submits a request for platform review. |
+| Color palette | `/settings/color-palette` | Owner | Shows the Bizly theme reference inside Settings. Theme colors come from the app's styles. |
+
+Searchable record pages reset to the first page when filters change. Lists use API pagination where the response includes page totals. View, create, and edit Sheets stay on the current page route.
+
+## Account access and pages outside the menus
+
+| Page or state | Route | Access | Page structure and data |
+| --- | --- | --- | --- |
+| Vendor sign-in | `/<customer_code>/sign-in` | Vendor Owner and Staff | Verifies the customer code, loads vendor branding when available, and authenticates into that vendor workspace. The browser keeps the active vendor session in session storage. |
+| Platform sign-in | `/platform` | Super Admin | Authenticates a platform account and opens Overview. The browser keeps the platform session separately in session storage. |
+| Vendor activation | `/activate` | Invited Vendor Owner | Accepts an activation token and sets the initial account password. |
+| Account password | `/account-password` | Vendor Owner and Staff | Requests a reset email, accepts a staff invitation, resets a password from a valid link, or changes the signed-in user's password. |
+| Sign-up | `/sign-up` | Visitor | Placeholder registration form. Vendor onboarding uses provisioning and invitation links. |
+| Email verification | `/validate` | Visitor | Placeholder verification-code form. Verify and resend are unwired. |
+| Published menu | `/public-menu/<token>` | Anyone with a valid link | Reads a published snapshot of menu name, description, items, images, prices, and currency. Items paginate. |
+| Bill | `/bill/<code>` | Authorized vendor users | Opens from Orders or a bill QR code. Shows the sale, site, line items, totals, and payment details. The browser provides printing and saving as PDF. |
+| Color palette reference | `/color-palette` | Visitor | Public reference for Bizly theme colors. The Platform footer links here with `?from=platform`. |
+| About | `/about` | Vendor Owner and Staff | Product information placeholder hidden from the sidebar. |
+| Workspace entry | `/` and `/home` | Vendor Owner and Staff | Redirects to Dashboard after vendor workspace access checks. |
+| Page not found | Unmatched path, including `/sign-in` | Anyone | Shows a missing-page message. The bare sign-in path explains that an organization-specific link is required. |
+
+The vendor route guard sends accounts with a required password change to Account password. Owners with incomplete workspace setup are directed to Settings when opening Dashboard. Restricted workspace pages redirect to Dashboard.
+
+See the [project overview](./PROJECT_OVERVIEW.md) for the workflows that connect these pages.

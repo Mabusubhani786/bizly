@@ -3,7 +3,7 @@ import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { AuthPage } from "@/components/auth/auth-page"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ApiError, changeAccountPassword, requestVendorPasswordReset, saveVendorAccountPassword } from "@/lib/api"
@@ -54,9 +54,9 @@ function AccountPassword() {
     } finally { setBusy(false) }
   }
 
-  return <main className="mx-auto max-w-md p-5 sm:pt-16">
-    <Card><CardContent className="space-y-4">
-      <h1 className="text-xl font-semibold">{title}</h1>
+  return <AuthPage>
+    <div className="flex flex-col gap-4">
+      <h1 className="font-display text-4xl leading-tight">{title}</h1>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {!submitted && <form onSubmit={submit} className="space-y-4">
         {!changing && <Field><FieldLabel htmlFor="account-customer">Customer code</FieldLabel>
@@ -75,9 +75,9 @@ function AccountPassword() {
             <Input id="account-confirmation" name="confirmation" type="password" minLength={8} autoComplete="new-password" required />
           </Field>
         </>}
-        <Button type="submit" disabled={busy}>{request ? "Send reset link" : "Save password"}</Button>
+        <Button type="submit" className="w-full" disabled={busy}>{request ? "Send reset link" : "Save password"}</Button>
       </form>}
       {workspace.trim() && <Link to="/$customer_code/sign-in" params={{ customer_code: workspace.trim() }} className="underline">Sign in</Link>}
-    </CardContent></Card>
-  </main>
+    </div>
+  </AuthPage>
 }

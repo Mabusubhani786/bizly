@@ -1,10 +1,10 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
 import { Gauge, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
+import { WorkspaceHeader } from "@/components/workspace-header"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar"
 import { readPlatformAccount, signOutPlatform } from "@/lib/api"
 import { readPlatformSession } from "@/lib/session"
@@ -50,10 +50,7 @@ function PlatformLayout() {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset className="min-h-0 min-w-0">
-        <header className="workspace-bar workspace-header flex items-center gap-3 px-4 sm:px-6">
-          <SidebarTrigger />
-          <WorkspaceBreadcrumb />
-        </header>
+        <WorkspaceHeader account={account} />
         <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
           <Outlet />
         </div>

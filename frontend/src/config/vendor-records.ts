@@ -4,30 +4,32 @@ export type EditorField = {
   key: string; label: string; type?: FieldType; required?: boolean; initial?: string | number | boolean
   choices?: string[]; source?: string; max?: number; createOnly?: boolean
 }
-export type RecordColumn = { key: string; label: string; format?: "badge" | "date" | "money" | "order-total" | "order-type" | "reference" | "count" | "stock" | "sellable-product" }
+export type RecordColumn = { key: string; label: string; className?: string; format?: "badge" | "date" | "money" | "order-total" | "order-type" | "reference" | "count" | "stock" | "sellable-product" | "pricing-value" | "pricing-method" }
 export type VendorRecords = {
   endpoint: string; singular: string; columns: RecordColumn[]; fields?: EditorField[]
-  searchable?: boolean; unpaginated?: boolean; deletable?: boolean; filters?: Record<string, string>
+  searchPlaceholder?: string; unpaginated?: boolean; deletable?: boolean; filters?: Record<string, string>
 }
 const label = (key: string, title: string, required = true): EditorField => ({ key, label: title, required })
 const description: EditorField = { key: "description", label: "Description", type: "textarea", max: 500 }
 const active: EditorField = { key: "is_active", label: "Active", type: "checkbox", initial: true }
-const name: RecordColumn = { key: "name", label: "Name" }
+const name: RecordColumn = { key: "name", label: "Name", className: "min-w-28 sm:w-[28%]" }
+const descriptionColumn: RecordColumn = { key: "description", label: "Description", className: "sm:w-2/5" }
+const activeColumn: RecordColumn = { key: "is_active", label: "Active", format: "badge", className: "w-px whitespace-nowrap" }
 const status: RecordColumn = { key: "status", label: "Status", format: "badge" }
 export const staffGrants = ["catalog.edit", "inventory.adjust", "order.edit", "order.cancel", "order.return"]
 
 export const vendorRecords: Record<string, VendorRecords> = {
   categories: {
-    endpoint: "/categories", singular: "category", searchable: true, deletable: true,
-    columns: [name, { key: "display_order", label: "Display order" }, { key: "is_active", label: "Active", format: "badge" }],
+    endpoint: "/categories", singular: "category", searchPlaceholder: "Category name or description", deletable: true,
+    columns: [name, descriptionColumn, { key: "display_order", label: "Display order", className: "w-px text-right" }, activeColumn],
     fields: [label("name", "Name"), description, { key: "display_order", label: "Display order", type: "number", initial: 0 }, active],
   },
   products: {
-    endpoint: "/products", singular: "product", searchable: true, deletable: true,
+    endpoint: "/products", singular: "product", searchPlaceholder: "Product name or SKU", deletable: true,
     columns: [name, { key: "variant_name", label: "Size" }, { key: "sku", label: "SKU" },
-      { key: "price_minor", label: "Price", format: "money" }, { key: "units_per_sale", label: "Units per sale" },
-      { key: "stock_on_hand", label: "On hand", format: "stock" },
-      { key: "is_available", label: "Available", format: "badge" }],
+      { key: "price_minor", label: "Price", format: "money", className: "text-right" }, { key: "units_per_sale", label: "Units per sale", className: "text-right" },
+      { key: "stock_on_hand", label: "On hand", format: "stock", className: "text-right" },
+      { key: "is_available", label: "Available", format: "badge", className: "w-px whitespace-nowrap" }],
     fields: [
       label("name", "Name"), label("sku", "SKU", false), { ...description, max: 1000 },
       { key: "variant_name", label: "Size (e.g. Half plate or 500 g)", max: 80 },
@@ -43,14 +45,15 @@ export const vendorRecords: Record<string, VendorRecords> = {
     ],
   },
   menus: {
-    endpoint: "/menus", singular: "menu", searchable: true, deletable: true,
-    columns: [name, { key: "items", label: "Products", format: "count" }, { key: "is_active", label: "Active", format: "badge" }],
+    endpoint: "/menus", singular: "menu", searchPlaceholder: "Menu name or description", deletable: true,
+    columns: [name, descriptionColumn,
+      { key: "items", label: "Products", format: "count", className: "w-px text-right" }, activeColumn],
     fields: [label("name", "Name"), description, { key: "items", label: "Products", type: "references", source: "/products" }, { ...active, initial: false }],
   },
   pricing: {
-    endpoint: "/pricing_rules", singular: "pricing rule", searchable: true, deletable: true,
-    columns: [name, { key: "kind", label: "Type", format: "badge" }, { key: "value_type", label: "Value type" },
-      { key: "value", label: "Value" }, { key: "is_active", label: "Active", format: "badge" }],
+    endpoint: "/pricing_rules", singular: "pricing rule", searchPlaceholder: "Pricing rule name", deletable: true,
+    columns: [name, { key: "kind", label: "Type", format: "badge" }, { key: "value_type", label: "Calculation", format: "pricing-method" },
+      { key: "value", label: "Value", format: "pricing-value", className: "w-px text-right" }, activeColumn],
     fields: [
       label("name", "Name"), { key: "kind", label: "Type", type: "select", choices: ["discount", "tax", "charge"], required: true },
       { key: "value_type", label: "Value type", type: "select", choices: ["percent", "fixed"], required: true },
@@ -61,7 +64,7 @@ export const vendorRecords: Record<string, VendorRecords> = {
     ],
   },
   staff: {
-    endpoint: "/users", singular: "staff member", searchable: true, filters: { role_code: "VENDOR_STAFF" },
+    endpoint: "/users", singular: "staff member", searchPlaceholder: "Name, username, or email", filters: { role_code: "VENDOR_STAFF" },
     columns: [name, { key: "user_name", label: "Username" }, { key: "email", label: "Email" }, status,
       { key: "revenue_visible", label: "Revenue access", format: "badge" }],
     fields: [
@@ -74,27 +77,27 @@ export const vendorRecords: Record<string, VendorRecords> = {
     ],
   },
   orders: {
-    endpoint: "/orders", singular: "order", searchable: true,
+    endpoint: "/orders", singular: "order", searchPlaceholder: "Order number or bill code",
     columns: [{ key: "order_number", label: "Order" }, { key: "created_time", label: "Created", format: "date" },
       { key: "location", label: "Location", format: "reference" }, { key: "order_type", label: "Order type", format: "order-type" },
       { key: "items", label: "Lines", format: "count" }, { key: "totals", label: "Total", format: "order-total" },
       status, { key: "payment_status", label: "Payment", format: "badge" }],
   },
   inventory: {
-    endpoint: "/stock_balances", singular: "stock balance", searchable: true,
+    endpoint: "/stock_balances", singular: "stock balance", searchPlaceholder: "Product name, SKU, or location",
     columns: [{ key: "product_name", label: "Product", format: "sellable-product" }, { key: "sku", label: "SKU" },
       { key: "location_name", label: "Location" }, { key: "quantity", label: "On hand", format: "stock" },
       { key: "updated_time", label: "Updated", format: "date" }],
   },
   inventoryLedger: {
-    endpoint: "/stock_ledger", singular: "stock movement", searchable: true,
+    endpoint: "/stock_ledger", singular: "stock movement", searchPlaceholder: "Stock movement reason",
     columns: [{ key: "product", label: "Product", format: "reference" }, { key: "delta", label: "Change" },
       { key: "after", label: "Balance" }, { key: "reason", label: "Reason" }, { key: "created_time", label: "Recorded", format: "date" }],
   },
   locations: {
     endpoint: "/locations", singular: "location", unpaginated: true,
     columns: [name, { key: "code", label: "Code" }, { key: "address", label: "Address" },
-      { key: "is_default", label: "Default", format: "badge" }, { key: "is_active", label: "Active", format: "badge" }],
+      { key: "is_default", label: "Default", format: "badge", className: "w-px" }, activeColumn],
     fields: [
       { key: "name", label: "Name", required: true, max: 200 },
       { key: "code", label: "Code", required: true, max: 32 },
@@ -113,33 +116,33 @@ export const vendorRecords: Record<string, VendorRecords> = {
       { key: "dine_in_count", label: "Dine-in" }, { key: "takeaway_count", label: "Takeaway" }],
   },
   cash: {
-    endpoint: "/cash_sessions", singular: "cash session", searchable: true,
+    endpoint: "/cash_sessions", singular: "cash session", searchPlaceholder: "Drawer or reference",
     columns: [{ key: "drawer", label: "Drawer" }, { key: "reference", label: "Reference" },
       { key: "opened_at", label: "Opened", format: "date" }, { key: "closed_at", label: "Closed", format: "date" }],
   },
   devices: {
-    endpoint: "/devices", singular: "device", searchable: true,
+    endpoint: "/devices", singular: "device", searchPlaceholder: "Device name",
     columns: [name, status, { key: "ready_at", label: "Ready since", format: "date" },
       { key: "last_received_at", label: "Last sync", format: "date" }],
   },
   imports: {
-    endpoint: "/import_batches", singular: "import", searchable: true,
+    endpoint: "/import_batches", singular: "import", searchPlaceholder: "File name",
     columns: [{ key: "filename", label: "File" }, { key: "entity", label: "Data type", format: "badge" },
       status, { key: "finished_at", label: "Finished", format: "date" }],
   },
   reconciliation: {
-    endpoint: "/reconciliation_exceptions", singular: "exception", searchable: true,
+    endpoint: "/reconciliation_exceptions", singular: "exception", searchPlaceholder: "Exception type",
     columns: [{ key: "kind", label: "Exception", format: "badge" },
       { key: "created_time", label: "Reported", format: "date" }, { key: "resolved_at", label: "Resolved", format: "date" },
       { key: "resolution", label: "Resolution" }],
   },
   notifications: {
-    endpoint: "/notifications", singular: "notification", searchable: true,
+    endpoint: "/notifications", singular: "notification", searchPlaceholder: "Notification text",
     columns: [{ key: "text", label: "Notification" }, { key: "read_at", label: "Read", format: "date" },
       { key: "created_time", label: "Received", format: "date" }],
   },
   audit: {
-    endpoint: "/audit_events", singular: "audit event", searchable: true,
+    endpoint: "/audit_events", singular: "audit event", searchPlaceholder: "Action or record type",
     columns: [{ key: "action", label: "Action" }, { key: "entity", label: "Record", format: "reference" },
       { key: "actor", label: "User", format: "reference" }, { key: "created_time", label: "Time", format: "date" }],
   },

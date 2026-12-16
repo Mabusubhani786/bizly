@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Store } from "lucide-react"
 import {
   Link,
   Outlet,
@@ -24,7 +25,6 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarSeparator,
-  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
 
@@ -32,8 +32,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
-import { ThemeToggle } from "@/components/theme-toggle"
-import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
+import { WorkspaceHeader } from "@/components/workspace-header"
 import { PlatformPageError } from "@/components/pages/platform-page-state"
 
 export const Route = createFileRoute("/__mainLayout")({
@@ -56,8 +55,9 @@ export const Route = createFileRoute("/__mainLayout")({
     if (session.user_data.must_change_password) {
       throw redirect({ to: "/account-password", search: { customer: session.customer_code ?? "", mode: "change" } })
     }
-    const account = await getUserById(session.user_uuid).catch(() => session.user_data)
     const page = workspacePage(vendorPages, location.pathname)
+    const fresh = session.user_data.role_code === "VENDOR_STAFF" && !!page && !page.roles.includes("VENDOR_STAFF")
+    const account = await getUserById(session.user_uuid, { fresh }).catch(() => session.user_data)
     if (account.role_code === "VENDOR_OWNER" && page?.id === "dashboard") {
       const profile = await readVendorProfile().catch(() => null)
       if (profile?.setup_required && !profile.setup_completed) throw redirect({ to: "/settings", replace: true })
@@ -71,6 +71,7 @@ export const Route = createFileRoute("/__mainLayout")({
 })
 
 function RouteComponent() {
+  const { account } = Route.useRouteContext()
   return (
     <SidebarProvider
       className="workspace-shell min-h-0"
@@ -78,7 +79,7 @@ function RouteComponent() {
     >
       <AppSidebar />
       <SidebarInset className="min-h-0 min-w-0">
-        <LayoutHeader />
+        <WorkspaceHeader account={account} />
         <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
           <Outlet />
         </div>
@@ -86,7 +87,6 @@ function RouteComponent() {
     </SidebarProvider>
   )
 }
-
 function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -128,16 +128,17 @@ function AppSidebar() {
           <SidebarMenuItem className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
             <Link
               to="/dashboard"
-              className="flex h-8 items-center gap-2 rounded-md p-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:p-0"
+              className="flex h-10 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:px-0"
             >
               <Avatar size="sm">
                 <AvatarFallback className="bg-sidebar-primary text-sidebar-primary-foreground">
-                  B
+                  <Store className="size-4" aria-hidden />
                 </AvatarFallback>
               </Avatar>
               {state === "expanded" && (
                 <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="text-xl font-semibold tracking-tight">Bizly</span>
+                  <span className="text-lg font-semibold tracking-tight">Bizly</span>
+                  {session?.customer_code && <span className="max-w-32 truncate text-xs text-sidebar-muted">{session.customer_code}</span>}
                 </div>
               )}
             </Link>
@@ -244,16 +245,5 @@ function AppSidebar() {
         </SidebarMenu>
       </SidebarFooter>
     </Sidebar>
-  )
-}
-
-function LayoutHeader() {
-  return (
-    <header className="workspace-bar workspace-header flex items-center gap-3 px-4 sm:px-6">
-      <SidebarTrigger />
-      <WorkspaceBreadcrumb />
-      <div className="flex-1" />
-      <ThemeToggle />
-    </header>
   )
 }

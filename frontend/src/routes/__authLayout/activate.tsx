@@ -37,7 +37,7 @@ function Activate() {
   }
   return (
     <div className="space-y-5">
-      <h1 className="text-lg font-semibold">Activate your workspace</h1>
+      <h1 className="font-display text-4xl leading-tight">Activate your workspace</h1>
       {customer ? <Link className="underline" to="/$customer_code/sign-in" params={{ customer_code: customer }}>Sign in to your workspace</Link>
         : token ? (
           <form onSubmit={submit}>
@@ -51,7 +51,7 @@ function Activate() {
                 <Input id="owner-confirmation" name="confirmation" type="password" autoComplete="new-password" minLength={8} required />
               </Field>
               {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-              <Button disabled={busy} type="submit">{busy ? "Activating…" : "Activate account"}</Button>
+              <Button className="w-full" disabled={busy} type="submit">{busy ? "Activating…" : "Activate account"}</Button>
             </FieldGroup>
           </form>
         ) : <Alert variant="destructive"><AlertDescription>This activation link is incomplete.</AlertDescription></Alert>}

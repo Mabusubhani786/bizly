@@ -24,7 +24,7 @@ export function WorkspaceSheetRoot({ open, busy, onClose, children }: {
 
 type WorkspaceSheetProps = {
   title: string
-  description: string
+  description?: ReactNode
   children: ReactNode
   actions?: ReactNode
   closeLabel?: string
@@ -40,10 +40,10 @@ export function WorkspaceSheet({
     <SheetContent showCloseButton={false} className={cn("gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl", className)}>
       <SheetHeader className="gap-1 border-b px-4 pb-4 sm:px-6">
         <SheetTitle>{title}</SheetTitle>
-        <SheetDescription>{description}</SheetDescription>
+        {description && <SheetDescription>{description}</SheetDescription>}
       </SheetHeader>
       <div aria-busy={busy} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:px-6">{children}</div>
-      <SheetFooter className="flex-row flex-wrap justify-end border-t px-4 pt-4 sm:px-6 [&_[data-slot=button]]:min-h-11 sm:[&_[data-slot=button]]:min-h-0">
+      <SheetFooter className="flex-row flex-wrap justify-end border-t px-3 pt-3 sm:px-4">
         {onCancel
           ? <Button variant="outline" disabled={busy} onClick={onCancel}>{closeLabel}</Button>
           : <SheetClose render={<Button variant="outline" disabled={busy} />}>{closeLabel}</SheetClose>}
