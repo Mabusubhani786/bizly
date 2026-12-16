@@ -1,12 +1,13 @@
+import { toast } from "@/components/ui/toast"
 import { useState } from "react"
 import { createFileRoute, useRouter } from "@tanstack/react-router"
-import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
-import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
-import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
+import { Plus } from "lucide-react"
+import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
+import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
+import { DrawerTrigger } from "@/components/ui/drawer"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
@@ -30,8 +31,6 @@ function Plans() {
   const router = useRouter()
   const [panel, setPanel] = useState<{ mode: "create" } | { mode: "view" | "edit"; plan: PlatformPlan } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState("")
-  const [error, setError] = useState("")
   const plan = panel && panel.mode !== "create" ? panel.plan : null
   const viewing = panel?.mode === "view" && plan !== null
 
@@ -39,8 +38,6 @@ function Plans() {
     event.preventDefault()
     const values = new FormData(event.currentTarget)
     setBusy(true)
-    setError("")
-    setMessage("")
     try {
       await platformRequest(plan ? `/plans/${plan.id}` : "/plans", {
         method: plan ? "PATCH" : "POST",
@@ -52,22 +49,20 @@ function Plans() {
         },
       })
       setPanel(null)
-      setMessage(plan ? "Plan updated." : "Plan created.")
+      toast.add({ title: plan ? "Plan updated." : "Plan created.", type: "success" })
       await router.invalidate()
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "The plan could not be saved.")
+      toast.add({ title: failure instanceof ApiError ? failure.message : "The plan could not be saved.", type: "error" })
     } finally { setBusy(false) }
   }
 
   return (
-    <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => {
-      if (!open && !busy) setPanel(null)
-    }}>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Plans</h1>
-        <DrawerTrigger render={<Button />} onClick={() => { setError(""); setPanel({ mode: "create" }) }}>Create plan</DrawerTrigger>
-      </div>
-      {message && <p className="text-sm" role="status">{message}</p>}
+    <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
+      <PlatformTabs page="Plans" actions={
+        <DrawerTrigger render={<Button className="min-h-11 sm:min-h-0" />} onClick={() => { setPanel({ mode: "create" }) }}>
+          <Plus aria-hidden data-icon="inline-start" /> Create plan
+        </DrawerTrigger>
+      } />
       {panel && (
         <WorkspaceDrawer
           title={viewing ? plan.name : plan ? `Edit ${plan.name}` : "Create plan"}
@@ -120,13 +115,12 @@ function Plans() {
                   <Checkbox id="plan-active" name="is_active" defaultChecked={plan?.is_active ?? true} />
                   <FieldLabel htmlFor="plan-active">Available for assignment</FieldLabel>
                 </Field>
-                {error && <Alert variant="destructive" className="sm:col-span-2"><AlertDescription>{error}</AlertDescription></Alert>}
               </FieldGroup>
             </form>
           )}
         </WorkspaceDrawer>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {plans.map(item => (
           <Card key={item.id}>
             <CardHeader>
@@ -136,14 +130,14 @@ function Plans() {
             <CardContent className="flex flex-col items-start gap-3">
               <p>{item.staff_limit} staff · {item.location_limit} locations</p>
               <div className="flex gap-2">
-                <DrawerTrigger render={<Button variant="outline" />} onClick={() => { setError(""); setPanel({ mode: "view", plan: item }) }}>View plan</DrawerTrigger>
-                <DrawerTrigger render={<Button variant="ghost" />} onClick={() => { setError(""); setPanel({ mode: "edit", plan: item }) }}>Edit plan</DrawerTrigger>
+                <DrawerTrigger render={<Button variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</DrawerTrigger>
+                <DrawerTrigger render={<Button variant="ghost" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</DrawerTrigger>
               </div>
             </CardContent>
           </Card>
         ))}
         {!plans.length && <Empty className="col-span-full"><EmptyHeader><EmptyDescription>No plans yet.</EmptyDescription></EmptyHeader></Empty>}
       </div>
-    </Drawer>
+    </WorkspaceDrawerRoot>
   )
 }

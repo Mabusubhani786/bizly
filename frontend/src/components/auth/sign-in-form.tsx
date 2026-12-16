@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { useState } from "react"
 import { AlertCircle, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -35,13 +36,13 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly" }: {
     try {
       await authenticate(identifier, password)
     } catch (caught: unknown) {
-      setError(
+      toast.add({ type: "error", title:
         caught instanceof ApiError && (caught.status === 401 || caught.status === 400)
           ? "Those credentials were not recognised."
           : caught instanceof ApiError && caught.status === 403
             ? "Sign-in access is unavailable."
             : "We could not sign you in. Please try again.",
-      )
+      })
     } finally {
       setPending(false)
     }

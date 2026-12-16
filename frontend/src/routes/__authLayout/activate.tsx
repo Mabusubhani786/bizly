@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
@@ -29,8 +30,9 @@ function Activate() {
     try {
       const result = await activateOwner(token, password)
       setCustomer(result.customer_code)
+      toast.add({ title: "Account activated.", type: "success" })
     } catch (error) {
-      setError(error instanceof ApiError ? error.message : "Activation is unavailable. Please try again.")
+      toast.add({ title: error instanceof ApiError ? error.message : "Activation is unavailable. Please try again.", type: "error" })
     } finally { setBusy(false) }
   }
   return (

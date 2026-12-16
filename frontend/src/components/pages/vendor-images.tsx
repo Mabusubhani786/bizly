@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { useEffect, useId, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -58,16 +59,17 @@ export function VendorImages({ load, upload, sign, targets, onUploaded }: {
       setRequestId(crypto.randomUUID())
       const input = form.elements.namedItem("file")
       if (input instanceof HTMLInputElement) input.value = ""
+      toast.add({ title: "Image uploaded.", type: "success" })
       onUploaded?.()
     } catch (error) {
-      setError(error instanceof ApiError ? error.message : "Could not upload the image.")
+      toast.add({ title: error instanceof ApiError ? error.message : "Could not upload the image.", type: "error" })
     } finally { setBusy(false) }
   }
 
   async function openImage(image: VendorImage) {
     setError("")
     try { setPreview({ ...await sign(image.uuid), label: labels[image.kind] }) }
-    catch (error) { setError(error instanceof ApiError ? error.message : "Could not open the image.") }
+    catch (error) { toast.add({ title: error instanceof ApiError ? error.message : "Could not open the image.", type: "error" }) }
   }
 
   return <div className="flex flex-col gap-4">

@@ -1,7 +1,7 @@
+import { toast } from "@/components/ui/toast"
 import { useRef, useState } from "react"
 import { ArrowRight, Download, FileSpreadsheet, FileUp, X } from "lucide-react"
 import { cn } from "cn"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription,
   AttachmentMedia, AttachmentTitle, AttachmentTrigger,
@@ -12,7 +12,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Stepper } from "@/components/ui/stepper"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { WorkspaceTable } from "@/components/workspace-table"
 import {
   catalogImportApi, downloadImportCsv, importFileExtensions, importSteps, prepareCatalogImport,
   type ImportPreview, type ImportResult,
@@ -34,7 +34,6 @@ export function CatalogImport({ locations, onImported }: {
   const [review, setReview] = useState<Review>()
   const [correcting, setCorrecting] = useState(false)
   const [busy, setBusy] = useState<"preview" | "commit">()
-  const [error, setError] = useState("")
   const heading = useRef<HTMLHeadingElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const chooseFile = useRef<HTMLButtonElement>(null)
@@ -56,7 +55,6 @@ export function CatalogImport({ locations, onImported }: {
     setFile(undefined)
     setReview(undefined)
     setCorrecting(false)
-    setError("")
     requestAnimationFrame(() => heading.current?.focus())
   }
 
@@ -69,21 +67,19 @@ export function CatalogImport({ locations, onImported }: {
     if (!currentFile || !step || busy) return
     setBusy("preview")
     setReview(undefined)
-    setError("")
     try {
       const payload = await prepareCatalogImport(currentFile, step.entity, needsLocation ? location : "")
       const preview = await catalogImportApi.preview(payload)
       if (preview.bundle) setBundle(currentFile)
       setReview({ preview, payload })
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not preview the file. Try again.")
+      toast.add({ title: error instanceof Error ? error.message : "Could not preview the file. Try again.", type: "error" })
     } finally { setBusy(undefined) }
   }
 
   async function commit() {
     if (!review || !canImport || busy) return
     setBusy("commit")
-    setError("")
     try {
       const result = await catalogImportApi.commit(review.payload)
       const previousSaved = outcome?.kind === "imported" ? outcome.saved : 0
@@ -91,9 +87,14 @@ export function CatalogImport({ locations, onImported }: {
         ? previousSaved : previousSaved + result.total - result.failed
       setOutcomes(current => ({ ...current, [stepIndex]: { kind: "imported", result, saved } }))
       setCorrecting(false)
+      toast.add({
+        title: `${step.label} import finished.`,
+        description: `${result.total - result.failed} saved · ${result.failed} failed.`,
+        type: result.failed ? "warning" : "success",
+      })
       onImported()
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not import the file. Try again.")
+      toast.add({ title: error instanceof Error ? error.message : "Could not import the file. Try again.", type: "error" })
     } finally { setBusy(undefined) }
   }
 
@@ -101,7 +102,6 @@ export function CatalogImport({ locations, onImported }: {
     setFile(undefined)
     setBundle(undefined)
     setReview(undefined)
-    setError("")
     requestAnimationFrame(() => chooseFile.current?.focus())
   }
 
@@ -137,7 +137,7 @@ export function CatalogImport({ locations, onImported }: {
       </> : step && <>
         <CardContent className="flex flex-col gap-4" aria-busy={Boolean(busy)}>
           <FieldGroup className="gap-4">
-            <Field data-disabled={fileLocked || undefined} data-invalid={Boolean(error && currentFile) || undefined}>
+            <Field data-disabled={fileLocked || undefined}>
               <FieldLabel htmlFor="catalog-import-picker">Import file</FieldLabel>
               <input ref={input} hidden type="file" aria-label="Import file" accept={importFileExtensions} disabled={fileLocked}
                 onChange={event => {
@@ -146,10 +146,9 @@ export function CatalogImport({ locations, onImported }: {
                   event.currentTarget.value = ""
                   setFile(selected)
                   setReview(undefined)
-                  setError("")
                 }} />
               <Attachment className="w-full flex-nowrap" state={busy === "commit" ? "uploading" : busy === "preview" ? "processing"
-                : error && currentFile ? "error" : currentFile ? "done" : "idle"}>
+                : currentFile ? "done" : "idle"}>
                 <AttachmentMedia>{busy ? <Spinner aria-hidden /> : currentFile ? <FileSpreadsheet aria-hidden /> : <FileUp aria-hidden />}</AttachmentMedia>
                 <AttachmentContent>
                   <AttachmentTitle title={currentFile?.name}>{currentFile?.name ?? "Choose file"}</AttachmentTitle>
@@ -158,7 +157,7 @@ export function CatalogImport({ locations, onImported }: {
                     : "Browse your device"}</AttachmentDescription>
                 </AttachmentContent>
                 <AttachmentTrigger id="catalog-import-picker" ref={chooseFile} aria-label={currentFile ? "Replace import file" : "Choose import file"}
-                  aria-describedby="catalog-import-formats" aria-invalid={Boolean(error && currentFile) || undefined}
+                  aria-describedby="catalog-import-formats"
                   disabled={fileLocked} className="cursor-pointer disabled:cursor-default" onClick={() => input.current?.click()} />
                 {currentFile && !fileLocked && <AttachmentActions>
                   <AttachmentAction type="button" size="icon-lg" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
@@ -169,28 +168,25 @@ export function CatalogImport({ locations, onImported }: {
             {needsLocation && <Field>
               <FieldLabel htmlFor="catalog-import-location">Stock location</FieldLabel>
               <NativeSelect id="catalog-import-location" value={location} disabled={Boolean(busy || result)} className="min-h-11 w-full"
-                onChange={event => { setLocation(event.target.value); setReview(undefined); setError("") }}>
+                onChange={event => { setLocation(event.target.value); setReview(undefined) }}>
                 <NativeSelectOption value="">Default location</NativeSelectOption>
                 {locations.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
               </NativeSelect>
               <FieldDescription>{step.entity === "inventory" ? "Counts replace the on-hand quantity. Opening counts in a catalog JSON only apply where stock history is empty." : "Applies when your file includes opening stock."}</FieldDescription>
             </Field>}
           </FieldGroup>
-          {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-          {result ? <p role="status" className="text-sm"><strong>{result.total - result.failed} saved</strong> · {result.failed} failed.
-            {result.failed > 0 && " Correct the failed rows and upload them again."}</p>
-            : preview && <p role="status" className="text-sm">{preview.absent ? "This JSON file has no data for this step. Choose another file or skip it."
+          {!result && preview && <p role="status" className="text-sm">{preview.absent ? "This JSON file has no data for this step. Choose another file or skip it."
               : preview.total ? `${preview.total} rows found${invalid ? `, ${invalid} need attention` : ""}. Review the file before importing.`
               : "No rows found. Add rows to the file and preview it again."}</p>}
-          {!!rows.length && <div className="flex flex-col gap-2 rounded-lg border">
-            <Table aria-label={result ? "Failed import rows" : "Preview rows"}>
-              <TableHeader><TableRow><TableHead>Row</TableHead><TableHead>Name or SKU</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
-              <TableBody>{rows.slice(0, 15).map(row => <TableRow key={row.row_number}>
-                <TableCell>{row.row_number}</TableCell><TableCell className="whitespace-normal break-all">{row.natural_key || "—"}</TableCell>
-                <TableCell className={cn("whitespace-normal", row.error && "text-destructive")}>{row.error || "Ready to check"}</TableCell>
-              </TableRow>)}</TableBody>
-            </Table>
-            {rows.length > 15 && <p className="px-3 pb-2 text-muted-foreground">Showing 15 of {rows.length} rows.</p>}
+          {!!rows.length && <div className="flex min-w-0 flex-col gap-2">
+            <WorkspaceTable label={result ? "Failed import rows" : "Preview rows"}
+              rows={rows.slice(0, 15)} rowKey={row => row.row_number} columns={[
+                { key: "row", label: "Row", cell: row => row.row_number },
+                { key: "key", label: "Name or SKU", className: "whitespace-normal wrap-anywhere", cell: row => row.natural_key || "—" },
+                { key: "status", label: "Status", className: "whitespace-normal", cell: row =>
+                  <span className={cn(row.error && "text-destructive")}>{row.error || "Ready to check"}</span> },
+              ]} />
+            {rows.length > 15 && <p className="text-sm text-muted-foreground">Showing 15 of {rows.length} rows.</p>}
           </div>}
           {canImport && vendor && <p className="break-words text-sm text-muted-foreground">Import destination <strong>{vendor}</strong></p>}
         </CardContent>

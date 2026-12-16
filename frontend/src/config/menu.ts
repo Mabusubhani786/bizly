@@ -31,6 +31,7 @@ type WorkspaceMenuItem = WorkspacePage | WorkspaceMenuGroup
 const vendorMenu: readonly WorkspaceMenuItem[] = vendorConfig.navigation
 export const parentPages: readonly WorkspacePage[] = parentConfig
 export const vendorPages = vendorMenu.flatMap(item => "children" in item ? item.children : [item])
+export const settingsTabs = vendorConfig.settingsTabs
 
 export function vendorNavigation(account: Account) {
   const visible = (page: WorkspacePage) => !page.hidden && canOpenPage(account, page)
@@ -39,6 +40,13 @@ export function vendorNavigation(account: Account) {
     const children = item.children.filter(visible)
     return children.length ? [{ ...item, children }] : []
   })
+}
+
+export function vendorTabs(account: Account, page: WorkspacePage) {
+  const group = vendorNavigation(account).find(item => "children" in item && item.children.some(child => child.id === page.id))
+  return group && "children" in group
+    ? { navigationLabel: group.label, pages: group.children }
+    : {}
 }
 
 export function canOpenPage(user: Account, page: WorkspacePage) {

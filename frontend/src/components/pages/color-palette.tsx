@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
@@ -28,16 +29,15 @@ function readPalette() {
   }))
 }
 
-export function ColorPalette({ backLink }: { backLink?: ReactNode }) {
+export function ColorPalette({ backLink, hideTitle }: { backLink?: ReactNode; hideTitle?: boolean }) {
   const [palette] = useState(readPalette)
-  const [feedback, setFeedback] = useState("")
 
   async function copyColor(family: string, shade: number, hex: string) {
     try {
       await navigator.clipboard.writeText(hex)
-      setFeedback(`Copied ${family} ${shade} (${hex}).`)
+      toast.add({ title: `Copied ${family} ${shade} (${hex}).`, type: "success" })
     } catch {
-      setFeedback(`Couldn’t copy ${hex}. You can select the hex code below.`)
+      toast.add({ title: `Couldn’t copy ${hex}.`, description: "You can select the hex code on the swatch.", type: "error" })
     }
   }
 
@@ -45,9 +45,8 @@ export function ColorPalette({ backLink }: { backLink?: ReactNode }) {
     <div className="mx-auto max-w-7xl space-y-8">
       <header className="space-y-2">
         {backLink}
-        <h1 className="text-2xl">Bizly color palette</h1>
+        {!hideTitle && <h1 className="text-2xl">Bizly color palette</h1>}
         <p className="text-sm text-muted-foreground">Select a swatch to copy its hex code. Shade 500 is the default for each family.</p>
-        <p role="status" className="min-h-5 text-sm">{feedback}</p>
       </header>
 
       {palette.map(({ id, name, colors }) => (

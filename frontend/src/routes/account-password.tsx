@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast"
 import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -20,7 +21,7 @@ function AccountPassword() {
   const { customer, mode } = Route.useSearch()
   const [workspace, setWorkspace] = useState(customer || readSession()?.decode_token.organization_code || "")
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState("")
+  const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState("")
   const request = mode === "request"
   const changing = mode === "change"
@@ -36,7 +37,7 @@ function AccountPassword() {
     try {
       if (request) {
         await requestVendorPasswordReset(workspace.trim(), String(form.get("email")))
-        setNotice("If this account can be reset, an email will be sent.")
+        toast.add({ title: "If this account can be reset, an email will be sent.", type: "success" })
       } else {
         if (changing) {
           await changeAccountPassword(String(form.get("current")), password)
@@ -45,10 +46,11 @@ function AccountPassword() {
           await saveVendorAccountPassword(workspace.trim(), window.location.hash.slice(1), password, mode === "invite")
           window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
         }
-        setNotice("Password saved. Sign in with your new password.")
+        toast.add({ title: "Password saved.", description: "Sign in with your new password.", type: "success" })
       }
+      setSubmitted(true)
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "The request could not be completed.")
+      toast.add({ title: failure instanceof ApiError ? failure.message : "The request could not be completed.", type: "error" })
     } finally { setBusy(false) }
   }
 
@@ -56,7 +58,7 @@ function AccountPassword() {
     <Card><CardContent className="space-y-4">
       <h1 className="text-xl font-semibold">{title}</h1>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      {notice ? <p role="status">{notice}</p> : <form onSubmit={submit} className="space-y-4">
+      {!submitted && <form onSubmit={submit} className="space-y-4">
         {!changing && <Field><FieldLabel htmlFor="account-customer">Customer code</FieldLabel>
           <Input id="account-customer" value={workspace} onChange={event => setWorkspace(event.target.value)} required />
         </Field>}

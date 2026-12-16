@@ -1,13 +1,13 @@
+import { toast } from "@/components/ui/toast"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Drawer } from "@/components/ui/drawer"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
+import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
 import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspaceApi, registerCashDevice } from "@/lib/api"
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
 import { readSession } from "@/lib/session"
@@ -41,7 +41,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
     setBusy(true)
     setProblem("")
     try { await work() }
-    catch (error) { setProblem(error instanceof Error ? error.message : "The device request failed.") }
+    catch (error) { toast.add({ title: error instanceof Error ? error.message : "The device request failed.", type: "error" }) }
     finally { setBusy(false) }
   }
 
@@ -132,6 +132,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
         await store.storeSnapshot(snapshot)
         await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
         remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until })
+        toast.add({ title: "Device prepared for offline use.", type: "success" })
       } finally { store.close() }
     })
   }
@@ -143,6 +144,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       if (panel === "register") {
         const device = await registerCashDevice(String(values.get("name") ?? ""), String(values.get("location") ?? ""))
         remember({ device: device.uuid })
+        toast.add({ title: "Device registration submitted.", type: "success" })
       } else {
         if (!db.current || !binding?.deadline || Date.parse(binding.deadline) <= Date.now()) {
           throw new Error("Connect and prepare this approved device before recording cash.")
@@ -175,6 +177,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
         setDrawers(current => [...current.filter(drawer => drawer.key !== active.key), next])
         setOutbox(current => ({ ...current, waiting: current.waiting + 1 }))
         window.dispatchEvent(new Event("bizly-cash-saved"))
+        toast.add({ title: "Cash record saved to this device.", type: "success" })
       }
       setPanel(null)
     })
@@ -184,7 +187,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   const openDrawers = drawers.filter(drawer => !drawer.closed)
   const label = panel === "register" ? "Register this browser" : panel === "open" ? "Open cash drawer"
     : panel === "move" ? "Record cash movement" : "Close cash drawer"
-  return <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => { if (!open && !busy) setPanel(null) }}>
+  return <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
     <Card><CardContent className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Unregistered"}</Badge>
@@ -228,5 +231,5 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
         </>}
       </form>
     </WorkspaceDrawer>}
-  </Drawer>
+  </WorkspaceDrawerRoot>
 }

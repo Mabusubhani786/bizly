@@ -1,4 +1,5 @@
 import { Outlet, createRootRoute, useLocation } from "@tanstack/react-router"
+import { Toaster } from "@/components/ui/toast"
 
 export const Route = createRootRoute({
   component: RootComponent,
@@ -6,7 +7,7 @@ export const Route = createRootRoute({
 })
 
 function RootComponent() {
-  return <Outlet />
+  return <Toaster><Outlet /></Toaster>
 }
 
 function PageNotFound() {

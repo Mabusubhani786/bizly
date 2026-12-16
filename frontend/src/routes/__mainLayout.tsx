@@ -7,7 +7,6 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router"
-import { ChevronDown } from "lucide-react"
 import { canOpenPage, vendorNavigation, vendorPages, workspaceIcon, workspacePage, type WorkspacePage } from "@/config/menu"
 import { ensureSession, getUserById, logout, readVendorProfile } from "@/lib/api"
 import { describeInstant, readSession, signInPath } from "@/lib/session"
@@ -31,7 +30,6 @@ import {
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -93,7 +91,7 @@ function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const { state, setOpen, setOpenMobile } = useSidebar()
+  const { state, setOpenMobile } = useSidebar()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   // Read once: `beforeLoad` has already guaranteed a live session by the time
@@ -107,16 +105,7 @@ function AppSidebar() {
   const email = account.email ?? ""
   const role = account.role_name ?? account.role_code
   const initial = name.trim().charAt(0).toUpperCase() || "U"
-  const active = (item: WorkspacePage) => pathname === item.path || pathname.startsWith(item.path + "/")
-  const renderPage = (item: WorkspacePage) => {
-    const Icon = workspaceIcon(item)
-    return <SidebarMenuItem key={item.path}>
-      <SidebarMenuButton render={<Link to={item.path} aria-current={active(item) ? "page" : undefined} />}
-        onClick={() => setOpenMobile(false)} tooltip={item.label} isActive={active(item)}>
-        <Icon aria-hidden /><span>{item.label}</span>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  }
+  const active = (item: WorkspacePage) => workspacePage([item], pathname) === item
 
   const onLogout = async () => {
     setBusy(true)
@@ -160,21 +149,15 @@ function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu className="gap-1">
-              {menuItems.map(group => {
-                if (!("children" in group)) return renderPage(group)
-                const selected = group.children.some(active)
-                const Icon = workspaceIcon(group)
-                return <SidebarMenuItem key={group.id}>
-                  <Collapsible key={selected ? "selected" : "idle"} defaultOpen={selected} className="group/nav">
-                    <CollapsibleTrigger render={<SidebarMenuButton tooltip={group.label} isActive={selected} />}
-                      onClick={() => { if (state === "collapsed") setOpen(true) }}>
-                      <Icon aria-hidden /><span>{group.label}</span>
-                      <ChevronDown className="ml-auto group-has-[[data-panel-open]]/nav:rotate-180 group-data-[collapsible=icon]:hidden" aria-hidden />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="pl-3 group-data-[collapsible=icon]:hidden">
-                      <SidebarMenu className="py-1">{group.children.map(renderPage)}</SidebarMenu>
-                    </CollapsibleContent>
-                  </Collapsible>
+              {menuItems.map(item => {
+                const pages = "children" in item ? item.children : [item]
+                const selected = pages.some(active)
+                const Icon = workspaceIcon(item)
+                return <SidebarMenuItem key={item.id}>
+                  <SidebarMenuButton render={<Link to={pages[0].path} aria-current={selected ? "true" : undefined} />}
+                    onClick={() => setOpenMobile(false)} tooltip={item.label} isActive={selected}>
+                    <Icon aria-hidden /><span>{item.label}</span>
+                  </SidebarMenuButton>
                 </SidebarMenuItem>
               })}
             </SidebarMenu>

@@ -1,10 +1,12 @@
+import { toast } from "@/components/ui/toast"
 import { useCallback, useState } from "react"
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router"
-import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
-import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
+import { Plus, RotateCw } from "lucide-react"
+import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
+import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
 import { BusinessTypeOptions, VendorProfileFields } from "@/components/pages/vendor-profile-fields"
 import { VendorImages } from "@/components/pages/vendor-images"
-import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
+import { DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -12,11 +14,10 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { WorkspaceSearch } from "@/components/workspace-search"
+import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
 import { ApiError, platformRequest } from "@/lib/api"
 import { businessTypeLabel, platformDate, readableStatus, type PlatformPlan, type PlatformVendor, type VendorDetail, type VendorImage } from "@/lib/platform-types"
 import { vendorProfilePayload } from "@/lib/vendor-media"
@@ -75,7 +76,6 @@ function Vendors() {
   const [detail, setDetail] = useState<VendorDetail | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [status, setStatus] = useState("")
 
   const drawerOpen = Boolean(createKey || viewId)
 
@@ -90,12 +90,13 @@ function Vendors() {
   async function run(work: () => Promise<void>, success = "") {
     setBusy(true)
     setError("")
-    setStatus("")
     try {
       await work()
-      setStatus(success)
+      if (success) toast.add({ title: success, type: "success" })
     } catch (error) {
-      setError(error instanceof ApiError ? error.message : "The platform request failed. Try again.")
+      const message = error instanceof ApiError ? error.message : "The platform request failed. Try again."
+      if (success) toast.add({ title: message, type: "error" })
+      else setError(message)
     } finally { setBusy(false) }
   }
 
@@ -136,30 +137,38 @@ function Vendors() {
     }, "Vendor reserved. Database setup is queued.")
   }
 
-  function filter(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const values = new FormData(event.currentTarget)
-    void navigate({ search: { q: String(values.get("q") ?? "").trim(), status: String(values.get("status") ?? ""),
+  function filter(query: string, values: FormData) {
+    void navigate({ search: { q: query, status: String(values.get("status") ?? ""),
       plan: String(values.get("plan") ?? ""), businessType: String(values.get("businessType") ?? ""), offset: 0 } })
   }
 
+  const columns: WorkspaceColumn<PlatformVendor>[] = [
+    { key: "vendor", label: "Vendor", cell: vendor => (
+      <DrawerTrigger render={<Button variant="ghost" disabled={busy} className="min-h-11 sm:min-h-0" />} onClick={() => {
+        setDetail(null)
+        setViewId(vendor.uuid)
+        void run(() => loadVendor(vendor.uuid))
+      }}>
+        {vendor.business_name}
+      </DrawerTrigger>
+    ) },
+    { key: "businessType", label: "Business type", cell: vendor =>
+      businessTypeLabel(vendor.organization_details.business_type, vendor.organization_details.business_type_label) },
+    { key: "code", label: "Customer code", cell: vendor => <span className="font-mono">{vendor.customer_code}</span> },
+    { key: "status", label: "Status", cell: vendor => <Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge> },
+    { key: "plan", label: "Plan", cell: vendor => vendor.plan_name },
+  ]
+
   return (
-    <Drawer swipeDirection="right" open={drawerOpen} onOpenChange={open => {
-      if (!open && !busy) closeDrawer()
-    }}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Vendors</h1>
-        <div className="flex gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => void run(refresh)}>Refresh</Button>
-          <DrawerTrigger render={<Button disabled={busy || !plans.some(plan => plan.is_active)} />}
-            onClick={() => { closeDrawer(); setCountry("IN"); setCreateKey(crypto.randomUUID()); setStatus("") }}>
-            Create vendor
-          </DrawerTrigger>
-        </div>
-      </div>
+    <WorkspaceDrawerRoot open={drawerOpen} busy={busy} onClose={closeDrawer}>
+      <PlatformTabs page="Vendors" actions={
+        <DrawerTrigger render={<Button className="min-h-11 sm:min-h-0" disabled={busy || !plans.some(plan => plan.is_active)} />}
+          onClick={() => { closeDrawer(); setCountry("IN"); setCreateKey(crypto.randomUUID()) }}>
+          <Plus aria-hidden data-icon="inline-start" /> Create vendor
+        </DrawerTrigger>
+      } />
       {!plans.some(plan => plan.is_active) && <p className="text-sm text-muted-foreground">Create an active plan before adding a vendor.</p>}
       {!drawerOpen && error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      {!drawerOpen && status && <p role="status">{status}</p>}
       {drawerOpen && (
         <WorkspaceDrawer
           title={createKey ? "Create vendor" : detail?.business_name ?? "Vendor details"}
@@ -173,7 +182,6 @@ function Vendors() {
         >
           <div className="flex flex-col gap-4">
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-            {status && <p role="status">{status}</p>}
             {createKey ? (
               <form id="platform-vendor-form" onSubmit={create}>
                 <FieldGroup className="grid gap-4 sm:grid-cols-2">
@@ -217,74 +225,44 @@ function Vendors() {
           </div>
         </WorkspaceDrawer>
       )}
-      <Card>
-        <CardContent>
-          <form onSubmit={filter}>
-            <FieldGroup className="grid items-end gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              <Field>
-                <FieldLabel htmlFor="business-type-filter">Business type</FieldLabel>
-                <NativeSelect id="business-type-filter" name="businessType" className="w-full" defaultValue={search.businessType}>
-                  <NativeSelectOption value="">All business types</NativeSelectOption>
-                  <BusinessTypeOptions />
-                </NativeSelect>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="vendor-search">Search</FieldLabel>
-                <Input id="vendor-search" name="q" defaultValue={search.q} />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="status-filter">Status</FieldLabel>
-                <NativeSelect id="status-filter" name="status" className="w-full" defaultValue={search.status}>
-                  <NativeSelectOption value="">All statuses</NativeSelectOption>
-                  {statuses.map(value => <NativeSelectOption key={value} value={value}>{readableStatus(value)}</NativeSelectOption>)}
-                </NativeSelect>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="plan-filter">Plan</FieldLabel>
-                <NativeSelect id="plan-filter" name="plan" className="w-full" defaultValue={search.plan}>
-                  <NativeSelectOption value="">All plans</NativeSelectOption>
-                  {plans.map(plan => <NativeSelectOption key={plan.id} value={String(plan.id)}>{plan.name}</NativeSelectOption>)}
-                </NativeSelect>
-              </Field>
-              <Button variant="outline" type="submit">Filter</Button>
-            </FieldGroup>
-          </form>
-        </CardContent>
-      </Card>
-      <Card className="gap-0 py-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {["Vendor", "Business type", "Customer code", "Status", "Plan"].map(label => <TableHead scope="col" key={label}>{label}</TableHead>)}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {vendors.map(vendor => (
-              <TableRow key={vendor.uuid}>
-                <TableCell>
-                  <DrawerTrigger render={<Button variant="ghost" disabled={busy} />} onClick={() => {
-                    setDetail(null)
-                    setViewId(vendor.uuid)
-                    void run(() => loadVendor(vendor.uuid))
-                  }}>
-                    {vendor.business_name}
-                  </DrawerTrigger>
-                </TableCell>
-                <TableCell>{businessTypeLabel(vendor.organization_details.business_type, vendor.organization_details.business_type_label)}</TableCell>
-                <TableCell className="font-mono">{vendor.customer_code}</TableCell>
-                <TableCell><Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge></TableCell>
-                <TableCell>{vendor.plan_name}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {!vendors.length && <Empty><EmptyHeader><EmptyDescription>No vendors match these filters.</EmptyDescription></EmptyHeader></Empty>}
-      </Card>
+      <div className="mt-4">
+        <WorkspaceSearch label="Search vendors" query={search.q} placeholder="Name or customer code" onSearch={filter}
+          actions={<Button className="h-11 sm:h-9" variant="outline" type="button" disabled={busy}
+            onClick={() => void run(refresh)}>
+            <RotateCw aria-hidden data-icon="inline-start" />Refresh
+          </Button>}>
+          <Field className="min-w-0 sm:w-36">
+            <FieldLabel htmlFor="business-type-filter">Business type</FieldLabel>
+            <NativeSelect key={search.businessType} id="business-type-filter" name="businessType" className="w-full" defaultValue={search.businessType}>
+              <NativeSelectOption value="">All types</NativeSelectOption>
+              <BusinessTypeOptions />
+            </NativeSelect>
+          </Field>
+          <Field className="min-w-0 sm:w-36">
+            <FieldLabel htmlFor="status-filter">Status</FieldLabel>
+            <NativeSelect key={search.status} id="status-filter" name="status" className="w-full" defaultValue={search.status}>
+              <NativeSelectOption value="">All statuses</NativeSelectOption>
+              {statuses.map(value => <NativeSelectOption key={value} value={value}>{readableStatus(value)}</NativeSelectOption>)}
+            </NativeSelect>
+          </Field>
+          <Field className="min-w-0 sm:w-36">
+            <FieldLabel htmlFor="plan-filter">Plan</FieldLabel>
+            <NativeSelect key={search.plan} id="plan-filter" name="plan" className="w-full" defaultValue={search.plan}>
+              <NativeSelectOption value="">All plans</NativeSelectOption>
+              {plans.map(plan => <NativeSelectOption key={plan.id} value={String(plan.id)}>{plan.name}</NativeSelectOption>)}
+            </NativeSelect>
+          </Field>
+        </WorkspaceSearch>
+      </div>
+      <div className="mt-4">
+        <WorkspaceTable label="Vendors" columns={columns} rows={vendors} rowKey={vendor => vendor.uuid}
+          emptyMessage="No vendors match these filters." />
+      </div>
       {(search.offset > 0 || more) && <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={search.offset === 0} onClick={() => void navigate({ search: { ...search, offset: Math.max(0, search.offset - 25) } })}>Previous</Button>
         <Button variant="outline" disabled={!more} onClick={() => void navigate({ search: { ...search, offset: search.offset + 25 } })}>Next</Button>
       </div>}
-    </Drawer>
+    </WorkspaceDrawerRoot>
   )
 }
 

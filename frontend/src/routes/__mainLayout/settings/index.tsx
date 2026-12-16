@@ -1,9 +1,10 @@
+import { toast } from "@/components/ui/toast"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
-import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
+import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
 import { VendorImages } from "@/components/pages/vendor-images"
 import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
-import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
+import { DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -33,27 +34,29 @@ function Settings() {
   const [uploads, setUploads] = useState<Awaited<ReturnType<typeof getHeldVendorUploads>>["receipts"] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [message, setMessage] = useState("")
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<void>, keepError = false) {
     setBusy(true)
     setError("")
-    setMessage("")
     try { await work() }
-    catch (error) { setError(error instanceof ApiError ? error.message : "The request could not be completed.") }
+    catch (error) {
+      const title = error instanceof ApiError ? error.message : "The request could not be completed."
+      if (keepError) setError(title)
+      else toast.add({ title, type: "error" })
+    }
     finally { setBusy(false) }
   }
 
   function loadUploads() {
-    return run(async () => setUploads((await getHeldVendorUploads()).receipts))
+    return run(async () => setUploads((await getHeldVendorUploads()).receipts), true)
   }
 
   function loadProfile() {
-    return run(async () => setProfile(await readVendorProfile()))
+    return run(async () => setProfile(await readVendorProfile()), true)
   }
 
   function loadImageTargets() {
-    return run(async () => setTargets(await readVendorImageTargets()))
+    return run(async () => setTargets(await readVendorImageTargets()), true)
   }
 
   function submitProfile(event: React.FormEvent<HTMLFormElement>) {
@@ -61,7 +64,7 @@ function Settings() {
     const form = new FormData(event.currentTarget)
     void run(async () => {
       setProfile(await updateVendorProfile(await vendorProfilePayload(form)))
-      setMessage("Business profile saved.")
+      toast.add({ title: "Business profile saved.", type: "success" })
     })
   }
 
@@ -71,21 +74,14 @@ function Settings() {
     void run(async () => {
       await requestVendorDeletion(reason)
       setPanel(null)
-      setMessage("Deletion request submitted for platform review.")
+      toast.add({ title: "Deletion request submitted for platform review.", type: "success" })
     })
   }
 
   return (
     <div className="flex flex-col items-start gap-5">
-      <h1 className="text-2xl font-bold">Settings</h1>
-      <Button variant="link" className="h-auto p-0" render={<Link to="/settings/color-palette" />} nativeButton={false}>
-        Color palette
-      </Button>
       {owner && (
-        <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => {
-          if (!open && !busy) setPanel(null)
-        }}>
-          {!panel && message && <p role="status">{message}</p>}
+        <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
           <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Workspace setup</h2></CardTitle></CardHeader>
             <CardContent>
@@ -125,7 +121,6 @@ function Settings() {
             <CardContent>
               <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setError("")
-                setMessage("")
                 setPanel("deletion")
               }}>Request account deletion</DrawerTrigger>
             </CardContent>
@@ -147,7 +142,6 @@ function Settings() {
             >
               <div className="flex flex-col gap-3">
                 {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-                {message && <p role="status">{message}</p>}
                 {panel === "setup" ? <>
                   <Link to="/workspace/$section" params={{ section: "locations" }} className="underline">Review locations</Link>
                   {!!templates.length && <form className="space-y-3" onSubmit={event => {
@@ -155,7 +149,7 @@ function Settings() {
                     const code = String(new FormData(event.currentTarget).get("template") ?? "")
                     void run(async () => {
                       const applied = await workspaceApi.action("/vendor/templates/" + encodeURIComponent(code) + "/apply", "POST")
-                      setMessage(String(applied.categories_added) + " starter categories added.")
+                      toast.add({ title: `${applied.categories_added} starter categories added.`, type: "success" })
                     })
                   }}>
                     <Field><FieldLabel htmlFor="vendor-template">Starter template</FieldLabel>
@@ -168,7 +162,7 @@ function Settings() {
                   </form>}
                   <Button disabled={busy} onClick={() => void run(async () => {
                     await workspaceApi.action("/vendor/setup/complete", "POST")
-                    setMessage("Workspace is ready for orders.")
+                    toast.add({ title: "Workspace is ready for orders.", type: "success" })
                   })}>Complete setup</Button>
                 </> : panel === "profile" ? profile ? (
                   <form id="vendor-profile-form" onSubmit={submitProfile}>
@@ -202,7 +196,7 @@ function Settings() {
                         <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
                           await retryVendorUpload(upload.uuid)
                           setUploads((await getHeldVendorUploads()).receipts)
-                          setMessage("Upload reviewed and applied.")
+                          toast.add({ title: "Upload reviewed and applied.", type: "success" })
                         })}>Retry upload</Button>
                       </li>
                     ))}
@@ -220,7 +214,7 @@ function Settings() {
               </div>
             </WorkspaceDrawer>
           )}
-        </Drawer>
+        </WorkspaceDrawerRoot>
       )}
     </div>
   )

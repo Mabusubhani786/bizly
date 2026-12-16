@@ -8,7 +8,7 @@ export const Route = createFileRoute("/__mainLayout/about")({
 function RouteComponent() {
   return (
     <div>
-      <h1 className="text-2xl font-bold">About</h1>
+      <h1 className="sr-only">About</h1>
       <p className="mt-2 text-muted-foreground">
         This is the about page.
       </p>

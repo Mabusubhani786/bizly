@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router"
 import { ArrowRight, Building2, Gauge, Layers, RotateCw, Server, Timer, Workflow } from "lucide-react"
-import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
+import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -38,15 +38,11 @@ function Overview() {
 
   return (
     <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-5 sm:gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Overview</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">Platform health, vendor accounts, and background jobs.</p>
-        </div>
-        <Button variant="outline" className="min-h-11" disabled={refreshing} onClick={() => void router.invalidate()}>
+      <PlatformTabs page="Overview" actions={
+        <Button variant="outline" className="min-h-11 sm:min-h-0" disabled={refreshing} onClick={() => void router.invalidate()}>
           {refreshing ? <Spinner aria-hidden /> : <RotateCw aria-hidden />} Refresh
         </Button>
-      </header>
+      } />
 
       <dl aria-label="Service health" className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
         {metrics.map(({ title, value, icon: Icon }) => (

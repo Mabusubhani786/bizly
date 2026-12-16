@@ -39,5 +39,9 @@
     },
     {"id": "settings", "label": "Settings", "path": "/settings", "icon": "settings", "roles": ["VENDOR_OWNER"], "nested": true},
     {"id": "about", "label": "About", "path": "/about", "icon": "info", "roles": ["VENDOR_OWNER", "VENDOR_STAFF"], "hidden": true}
+  ],
+  "settingsTabs": [
+    {"label": "Workspace", "path": "/settings"},
+    {"label": "Color palette", "path": "/settings/color-palette"}
   ]
 }

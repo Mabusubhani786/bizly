@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, RotateCw, ShoppingBag } from "lucide-react"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { WorkspaceTabs } from "@/components/workspace-tabs"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -78,17 +79,11 @@ function Dashboard({ account }: { account: User }) {
 
   return (
     <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-5 sm:gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            {owner ? "Store performance and daily operations." : "Orders and shift tools for your assigned locations."}
-          </p>
-        </div>
+      <WorkspaceTabs label="Dashboard" actions={
         <Button className="min-h-11" nativeButton={false} render={<Link to="/workspace/$section" params={{ section: "orders" }} />}>
           <ShoppingBag aria-hidden data-icon="inline-start" /> Open orders
         </Button>
-      </header>
+      } />
 
       {owner ? (
         <>

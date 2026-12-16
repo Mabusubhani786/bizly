@@ -1,26 +1,29 @@
+import { toast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRight, Plus, Search } from "lucide-react"
+import { ArrowUpRight, Plus } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Drawer } from "@/components/ui/drawer"
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
+import { DrawerTrigger } from "@/components/ui/drawer"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ShareQr } from "@/components/ui/share-qr"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { WorkspaceDrawer } from "@/components/pages/workspace-drawer"
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
+import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
 import { CatalogImport } from "@/components/pages/catalog-import"
-import { type WorkspacePage } from "@/config/menu"
+import { WorkspaceTabs } from "@/components/workspace-tabs"
+import { WorkspaceSearch } from "@/components/workspace-search"
+import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
+import { vendorTabs, type WorkspacePage } from "@/config/menu"
 import { analyticsPeriods, editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, workspaceApi } from "@/lib/api"
 import { downloadImportCsv } from "@/lib/catalog-import"
@@ -82,8 +85,6 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const config = vendorRecords[inventory && showInventoryLedger ? "inventoryLedger" : workspace.id]
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
-  const columnClass = (column: RecordColumn) => cn("px-3 sm:px-4",
-    orderPage && !["order_number", "status", "totals"].includes(column.key) && "hidden sm:table-cell")
   const analytics = workspace.id === "analytics"
   const importing = workspace.id === "imports"
   const [page, setPage] = useState(1)
@@ -98,7 +99,6 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pages: number; details?: RecordRow; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(null)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState("")
   const [problem, setProblem] = useState("")
   const [menuLink, setMenuLink] = useState<{ menu: string; token: string }>()
   const canEdit = owner && !!config.fields?.length
@@ -165,19 +165,17 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
 
   function show(next: RecordPanel | null) {
     setProblem("")
-    setNotice("")
     setPanel(next)
   }
 
   function run(work: () => Promise<void>, message: string) {
     setBusy(true)
     setProblem("")
-    setNotice("")
     void work().then(() => {
       setPanel(null)
-      setNotice(message)
+      toast.add({ title: message, type: "success" })
       setRevision(current => current + 1)
-    }, error => setProblem(errorText(error))).finally(() => setBusy(false))
+    }, error => { toast.add({ title: errorText(error), type: "error" }) }).finally(() => setBusy(false))
   }
 
   function save(event: React.FormEvent<HTMLFormElement>) {
@@ -209,7 +207,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       const response = await workspaceApi.list<RecordRow>("/import_batches/" + encodeURIComponent(String(record.uuid)) + "/rows")
       const columns = ["row_number", "natural_key", "target_id", "error"]
       downloadImportCsv("import-report.csv", columns, response.data.map(row => columns.map(key => row[key])))
-    } catch (error) { setProblem(errorText(error)) }
+    } catch (error) { toast.add({ title: errorText(error), type: "error" }) }
     finally { setBusy(false) }
   }
 
@@ -224,7 +222,7 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       setMenuLink({ menu, token })
       setPanel({ mode: "view", row: { ...record, is_published: true } })
       setRevision(current => current + 1)
-    } catch (error) { setProblem(errorText(error)) }
+    } catch (error) { toast.add({ title: errorText(error), type: "error" }) }
     finally { setBusy(false) }
   }
 
@@ -255,23 +253,47 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const canEditOrder = owner || account.permissions?.some(grant => ["order.edit", "tenant.order.edit"].includes(grant))
   const canReturn = owner || account.permissions?.some(grant => ["order.return", "tenant.order.return"].includes(grant))
 
-  return <Drawer swipeDirection="right" open={panel !== null} onOpenChange={open => { if (!open && !busy) show(null) }}>
+  const columns: WorkspaceColumn<RecordRow>[] = config.columns.map(column => ({
+    key: column.key,
+    label: column.label,
+    className: orderPage && !["order_number", "status", "totals"].includes(column.key) ? "hidden sm:table-cell" : undefined,
+    cell: record => orderPage && column.key === "order_number" ? <>
+      <Button variant="link" className="h-auto min-h-11 w-full justify-start whitespace-normal px-0 text-left underline underline-offset-4 [overflow-wrap:anywhere] sm:hidden"
+        aria-label={`View order ${record.order_number ?? "draft"}`} onClick={() => show({ mode: "view", row: record })}>
+        {String(record.order_number ?? "Draft order")}
+      </Button>
+      <span className="hidden font-medium sm:inline">{String(record.order_number ?? "Draft order")}</span>
+    </> : showValue(record, column, currency),
+  }))
+  if (!analytics) columns.push({
+    key: "actions",
+    label: <span className="sr-only">Actions</span>,
+    className: cn("text-right", orderPage && "hidden sm:table-cell"),
+    cell: record => <Button variant="ghost" size="sm" onClick={() => show({ mode: "view", row: record })}>
+      View<ArrowUpRight aria-hidden data-icon="inline-end" />
+    </Button>,
+  })
+
+  const tabs = vendorTabs(account, workspace)
+  const actionInSearch = !tabs.pages?.length && config.searchable
+  const pageAction = canEdit || orderPage ? (
+    <DrawerTrigger render={<Button type="button" className="h-11 sm:h-9" />} onClick={() => show({ mode: "create" })}>
+      <Plus aria-hidden data-icon="inline-start" /> Create {config.singular}
+    </DrawerTrigger>
+  ) : workspace.id === "notifications" ? (
+    <Button type="button" className="h-11 sm:h-9" variant="outline" disabled={busy} onClick={() => run(async () => {
+      await workspaceApi.action("/notifications/read-all", "PATCH")
+    }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button>
+  ) : null
+
+  return <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">{importing ? "Import catalog & stock" : workspace.label}</h1>
-        {canEdit || orderPage ? <Button className="min-h-11 sm:min-h-0" onClick={() => show({ mode: "create" })}>
-          <Plus aria-hidden data-icon="inline-start" /> Create {config.singular}
-        </Button> : workspace.id === "notifications" ? <Button variant="outline" disabled={busy} onClick={() => run(async () => {
-          await workspaceApi.action("/notifications/read-all", "PATCH")
-        }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button> : null}
-      </div>
+      <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} actions={actionInSearch ? undefined : pageAction} />
       {importing && owner && <>
         <p className="text-sm text-muted-foreground">Use a file for each step or bring a complete catalog JSON. Preview each step before saving rows to your workspace.</p>
         <CatalogImport key={account.uuid} locations={locations} onImported={() => setRevision(current => current + 1)} />
         <h2 className="mt-3 text-xl font-semibold tracking-tight">Import history</h2>
       </>}
-      {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-      {notice && <p role="status" className="text-sm">{notice}</p>}
       {workspace.id === "cash" && <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />}
       {inventory && <Field className="w-full sm:max-w-xs">
         <FieldLabel htmlFor="inventory-view">Inventory view</FieldLabel>
@@ -284,25 +306,19 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
           <NativeSelectOption value="ledger">Connected order ledger</NativeSelectOption>
         </NativeSelect>
       </Field>}
-      {(config.searchable || orderPage) && <div className="flex flex-wrap items-end gap-3">
-        {config.searchable && <form key={config.endpoint} className="flex w-full max-w-md items-end gap-2 sm:w-auto" onSubmit={event => {
-        event.preventDefault()
-        setQuery(String(new FormData(event.currentTarget).get("q") ?? "").trim())
-        setPage(1)
-      }}>
-        <Field><FieldLabel htmlFor="workspace-search">Search {workspace.label.toLowerCase()}</FieldLabel>
-          <Input type="search" id="workspace-search" name="q" defaultValue={query} /></Field>
-          <Button type="submit" variant="outline" className="min-h-11 sm:min-h-0"><Search aria-hidden data-icon="inline-start" />Search</Button>
-        </form>}
-        {orderPage && <Field className="w-auto min-w-36">
+      {config.searchable && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
+        query={query} placeholder={workspace.id === "notifications" ? "Search…" : undefined}
+        actions={actionInSearch ? pageAction : undefined} onSearch={value => { setQuery(value); setPage(1) }}>
+        {orderPage && <Field className="min-w-0 sm:w-44">
           <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
-          <NativeSelect id="workspace-order-status" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}>
+          <NativeSelect id="workspace-order-status" className="w-full" value={status}
+            onChange={event => { setStatus(event.target.value); setPage(1) }}>
             <NativeSelectOption value="">All statuses</NativeSelectOption>
             {["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"].map(value =>
               <NativeSelectOption key={value} value={value}>{recordLabel(value)}</NativeSelectOption>)}
           </NativeSelect>
         </Field>}
-      </div>}
+      </WorkspaceSearch>}
       {analytics && <div className="grid max-w-xl gap-2 sm:grid-cols-2">
         <Field><FieldLabel htmlFor="analytics-period">Period</FieldLabel>
           <NativeSelect id="analytics-period" className="w-full" value={period} onChange={event => setPeriod(event.target.value)}>
@@ -317,34 +333,10 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       {analytics && typeof loaded?.details?.as_of === "string" && <p className="text-sm text-muted-foreground">
         As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
       </p>}
-      {loaded?.error ? <Alert variant="destructive">
-        <AlertDescription>{loaded.error} <Button variant="link" onClick={() => setRevision(current => current + 1)}>Retry</Button></AlertDescription>
-      </Alert> : !loaded || loaded.rows.length ? <div className="overflow-hidden rounded-xl border bg-card text-card-foreground" aria-busy={!loaded || refreshing}>
-          {(!loaded || refreshing) && <span role="status" className="sr-only">Loading {workspace.label.toLowerCase()}</span>}
-          <Table className="tabular-nums">
-            <TableHeader className="bg-muted/65"><TableRow>
-              {config.columns.map(column => <TableHead key={column.key} className={cn("h-11", columnClass(column))}>{column.label}</TableHead>)}
-              {!analytics && <TableHead className={orderPage ? "hidden sm:table-cell" : undefined}><span className="sr-only">Actions</span></TableHead>}
-            </TableRow></TableHeader>
-            <TableBody>{!loaded ? Array.from({ length: 6 }, (_, index) => <TableRow key={index} aria-hidden>
-              {config.columns.map(column => <TableCell key={column.key} className={cn("h-12", columnClass(column))}><Skeleton className="h-4 w-16 motion-reduce:animate-none" /></TableCell>)}
-              {!analytics && <TableCell className={orderPage ? "hidden sm:table-cell" : undefined} />}
-            </TableRow>) : loaded.rows.map((record, index) => <TableRow key={String(record.uuid ?? record.currency_code ?? index)}>
-              {config.columns.map(column => <TableCell key={column.key} className={cn("h-12", columnClass(column))}>
-                {orderPage && column.key === "order_number" ? <>
-                  <Button variant="link" className="h-auto min-h-11 w-full justify-start whitespace-normal px-0 text-left underline underline-offset-4 [overflow-wrap:anywhere] sm:hidden"
-                    aria-label={`View order ${record.order_number ?? "draft"}`} onClick={() => show({ mode: "view", row: record })}>
-                    {String(record.order_number ?? "Draft order")}
-                  </Button>
-                  <span className="hidden font-medium sm:inline">{String(record.order_number ?? "Draft order")}</span>
-                </> : showValue(record, column, currency)}
-              </TableCell>)}
-              {!analytics && <TableCell className={cn("px-2 text-right sm:px-4", orderPage && "hidden sm:table-cell")}>
-                <Button variant="ghost" size="sm" onClick={() => show({ mode: "view", row: record })}>View<ArrowUpRight aria-hidden data-icon="inline-end" /></Button>
-              </TableCell>}
-            </TableRow>)}</TableBody>
-          </Table>
-      </div> : <Empty className="rounded-xl border bg-card"><EmptyHeader><EmptyDescription>{page > 1 ? "No records on this page." : "No records found."}</EmptyDescription></EmptyHeader></Empty>}
+      <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
+        rowKey={(record, index) => String(record.uuid ?? record.currency_code ?? index)}
+        error={loaded?.error} onRetry={() => setRevision(current => current + 1)}
+        emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />
       {!config.unpaginated && loaded && !loaded.error && (loaded.pages > 1 || page > 1) && <div className="flex items-center justify-end gap-2">
         <Button variant="outline" disabled={page === 1} onClick={() => setPage(current => current - 1)}>Previous</Button>
         <span className="text-sm text-muted-foreground">Page {page}</span>
@@ -503,5 +495,5 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                 </div>}
       </div>
     </WorkspaceDrawer>}
-  </Drawer>
+  </WorkspaceDrawerRoot>
 }

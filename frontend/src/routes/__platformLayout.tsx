@@ -1,5 +1,5 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
-import { LogOut } from "lucide-react"
+import { Gauge, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { WorkspaceBreadcrumb } from "@/components/workspace-breadcrumb"
 import {
@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/sidebar"
 import { readPlatformAccount, signOutPlatform } from "@/lib/api"
 import { readPlatformSession } from "@/lib/session"
-import { canOpenPage, parentPages, workspaceIcon, workspacePage } from "@/config/menu"
+import { canOpenPage, parentPages, workspacePage } from "@/config/menu"
 
 export const Route = createFileRoute("/__platformLayout")({
   beforeLoad: ({ location }) => {
@@ -64,23 +64,18 @@ function PlatformLayout() {
 
 function PlatformNavigation({ roleCode }: { roleCode: string }) {
   const { setOpenMobile } = useSidebar()
-
+  const landing = parentPages.find(page => !page.hidden && canOpenPage({ role_code: roleCode }, page))
+  if (!landing) return null
   return (
     <SidebarGroup>
       <SidebarGroupContent>
         <SidebarMenu>
-          {parentPages.filter(page => !page.hidden && canOpenPage({ role_code: roleCode }, page)).map(item => {
-            const Icon = workspaceIcon(item)
-            return <SidebarMenuItem key={item.path}>
-              <SidebarMenuButton
-                render={<Link to={item.path} activeProps={{ "aria-current": "page", className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground" }} />}
-                onClick={() => setOpenMobile(false)}
-              >
-                <Icon aria-hidden />
-                <span>{item.label}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          })}
+          <SidebarMenuItem>
+            <SidebarMenuButton render={<Link to={landing.path} />} onClick={() => setOpenMobile(false)} isActive>
+              <Gauge aria-hidden />
+              <span>Platform</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>
