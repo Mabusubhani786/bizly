@@ -3,7 +3,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Switch } from "@/components/ui/switch"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { productLabel, recordLabel, staffGrants, type EditorField, type RecordRow } from "@/config/vendor-records"
@@ -17,8 +18,8 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
   const saved = Array.isArray(row?.[field.key]) ? row[field.key] as { id?: string | number; product_id?: string | number }[] : []
   useEffect(() => {
     const abort = new AbortController()
-    void workspaceApi.list<Reference>(field.source!, abort.signal).then(
-      result => { if (!abort.signal.aborted) setRecords(result.data) },
+    void workspaceApi.all<Reference>(field.source!, abort.signal).then(
+      result => { if (!abort.signal.aborted) setRecords(result) },
       () => { if (!abort.signal.aborted) setFailed(true) },
     )
     return () => abort.abort()
@@ -50,16 +51,15 @@ function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
   const value = typeof initial === "string" || typeof initial === "number" ? String(initial) : ""
   if (field.type === "references") return <ReferenceField field={field} row={row} />
   if (field.type === "checkbox") return <Field orientation="horizontal">
-    <Checkbox id={id} name={field.key} defaultChecked={initial === true} />
+    <Switch size="sm" id={id} name={field.key} defaultChecked={initial === true} />
     <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
   </Field>
   return <Field>
     <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
     {field.type === "select"
-      ? <NativeSelect id={id} name={field.key} defaultValue={value} required={field.required} className="w-full">
-        <NativeSelectOption value="">Choose {field.label.toLowerCase()}</NativeSelectOption>
-        {field.choices?.map(choice => <NativeSelectOption key={choice} value={choice}>{recordLabel(choice)}</NativeSelectOption>)}
-      </NativeSelect>
+      ? <WorkspaceCombobox id={id} name={field.key} defaultValue={value} required={field.required}
+        placeholder={`Choose ${field.label.toLowerCase()}`}
+        options={(field.choices ?? []).map(choice => ({ value: choice, label: recordLabel(choice) }))} />
       : field.type === "textarea"
         ? <Textarea id={id} name={field.key} defaultValue={value} maxLength={field.max} required={field.required} />
         : <Input id={id} name={field.key} defaultValue={field.type === "password" ? undefined : value}

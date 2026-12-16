@@ -6,7 +6,7 @@ import { business, menus, products } from "../../drizzle/schema.ts";
 import { menuPublications } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "../db/database-address.ts";
 import { sellableName } from "../db/product-units.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { formatSuccessResponse, pageCollection } from "../helper/response-formatter.ts";
 import { isSequentialId, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
@@ -80,8 +80,8 @@ export async function readPublicMenu(request: FastifyRequest, reply: FastifyRepl
       currency_code: business.currency_code, currency_exponent: business.currency_exponent,
     }).from(business).where(eq(business.business_key, "business")) : [];
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({
-      message: "Menu fetched.", data: publication.items.map(({ name, description, price_minor, image_url }) =>
-        ({ name, description, price_minor, image_url })),
+      message: "Menu fetched.", ...pageCollection(publication.items.map(({ name, description, price_minor, image_url }) =>
+        ({ name, description, price_minor, image_url })), request.query),
       keyValue: { name: publication.name, description: publication.description,
         currency_code: publication.currency_code ?? legacyCurrency?.currency_code,
         currency_exponent: publication.currency_exponent ?? legacyCurrency?.currency_exponent },

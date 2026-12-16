@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspaceApi, registerCashDevice } from "@/lib/api"
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
 import { readSession } from "@/lib/session"
@@ -53,8 +53,8 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   useEffect(() => {
     if (panel !== "register") return
     const abort = new AbortController()
-    void workspaceApi.list<{ uuid: string; name: string; is_active: boolean }>("/locations", abort.signal)
-      .then(response => setSites(response.data.filter(site => site.is_active)))
+    void workspaceApi.all<{ uuid: string; name: string; is_active: boolean }>("/locations", abort.signal)
+      .then(response => setSites(response.filter(site => site.is_active)))
       .catch(error => { if (!abort.signal.aborted) setProblem(String(error.message ?? error)) })
     return () => abort.abort()
   }, [panel])
@@ -187,7 +187,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   const openDrawers = drawers.filter(drawer => !drawer.closed)
   const label = panel === "register" ? "Register this browser" : panel === "open" ? "Open cash drawer"
     : panel === "move" ? "Record cash movement" : "Close cash drawer"
-  return <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
+  return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
     <Card><CardContent className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Unregistered"}</Badge>
@@ -202,27 +202,24 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       </div>
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
     </CardContent></Card>
-    {panel && <WorkspaceDrawer title={label} description="Use this device and assigned location." busy={busy}
+    {panel && <WorkspaceSheet title={label} description="Use this device and assigned location." busy={busy}
       actions={<Button type="submit" form="cash-device-form" disabled={busy}>Save</Button>}>
       <form id="cash-device-form" onSubmit={submit} className="space-y-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
         {panel === "register" ? <>
           <Field><FieldLabel htmlFor="cash-device-name">Device name</FieldLabel><Input id="cash-device-name" name="name" required maxLength={200} /></Field>
           <Field><FieldLabel htmlFor="cash-device-site">Location</FieldLabel>
-            <NativeSelect id="cash-device-site" name="location" required className="w-full">
-              {sites.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
-            </NativeSelect></Field>
+            <WorkspaceCombobox id="cash-device-site" name="location" required defaultValue={sites[0]?.uuid}
+              options={sites.map(site => ({ value: site.uuid, label: site.name }))} /></Field>
         </> : <>
           {panel === "open" ? <Field><FieldLabel htmlFor="cash-drawer-name">Drawer name</FieldLabel>
             <Input id="cash-drawer-name" name="drawer" required maxLength={64} /></Field>
             : <Field><FieldLabel htmlFor="cash-session-reference">Drawer</FieldLabel>
-              <NativeSelect id="cash-session-reference" name="session" required className="w-full">
-                {openDrawers.map(drawer => <NativeSelectOption key={drawer.reference} value={drawer.reference}>{drawer.name}</NativeSelectOption>)}
-              </NativeSelect></Field>}
+              <WorkspaceCombobox id="cash-session-reference" name="session" required defaultValue={openDrawers[0]?.reference}
+                options={openDrawers.map(drawer => ({ value: drawer.reference, label: drawer.name }))} /></Field>}
           {panel === "move" && <Field><FieldLabel htmlFor="cash-direction">Direction</FieldLabel>
-            <NativeSelect id="cash-direction" name="direction" required className="w-full">
-              <NativeSelectOption value="in">Cash in</NativeSelectOption><NativeSelectOption value="out">Cash out</NativeSelectOption>
-            </NativeSelect></Field>}
+            <WorkspaceCombobox id="cash-direction" name="direction" required defaultValue="in"
+              options={[{ value: "in", label: "Cash in" }, { value: "out", label: "Cash out" }]} /></Field>}
           <Field><FieldLabel htmlFor="cash-device-amount">
             {panel === "open" ? "Opening float" : panel === "close" ? "Counted cash" : "Amount"} in minor units
           </FieldLabel><Input id="cash-device-amount" name="amount" type="number" min={panel === "move" ? 1 : 0} step={1} required /></Field>
@@ -230,6 +227,6 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
             <Input id="cash-device-note" name="note" required={panel === "move"} maxLength={500} /></Field>}
         </>}
       </form>
-    </WorkspaceDrawer>}
-  </WorkspaceDrawerRoot>
+    </WorkspaceSheet>}
+  </WorkspaceSheetRoot>
 }

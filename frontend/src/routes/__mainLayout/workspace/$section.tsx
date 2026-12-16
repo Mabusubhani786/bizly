@@ -1,10 +1,18 @@
-import { createFileRoute, notFound } from "@tanstack/react-router"
+import { createFileRoute, notFound, type SearchSchemaInput } from "@tanstack/react-router"
 import { VendorWorkspacePage } from "@/components/pages/vendor-workspace-page"
 import { PlatformPageError, PlatformPageSkeleton } from "@/components/pages/platform-page-state"
 import { vendorPages } from "@/config/menu"
 import { vendorRecords } from "@/config/vendor-records"
 
 export const Route = createFileRoute("/__mainLayout/workspace/$section")({
+  validateSearch: (search: { page?: unknown; q?: unknown; status?: unknown; view?: unknown; period?: unknown; location?: unknown } & SearchSchemaInput) => ({
+    page: typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 0 ? search.page : 1,
+    q: typeof search.q === "string" ? search.q : "",
+    status: typeof search.status === "string" ? search.status : "",
+    view: search.view === "ledger" ? "ledger" as const : "balances" as const,
+    period: typeof search.period === "string" ? search.period : "today",
+    location: typeof search.location === "string" ? search.location : "",
+  }),
   beforeLoad: ({ params }) => {
     const workspace = vendorPages.find(page => page.id === params.section)
     if (!workspace || !Object.hasOwn(vendorRecords, params.section)) throw notFound()
@@ -19,5 +27,8 @@ export const Route = createFileRoute("/__mainLayout/workspace/$section")({
 
 function VendorWorkspaceRoute() {
   const { workspace, account } = Route.useRouteContext()
-  return <VendorWorkspacePage key={workspace.id} workspace={workspace} account={account} />
+  const filters = Route.useSearch()
+  const navigate = Route.useNavigate()
+  return <VendorWorkspacePage key={workspace.id} workspace={workspace} account={account} filters={filters}
+    setFilters={patch => void navigate({ search: previous => ({ ...previous, ...patch }), resetScroll: false })} />
 }

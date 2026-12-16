@@ -4,7 +4,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceRadioField } from "@/components/workspace-radio-field"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { workspaceApi } from "@/lib/api"
 import { productLabel, type RecordRow } from "@/config/vendor-records"
@@ -27,12 +29,12 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   useEffect(() => {
     const abort = new AbortController()
     void Promise.all([
-      workspaceApi.list<Product>("/products?is_available=true", abort.signal),
-      workspaceApi.list<Location>("/locations", abort.signal),
+      workspaceApi.all<Product>("/products?is_available=true", abort.signal),
+      workspaceApi.all<Location>("/locations", abort.signal),
       workspaceApi.get<Business>("/business", abort.signal),
     ]).then(([products, locations, business]) => {
       if (abort.signal.aborted) return
-      setSources({ products: products.data, locations: locations.data.filter(location => location.is_active), business })
+      setSources({ products, locations: locations.filter(location => location.is_active), business })
     }, () => { if (!abort.signal.aborted) setLoadFailed(true) })
     return () => abort.abort()
   }, [attempt])
@@ -43,7 +45,7 @@ export function VendorOrderForm({ formId, draft, onSave }: {
     {[0, 1, 2, 3].map(field => <Skeleton key={field} className="h-9 motion-reduce:animate-none" />)}
   </div>
   if (!sources.products.length || !sources.locations.length) {
-    return <Alert><AlertDescription>An order needs an available product and an assigned active location.</AlertDescription></Alert>
+    return <Empty><EmptyHeader><EmptyDescription>An order needs an available product and an assigned active location.</EmptyDescription></EmptyHeader></Empty>
   }
   const { products, locations, business } = sources
   const draftLocation = draft?.location as { id?: string | number } | undefined
@@ -75,19 +77,12 @@ export function VendorOrderForm({ formId, draft, onSave }: {
 
   return <form id={formId} onSubmit={submit}>
     <FieldGroup>
-      <Field>
-        <FieldLabel htmlFor="order-type">Order type</FieldLabel>
-        <NativeSelect id="order-type" name="order_type" className="w-full" defaultValue={String(draft?.order_type ?? "dine_in")} required>
-          <NativeSelectOption value="dine_in">Dine-in</NativeSelectOption>
-          <NativeSelectOption value="take_away">Take-away</NativeSelectOption>
-        </NativeSelect>
-      </Field>
+      <WorkspaceRadioField name="order_type" label="Order type" defaultValue={String(draft?.order_type ?? "dine_in")}
+        options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
       <Field>
         <FieldLabel htmlFor="order-location">Location</FieldLabel>
-        <NativeSelect id="order-location" name="location" className="w-full" required defaultValue={locationDefault}>
-          <NativeSelectOption value="">Choose a location</NativeSelectOption>
-          {locations.map(location => <NativeSelectOption key={location.uuid} value={location.uuid}>{location.name}</NativeSelectOption>)}
-        </NativeSelect>
+        <WorkspaceCombobox id="order-location" name="location" required defaultValue={locationDefault} placeholder="Choose a location"
+          options={locations.map(location => ({ value: location.uuid, label: location.name }))} />
       </Field>
       <Field>
         <FieldLabel htmlFor="order-customer">Customer name</FieldLabel>
@@ -98,17 +93,15 @@ export function VendorOrderForm({ formId, draft, onSave }: {
         return <div className="flex items-end gap-2" key={line}>
         <Field className="min-w-0 flex-1">
           <FieldLabel htmlFor={"product-" + line}>Product {index + 1}</FieldLabel>
-          <NativeSelect id={"product-" + line} name={"product-" + line} className="w-full"
-            defaultValue={products.find(product => product.uuid === existing?.product_id || product.id === existing?.product_id)?.uuid ?? ""} required>
-            <NativeSelectOption value="">Choose product</NativeSelectOption>
-            {products.map(product => <NativeSelectOption key={product.uuid} value={product.uuid}>{productLabel(product)}</NativeSelectOption>)}
-          </NativeSelect>
+          <WorkspaceCombobox id={"product-" + line} name={"product-" + line} placeholder="Choose product"
+            defaultValue={products.find(product => product.uuid === existing?.product_id || product.id === existing?.product_id)?.uuid} required
+            options={products.map(product => ({ value: product.uuid, label: productLabel(product) }))} />
         </Field>
         <Field className="w-20">
           <FieldLabel htmlFor={"qty-" + line}>Quantity</FieldLabel>
           <Input id={"qty-" + line} name={"qty-" + line} type="number" min={1} step={1} defaultValue={existing?.qty ?? 1} required />
         </Field>
-        <Button type="button" variant="outline" size="icon" aria-label={"Remove item " + (index + 1)}
+        <Button type="button" variant="outline" size="default" className="size-8 p-0" aria-label={"Remove item " + (index + 1)}
           disabled={lines.length === 1} onClick={() => setLines(current => current.filter(item => item !== line))}><Trash2 aria-hidden /></Button>
       </div>})}
       <Button type="button" variant="outline" className="self-start" onClick={() => setLines(current => [...current, crypto.randomUUID()])}>

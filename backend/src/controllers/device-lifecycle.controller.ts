@@ -13,7 +13,7 @@ import { storedVendorConnection } from "../db/vendor-credentials.ts";
 import { planIsReadOnly } from "../db/vendor-policy.ts";
 import { withVendorDatabase } from "../db/workflow-connections.ts";
 import type { AuthedRequest } from "../helper/auth.guard.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { buildPagination, formatSuccessResponse, parsePage, type ResponsePagination } from "../helper/response-formatter.ts";
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
@@ -50,7 +50,9 @@ function grantFrom(request: FastifyRequest): DeviceGrant {
 const handle = (action: (request: FastifyRequest) => Promise<unknown>) =>
   async (request: FastifyRequest, reply: FastifyReply) => {
     try {
-      return reply.send(formatSuccessResponse({ message: "Success", data: await action(request) }));
+      const data = await action(request);
+      const pagination = isObject(data) ? data.pagination as ResponsePagination | undefined : undefined;
+      return reply.send(formatSuccessResponse({ message: "Success", data, ...(pagination ? { pagination } : {}) }));
     } catch (error) {
       return respondToError(reply, "device", error instanceof DatabaseSetupError || error instanceof ReceiptIssue
         ? new RequestError(error.message, 409) : error);
@@ -224,12 +226,15 @@ async function ownerSession(request: FastifyRequest) {
 
 export const listHeldReceipts = handle(async request => {
   await ownerSession(request);
-  const receipts = await getTradingDatabase().select({
+  const db = getTradingDatabase();
+  const page = parsePage(request.query);
+  const scope = and(eq(syncReceipts.status, "needs_attention"),
+    inArray(syncReceipts.failure_reason, ["vendor_unavailable", "plan_expired"]));
+  const receipts = await db.select({
     uuid: syncReceipts.uuid, reference: syncReceipts.reference, kind: syncReceipts.kind,
     occurred_at: syncReceipts.occurred_at, failure_reason: syncReceipts.failure_reason,
-  }).from(syncReceipts).where(and(eq(syncReceipts.status, "needs_attention"),
-    inArray(syncReceipts.failure_reason, ["vendor_unavailable", "plan_expired"]))).orderBy(desc(syncReceipts.id)).limit(100);
-  return { receipts };
+  }).from(syncReceipts).where(scope).orderBy(desc(syncReceipts.id)).limit(page.limit).offset(page.skip);
+  return { receipts, pagination: buildPagination(page, await db.$count(syncReceipts, scope)) };
 });
 
 export const retryHeldReceipt = handle(async request => {

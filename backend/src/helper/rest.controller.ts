@@ -183,12 +183,11 @@ export default class RestController<T extends DbTable> {
     const db = getTradingDatabase();
     const selection = readColumns ? db.select({ ...this.columns, ...readColumns }) : db.select();
     const rows = selection.from(this.table as PgTable).where(where).orderBy(...ordering, asc(this.table.id));
-    const records = (await (page.requested ? rows.limit(page.limit).offset(page.skip) : rows)) as T["$inferSelect"][];
+    const records = (await rows.limit(page.limit).offset(page.skip)) as T["$inferSelect"][];
     const result = {
       data: records.map((row) => this.present(row)),
       message: successMessage(this.options.resource, "fetched"),
     };
-    if (!page.requested) return reply.send(formatSuccessResponse({ ...result, totalRecordCount: records.length, keyValue: filters }));
     const total = await getTradingDatabase().$count(this.table, where);
     return reply.send(formatSuccessResponse({ ...result, pagination: buildPagination(page, total) }));
   });

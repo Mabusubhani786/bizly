@@ -4,7 +4,7 @@ import { getTradingDatabase, organizationDatabases } from "../../drizzle/index.t
 import { vendorTemplates } from "../../drizzle/parent/schema.ts";
 import { business, categories } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { formatSuccessResponse, pageCollection } from "../helper/response-formatter.ts";
 import { RequestError, respondToError } from "../helper/rest.controller.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
@@ -22,7 +22,7 @@ export async function listVendorTemplates(request: FastifyRequest, reply: Fastif
     const templates = await parent.selectDistinctOn([vendorTemplates.code], {
       code: vendorTemplates.code, version: vendorTemplates.version, defaults: vendorTemplates.defaults,
     }).from(vendorTemplates).where(eq(vendorTemplates.is_active, true)).orderBy(asc(vendorTemplates.code), desc(vendorTemplates.version));
-    return reply.send(formatSuccessResponse({ message: "Templates fetched.", data: templates }));
+    return reply.send(formatSuccessResponse({ message: "Templates fetched.", ...pageCollection(templates, request.query) }));
   } catch (error) { return respondToError(reply, "templates", error); }
 }
 

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, count, desc, eq, or } from "drizzle-orm";
 import { imageKinds, images, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
 import { categories, products, users } from "../../drizzle/schema.ts";
 import { isUuid, RequestError } from "../helper/rest.controller.ts";
+import { buildPagination, type PageRequest } from "../helper/response-formatter.ts";
 import type { ParentDb, TradingDb } from "./workflow-connections.ts";
 import { supabaseS3, supabaseS3Config } from "./supabase-s3.ts";
 import { ensureVendorImageBucket, imageBucket, json, maxImageBytes, objectKey, storage } from "./vendor-storage.ts";
@@ -46,6 +47,13 @@ export function imageKind(value: unknown): ImageKind {
 
 export async function listVendorImages(db: Pick<ParentDb, "select">, vendor: Vendor) {
   return db.select().from(images).where(eq(images.vendor_id, vendor.id)).orderBy(desc(images.id));
+}
+
+export async function listVendorImagePage(db: Pick<ParentDb, "select">, vendor: Vendor, page: PageRequest) {
+  const scope = eq(images.vendor_id, vendor.id);
+  const rows = await db.select().from(images).where(scope).orderBy(desc(images.id)).limit(page.limit).offset(page.skip);
+  const [total] = await db.select({ records: count() }).from(images).where(scope);
+  return { images: rows, pagination: buildPagination(page, total?.records ?? 0) };
 }
 
 export async function signVendorImage(db: Pick<ParentDb, "select">, vendor: Vendor, id: string) {

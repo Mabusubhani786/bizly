@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { canOpenPage, vendorPages, workspaceIcon } from "@/config/menu"
@@ -51,7 +51,10 @@ function useDashboardRecords<T>(path: string, revision: number) {
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    void workspaceApi.list<T>(path, controller.signal).then(response => {
+    const request = path === "/locations"
+      ? workspaceApi.all<T>(path, controller.signal).then(data => ({ status: "success" as const, message: "", data }))
+      : workspaceApi.list<T>(path, controller.signal)
+    void request.then(response => {
       if (!controller.signal.aborted) setResult({ path, revision, response })
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ path, revision, failed: true })
@@ -130,17 +133,19 @@ function SalesOverview({ account, revision, retry }: { account: User; revision: 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 id="sales-title" className={panelTitle}>Sales overview</h2>
         <div className="flex max-w-full flex-wrap items-center gap-2">
-          <NativeSelect aria-label="Sales period" className="[&_select]:min-h-11" value={period} onChange={event => setPeriod(event.target.value)}>
-            {Object.entries(analyticsPeriods).map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}
-          </NativeSelect>
-          {!!locations?.length && <NativeSelect aria-label="Sales location" className="max-w-44 [&_select]:min-h-11" value={selectedLocation} onChange={event => setLocation(event.target.value)}>
-            <NativeSelectOption value="">{owner ? "All locations" : "Assigned locations"}</NativeSelectOption>
-            {locations.map(site => <NativeSelectOption key={site.id} value={site.id}>{site.name}</NativeSelectOption>)}
-          </NativeSelect>}
-          {visibleRows.length > 1 && <NativeSelect aria-label="Sales currency" className="[&_select]:min-h-11" value={selected ? currencyKey(selected) : ""} onChange={event => setCurrency(event.target.value)}>
-            {visibleRows.map(row => <NativeSelectOption key={currencyKey(row)} value={currencyKey(row)}>{row.currency_code}{visibleRows.some(other => other !== row && other.currency_code === row.currency_code) ? ` (scale ${row.currency_exponent})` : ""}</NativeSelectOption>)}
-          </NativeSelect>}
-          <Button aria-label="Refresh sales and orders" variant="outline" className="size-11" size="icon" disabled={pending} onClick={retry}>
+          <WorkspaceCombobox id="dashboard-period" ariaLabel="Sales period" className="w-36" value={period} onValueChange={setPeriod}
+            options={Object.entries(analyticsPeriods).map(([value, label]) => ({ value, label }))} />
+          {!!locations?.length && <WorkspaceCombobox id="dashboard-location" ariaLabel="Sales location" className="w-44" value={selectedLocation} onValueChange={setLocation}
+            options={[{ value: "", label: owner ? "All locations" : "Assigned locations" },
+              ...locations.map(site => ({ value: String(site.id), label: site.name }))]} />}
+          {visibleRows.length > 1 && <WorkspaceCombobox id="dashboard-currency" ariaLabel="Sales currency" className="w-36"
+            value={selected ? currencyKey(selected) : ""} onValueChange={setCurrency}
+            options={visibleRows.map(row => ({
+              value: currencyKey(row),
+              label: visibleRows.some(other => other !== row && other.currency_code === row.currency_code)
+                ? `${row.currency_code} (scale ${row.currency_exponent})` : row.currency_code,
+            }))} />}
+          <Button aria-label="Refresh sales and orders" variant="outline" className="size-11 p-0" size="default" disabled={pending} onClick={retry}>
             {pending ? <Spinner aria-hidden /> : <RotateCw aria-hidden />}
           </Button>
         </div>

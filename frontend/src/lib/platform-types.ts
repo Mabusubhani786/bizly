@@ -16,6 +16,7 @@ export const businessTypes = ["restaurant", "cafe", "grocery", "retail", "servic
 const typeLabels = { restaurant: "Restaurant", cafe: "Café", grocery: "Grocery", retail: "Retail", services: "Services", other: "Other" }
 export const businessTypeLabel = (type?: string | null, label?: string | null) =>
   type === "other" && label ? label : typeLabels[type as keyof typeof typeLabels] ?? "—"
+export const businessTypeOptions = businessTypes.map(value => ({ value, label: businessTypeLabel(value) }))
 
 export interface VendorProfile {
   setup_required?: boolean

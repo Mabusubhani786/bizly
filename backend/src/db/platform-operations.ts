@@ -6,6 +6,7 @@ import {
 import { users } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
 import { RequestError } from "../helper/rest.controller.ts";
+import { buildPagination, type PageRequest } from "../helper/response-formatter.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { ClusterConnections, vendorDatabaseName, vendorRuntimeRole } from "./database-address.ts";
 import { newOrganizationCode } from "./tenant-provisioning.ts";
@@ -43,7 +44,7 @@ function vendorDirectory(db: Pick<ParentDb, "select">) {
     .leftJoin(vendorOwners, eq(vendorOwners.vendor_id, vendors.id));
 }
 
-export async function listPlatformVendors(db: ParentDb, input: { search: string; status?: Vendor["status"]; planId?: number; businessType?: string; offset: number; limit: number }) {
+export async function listPlatformVendors(db: ParentDb, input: PageRequest & { search: string; status?: Vendor["status"]; planId?: number; businessType?: string }) {
   const filter = and(
     input.status ? eq(vendors.status, input.status) : undefined,
     input.planId ? eq(vendors.plan_id, input.planId) : undefined,
@@ -52,8 +53,10 @@ export async function listPlatformVendors(db: ParentDb, input: { search: string;
       ilike(vendorOwners.email, `%${input.search}%`)) : undefined,
   );
   const rows = await vendorDirectory(db).where(filter).orderBy(desc(vendors.created_time), asc(vendors.uuid))
-    .limit(input.limit + 1).offset(input.offset);
-  return { vendors: rows.slice(0, input.limit), more: rows.length > input.limit };
+    .limit(input.limit).offset(input.skip);
+  const [total] = await db.select({ records: count() }).from(vendorDirectory(db).where(filter).as("filtered_vendors"));
+  const records = total?.records ?? 0;
+  return { vendors: rows, more: input.skip + input.limit < records, pagination: buildPagination(input, records) };
 }
 
 export async function platformVendorDetail(db: ParentDb, uuid: string) {

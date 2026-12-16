@@ -32,11 +32,18 @@ import {
  */
 const API_BASE = (import.meta.env.VITE_API_URL ?? "http://localhost:4000/api/v1").replace(/\/$/, "")
 
+export interface PageInfo {
+  count: number
+  current_page: number
+  total_page_count: number
+  total_record_count: number
+}
+
 interface SuccessEnvelope<T> {
   status: "success"
   data: T[]
   message: string
-  pagination?: Record<string, number>
+  pagination?: PageInfo
   key_value?: Record<string, unknown>
 }
 
@@ -62,6 +69,13 @@ const requestEnvelope = async <T>(
   init: RequestInit = {},
   authenticated = true,
 ): Promise<SuccessEnvelope<T>> => {
+  const [resource, search] = path.split("?", 2)
+  const query = new URLSearchParams(search)
+  if (!/(?:^|\/)(?:auth|jwt_user)(?:\/|$)/.test(resource)) {
+    if (!query.has("page") && !query.has("offset")) query.set("page", "1")
+    if (!query.has("limit") && !query.has("page_count")) query.set("limit", "25")
+  }
+  const url = `${API_BASE}${resource}${query.size ? `?${query}` : ""}`
   const send = (session: Session | null) => {
     const headers = new Headers(init.headers)
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json")
@@ -70,7 +84,7 @@ const requestEnvelope = async <T>(
       headers.set("X-User-Id", session.user_uuid)
       if (session.decode_token.vendor_id) headers.set("X-Client-Id", session.decode_token.vendor_id)
     }
-    return fetch(`${API_BASE}${path}`, { ...init, headers })
+    return fetch(url, { ...init, headers })
   }
 
   const session = authenticated ? readSession() : null
@@ -294,13 +308,27 @@ export const getReceiptRealtimeAccess = (location?: string, signal?: AbortSignal
 export const requestVendorDeletion = (reason: string) =>
   request<{ uuid: string }>("/vendor/deletion-requests", { method: "POST", body: JSON.stringify({ reason }) })
 
-export const getHeldVendorUploads = () => request<{ receipts: { uuid: string; reference: string; kind: string; failure_reason: string }[] }>("/vendor/held-uploads")
+export const getHeldVendorUploads = (page = 1) => request<{
+  receipts: { uuid: string; reference: string; kind: string; failure_reason: string }[]; pagination: PageInfo
+}>(collectionPage("/vendor/held-uploads", page, 25))
 
 export const readVendorProfile = () => request<VendorProfile>("/business")
 export const updateVendorProfile = (body: Record<string, unknown>) =>
   request<VendorProfile>("/vendor/profile", { method: "PATCH", body: JSON.stringify(body) })
-export const readVendorImages = () => request<{ images: VendorImage[] }>("/vendor/images")
-export const readVendorImageTargets = () => request<VendorImageTargets>("/vendor/images/targets")
+export const readVendorImages = (page = 1) =>
+  request<{ images: VendorImage[]; pagination: PageInfo }>(collectionPage("/vendor/images", page, 25))
+export const readVendorImageTargets = async (): Promise<VendorImageTargets> => {
+  const load = (page: number) => request<VendorImageTargets & { pagination?: PageInfo }>(collectionPage("/vendor/images/targets", page))
+  const first = await load(1)
+  const staff = [...first.staff]
+  const products = [...first.products]
+  for (let page = 2; page <= (first.pagination?.total_page_count ?? 1); page++) {
+    const next = await load(page)
+    staff.push(...next.staff)
+    products.push(...next.products)
+  }
+  return { staff, products }
+}
 export const uploadVendorImage = (body: Record<string, unknown>) =>
   request<VendorImage>("/vendor/images", { method: "POST", body: JSON.stringify(body) })
 export const readVendorImageUrl = (uuid: string) => request<{ url: string }>(`/vendor/images/${encodeURIComponent(uuid)}/url`)
@@ -309,12 +337,40 @@ type RecordValues = Record<string, unknown>
 type MutationMethod = "POST" | "PATCH" | "DELETE"
 const recordPath = (collection: string, id: string | number) => `${collection}/${encodeURIComponent(id)}`
 
+function collectionPage(path: string, page: number, limit = 100) {
+  const [resource, search] = path.split("?", 2)
+  const params = new URLSearchParams(search)
+  params.set("page", String(page))
+  params.set("limit", String(limit))
+  return `${resource}?${params}`
+}
+
+async function collectPages<T>(load: (page: number) => Promise<{ rows: T[]; pagination?: PageInfo }>) {
+  const first = await load(1)
+  const rows = [...first.rows]
+  for (let page = 2; page <= (first.pagination?.total_page_count ?? 1); page++) {
+    rows.push(...(await load(page)).rows)
+  }
+  return rows
+}
+
+export function platformOptions<Key extends string, T>(path: string, key: Key, signal?: AbortSignal) {
+  return collectPages<T>(async page => {
+    const result = await platformRequest<Record<Key, T[]> & { pagination?: PageInfo }>(collectionPage(path, page), { signal })
+    return { rows: result[key], pagination: result.pagination }
+  })
+}
+
 function mutateRecord<T = RecordValues>(path: string, method: MutationMethod, body?: RecordValues) {
   return request<T>(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) })
 }
 
 export const workspaceApi = {
   list: <T>(path: string, signal?: AbortSignal) => requestEnvelope<T>(path, { signal }),
+  all: <T>(path: string, signal?: AbortSignal) => collectPages<T>(async page => {
+    const response = await requestEnvelope<T>(collectionPage(path, page), { signal })
+    return { rows: response.data, pagination: response.pagination }
+  }),
   get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   create: <T = RecordValues>(collection: string, values: RecordValues) => mutateRecord<T>(collection, "POST", values),
   update: <T = RecordValues>(collection: string, id: string | number, values: RecordValues) =>
@@ -324,10 +380,11 @@ export const workspaceApi = {
 }
 
 type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null }
-export async function getPublicMenu(token: string) {
-  const { data, key_value } = await requestEnvelope<PublicMenuItem>("/public/menus/" + encodeURIComponent(token), {}, false)
+export async function getPublicMenu(token: string, page: number, signal?: AbortSignal) {
+  const { data, key_value, pagination } = await requestEnvelope<PublicMenuItem>(
+    collectionPage("/public/menus/" + encodeURIComponent(token), page, 25), { signal }, false)
   return { items: data, name: String(key_value?.name ?? "Menu"), description: key_value?.description as string | null,
-    currency: String(key_value?.currency_code ?? ""), exponent: Number(key_value?.currency_exponent ?? 0) }
+    currency: String(key_value?.currency_code ?? ""), exponent: Number(key_value?.currency_exponent ?? 0), pagination }
 }
 
 export type VendorReceipt = {

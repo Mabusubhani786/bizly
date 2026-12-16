@@ -1,14 +1,15 @@
 import { toast } from "@/components/ui/toast"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
-import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
+import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
+import { WorkspacePagination } from "@/components/workspace-pagination"
 import { VendorImages } from "@/components/pages/vendor-images"
 import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
-import { DrawerTrigger } from "@/components/ui/drawer"
+import { SheetTrigger } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
@@ -31,7 +32,7 @@ function Settings() {
   const [profile, setProfile] = useState<VendorProfile | null>(null)
   const [templates, setTemplates] = useState<{ code: string; version: number; defaults: { label: string; categories: string[] } }[]>([])
   const [targets, setTargets] = useState<VendorImageTargets>()
-  const [uploads, setUploads] = useState<Awaited<ReturnType<typeof getHeldVendorUploads>>["receipts"] | null>(null)
+  const [uploads, setUploads] = useState<Awaited<ReturnType<typeof getHeldVendorUploads>> | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -47,8 +48,8 @@ function Settings() {
     finally { setBusy(false) }
   }
 
-  function loadUploads() {
-    return run(async () => setUploads((await getHeldVendorUploads()).receipts), true)
+  function loadUploads(page = 1) {
+    return run(async () => setUploads(await getHeldVendorUploads(page)), true)
   }
 
   function loadProfile() {
@@ -81,52 +82,52 @@ function Settings() {
   return (
     <div className="flex flex-col items-start gap-5">
       {owner && (
-        <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
+        <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
           <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Workspace setup</h2></CardTitle></CardHeader>
             <CardContent>
-              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("setup")
-                void run(async () => setTemplates((await workspaceApi.list<typeof templates[number]>("/vendor/templates")).data))
-              }}>Review setup</DrawerTrigger>
+                void run(async () => setTemplates(await workspaceApi.all<typeof templates[number]>("/vendor/templates")))
+              }}>Review setup</SheetTrigger>
             </CardContent>
           </Card>
           <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Business profile</h2></CardTitle></CardHeader>
             <CardContent className="flex flex-wrap gap-2">
-              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("profile")
                 setProfile(null)
                 void loadProfile()
-              }}>Edit business profile</DrawerTrigger>
-              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              }}>Edit business profile</SheetTrigger>
+              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("images")
                 setTargets(undefined)
                 void loadImageTargets()
-              }}>Manage images</DrawerTrigger>
+              }}>Manage images</SheetTrigger>
             </CardContent>
           </Card>
           <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Uploads awaiting account review</h2></CardTitle></CardHeader>
             <CardContent>
-              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setPanel("uploads")
                 setUploads(null)
                 void loadUploads()
-              }}>Check held uploads</DrawerTrigger>
+              }}>Check held uploads</SheetTrigger>
             </CardContent>
           </Card>
           <Card className="w-full max-w-xl">
             <CardHeader><CardTitle><h2>Request account deletion</h2></CardTitle></CardHeader>
             <CardContent>
-              <DrawerTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
+              <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => {
                 setError("")
                 setPanel("deletion")
-              }}>Request account deletion</DrawerTrigger>
+              }}>Request account deletion</SheetTrigger>
             </CardContent>
           </Card>
           {panel && (
-            <WorkspaceDrawer
+            <WorkspaceSheet
               title={{ profile: "Business profile", images: "Vendor images", uploads: "Held uploads", deletion: "Request account deletion",
                 setup: "Workspace setup" }[panel]}
               description={{
@@ -137,8 +138,8 @@ function Settings() {
                 setup: "Review the profile and default location. Add starter categories if needed.",
               }[panel]}
               busy={busy}
-              closeLabel={panel === "deletion" ? "Cancel" : "Close"}
-              actions={panel === "deletion" && <Button type="submit" form="vendor-deletion-form" disabled={busy}>Submit request</Button>}
+              actions={panel === "deletion" ? <Button type="submit" form="vendor-deletion-form" disabled={busy}>Submit request</Button>
+                : panel === "profile" && profile ? <Button type="submit" form="vendor-profile-form" disabled={busy}>Update</Button> : undefined}
             >
               <div className="flex flex-col gap-3">
                 {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -153,11 +154,8 @@ function Settings() {
                     })
                   }}>
                     <Field><FieldLabel htmlFor="vendor-template">Starter template</FieldLabel>
-                      <NativeSelect id="vendor-template" name="template" className="w-full" required>
-                        {templates.map(template => <NativeSelectOption key={template.code} value={template.code}>
-                          {template.defaults.label}
-                        </NativeSelectOption>)}
-                      </NativeSelect></Field>
+                      <WorkspaceCombobox id="vendor-template" name="template" required defaultValue={templates[0]?.code}
+                        options={templates.map(template => ({ value: template.code, label: template.defaults.label }))} /></Field>
                     <Button type="submit" variant="outline" disabled={busy}>Add starter categories</Button>
                   </form>}
                   <Button disabled={busy} onClick={() => void run(async () => {
@@ -168,7 +166,6 @@ function Settings() {
                   <form id="vendor-profile-form" onSubmit={submitProfile}>
                     <FieldGroup>
                       <VendorProfileFields key={profile.logo_url ?? ""} profile={profile} />
-                      <Button type="submit" disabled={busy}>Save business profile</Button>
                     </FieldGroup>
                   </form>
                 ) : error ? (
@@ -188,14 +185,14 @@ function Settings() {
                       </Field>
                     </FieldGroup>
                   </form>
-                ) : uploads?.length ? (
+                ) : uploads?.receipts.length ? (
                   <ul className="divide-y">
-                    {uploads.map(upload => (
+                    {uploads.receipts.map(upload => (
                       <li key={upload.uuid} className="flex items-center justify-between gap-3 py-2">
                         <span className="min-w-0 wrap-break-word">{upload.reference} · {upload.kind}</span>
                         <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
                           await retryVendorUpload(upload.uuid)
-                          setUploads((await getHeldVendorUploads()).receipts)
+                          setUploads(await getHeldVendorUploads(uploads.pagination.current_page))
                           toast.add({ title: "Upload reviewed and applied.", type: "success" })
                         })}>Retry upload</Button>
                       </li>
@@ -211,10 +208,11 @@ function Settings() {
                     <Skeleton className="h-20 w-full" aria-hidden="true" />
                   </div>
                 )}
+                {panel === "uploads" && <WorkspacePagination pagination={uploads?.pagination} pageParameter="uploadPage" onPageChange={loadUploads} />}
               </div>
-            </WorkspaceDrawer>
+            </WorkspaceSheet>
           )}
-        </WorkspaceDrawerRoot>
+        </WorkspaceSheetRoot>
       )}
     </div>
   )

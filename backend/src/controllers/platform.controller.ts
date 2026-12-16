@@ -16,7 +16,7 @@ import { lockVendorMutation } from "../db/vendor-policy.ts";
 import type { ParentDb } from "../db/workflow-connections.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import type { AuthedRequest } from "../helper/auth.guard.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { formatSuccessResponse, pageCollection, parsePage, type ResponsePagination } from "../helper/response-formatter.ts";
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { platformMe, platformSignOut, requirePlatformAdmin, type PlatformRequest } from "./platform-auth.controller.ts";
 import { businessTypes, parseVendorProfile } from "../db/vendor-profile.ts";
@@ -126,7 +126,9 @@ const api = (action: (db: ParentDb, request: PlatformRequest) => unknown, status
     try {
       const db = organizationDatabases?.parent;
       if (!db) throw new RequestError("Platform database is unavailable.", 503);
-      return reply.code(status).send(formatSuccessResponse({ message: "Success", data: await action(db, request as PlatformRequest) }));
+      const data = await action(db, request as PlatformRequest);
+      const pagination = isObject(data) ? data.pagination as ResponsePagination | undefined : undefined;
+      return reply.code(status).send(formatSuccessResponse({ message: "Success", data, ...(pagination ? { pagination } : {}) }));
     } catch (error) {
       return respondToError(reply, "platform", error instanceof DatabaseSetupError ? new RequestError(error.message, 409) : error);
     }
@@ -137,21 +139,25 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
     platform.addHook("preHandler", requirePlatformAdmin);
     platform.get("/auth/me", platformMe);
     platform.post("/auth/sign-out", platformSignOut);
-    platform.get("/countries", api(() => {
+    platform.get("/countries", api((_db, request) => {
       const names = new Intl.DisplayNames(["en"], { type: "region" });
-      return { countries: Object.entries(countryToCurrency).map(([code, currency]) => ({ code, currency, name: names.of(code) ?? code }))
-        .sort((left, right) => left.name.localeCompare(right.name, "en")) };
+      const rows = Object.entries(countryToCurrency).map(([code, currency]) => ({ code, currency, name: names.of(code) ?? code }))
+        .sort((left, right) => left.name.localeCompare(right.name, "en"));
+      const { data: countries, pagination } = pageCollection(rows, request.query);
+      return { countries, pagination };
     }));
     platform.get("/overview", api(async db => ({ ...await getPlatformOverview(db), api_health: apiHealth() })));
     platform.get("/vendors", api((db, request) => {
       const query = isObject(request.query) ? request.query : {};
+      const page = parsePage(query);
+      const offset = query.page === undefined && query.offset !== undefined ? integer(query.offset, "offset", 0) : undefined;
       return listPlatformVendors(db, {
+        ...page,
+        ...(offset === undefined ? {} : { skip: offset, page: Math.floor(offset / page.limit) + 1 }),
         search: typeof query.q === "string" ? query.q.trim().slice(0, 150) : "",
         ...(query.status ? { status: oneOf(query.status, platformStatuses, "vendor status") } : {}),
         ...(query.plan_id ? { planId: integer(query.plan_id, "plan", 1) } : {}),
         ...(query.business_type ? { businessType: oneOf(query.business_type, businessTypes, "business type") } : {}),
-        offset: integer(query.offset ?? 0, "offset", 0),
-        limit: integer(query.limit ?? 25, "limit", 1, 100),
       });
     }));
     platform.post("/vendors", { bodyLimit: imageBodyLimit }, api((db, request) => {
@@ -162,7 +168,7 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
     platform.get("/vendors/:id", api((db, request) => platformVendorDetail(db, vendorUuid(request))));
     platform.patch("/vendors/:id/profile", { bodyLimit: imageBodyLimit },
       api((db, request) => updatePlatformVendorProfile(db, vendorUuid(request), request, request.platformActor)));
-    platform.get("/vendors/:id/images", api((db, request) => readPlatformVendorImages(db, vendorUuid(request))));
+    platform.get("/vendors/:id/images", api((db, request) => readPlatformVendorImages(db, vendorUuid(request), request.query)));
     platform.get("/vendors/:id/images/:imageId/url", api((db, request) => signPlatformVendorImage(db, vendorUuid(request), request)));
     platform.post("/vendors/:id/images", { bodyLimit: imageBodyLimit },
       api((db, request) => uploadPlatformVendorImage(db, vendorUuid(request), request, request.platformActor), 201));
@@ -186,7 +192,10 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
         recorded_at: recordedAt, expires_at: expiresAt,
       });
     }, 201));
-    platform.get("/plans", api(async db => ({ plans: await listPlatformPlans(db) })));
+    platform.get("/plans", api(async (db, request) => {
+      const { data: plans, pagination } = pageCollection(await listPlatformPlans(db), request.query);
+      return { plans, pagination };
+    }));
     platform.post("/plans", api((db, request) => savePlatformPlan(db, request.platformActor, planInput(body(request))), 201));
     platform.patch("/plans/:id", api((db, request) => savePlatformPlan(db, request.platformActor, planInput(body(request)),
       integer((request.params as { id?: unknown }).id, "plan", 1))));

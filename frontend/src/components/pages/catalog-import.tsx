@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Spinner } from "@/components/ui/spinner"
 import { Stepper } from "@/components/ui/stepper"
 import { WorkspaceTable } from "@/components/workspace-table"
@@ -160,18 +160,16 @@ export function CatalogImport({ locations, onImported }: {
                   aria-describedby="catalog-import-formats"
                   disabled={fileLocked} className="cursor-pointer disabled:cursor-default" onClick={() => input.current?.click()} />
                 {currentFile && !fileLocked && <AttachmentActions>
-                  <AttachmentAction type="button" size="icon-lg" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
+                  <AttachmentAction type="button" size="default" className="size-8 p-0" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
                 </AttachmentActions>}
               </Attachment>
               <FieldDescription id="catalog-import-formats">CSV, XLS, XLSX, or JSON. Up to 512 KB. For Excel, use the first worksheet.</FieldDescription>
             </Field>
             {needsLocation && <Field>
               <FieldLabel htmlFor="catalog-import-location">Stock location</FieldLabel>
-              <NativeSelect id="catalog-import-location" value={location} disabled={Boolean(busy || result)} className="min-h-11 w-full"
-                onChange={event => { setLocation(event.target.value); setReview(undefined) }}>
-                <NativeSelectOption value="">Default location</NativeSelectOption>
-                {locations.map(site => <NativeSelectOption key={site.uuid} value={site.uuid}>{site.name}</NativeSelectOption>)}
-              </NativeSelect>
+              <WorkspaceCombobox id="catalog-import-location" value={location} disabled={Boolean(busy || result)}
+                onValueChange={value => { setLocation(value); setReview(undefined) }}
+                options={[{ value: "", label: "Default location" }, ...locations.map(site => ({ value: site.uuid, label: site.name }))]} />
               <FieldDescription>{step.entity === "inventory" ? "Counts replace the on-hand quantity. Opening counts in a catalog JSON only apply where stock history is empty." : "Applies when your file includes opening stock."}</FieldDescription>
             </Field>}
           </FieldGroup>

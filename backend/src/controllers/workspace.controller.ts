@@ -10,7 +10,7 @@ import {
 import { readVendorReceipt } from "../db/receipt-lookup.ts";
 import { cashReview } from "../db/sync-cash.ts";
 import { publishVendorSites } from "../db/vendor-profile.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { buildPagination, formatSuccessResponse, pageCollection, parsePage } from "../helper/response-formatter.ts";
 import RestController, { isObject, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
@@ -122,13 +122,17 @@ export async function workspaceLocations(request: FastifyRequest, reply: Fastify
   try {
     const user = tenantAccount(request);
     const ids = user?.role_code === "VENDOR_STAFF" ? user.locations.map(location => String(location.id)) : null;
-    const rows = await getTradingDatabase().select({
+    const page = parsePage(request.query);
+    const db = getTradingDatabase();
+    const scope = ids ? or(
+      inArray(sql`${locations.uuid}::text`, ids), inArray(sql`${locations.id}::text`, ids),
+    ) : undefined;
+    const rows = await db.select({
       id: locations.id, uuid: locations.uuid, name: locations.name, code: locations.code,
       is_active: locations.is_active, is_default: locations.is_default, address: locations.address,
-    }).from(locations).where(ids ? or(
-      inArray(sql`${locations.uuid}::text`, ids), inArray(sql`${locations.id}::text`, ids),
-    ) : undefined).orderBy(asc(locations.name));
-    return reply.send(formatSuccessResponse({ message: "Locations fetched.", data: rows }));
+    }).from(locations).where(scope).orderBy(asc(locations.name), asc(locations.id)).limit(page.limit).offset(page.skip);
+    return reply.send(formatSuccessResponse({ message: "Locations fetched.", data: rows,
+      pagination: buildPagination(page, await db.$count(locations, scope)) }));
   } catch (error) {
     return respondToError(reply, "locations", error);
   }
@@ -290,7 +294,7 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       actor?.role_code === "VENDOR_STAFF" ? inArray(sql`${syncReceipts.location_id}::text`, actor.locations.map(({ id }) => String(id))) : undefined,
       query.location ? sql`${syncReceipts.location_id}::text = ${query.location}` : undefined,
     ));
-    return reply.send(formatSuccessResponse({ message: "Analytics fetched.", data: [...rows],
+    return reply.send(formatSuccessResponse({ message: "Analytics fetched.", ...pageCollection(rows, query),
       keyValue: { as_of: new Date().toISOString(), ...visibility } }));
   } catch (error) {
     return respondToError(reply, "analytics", error);

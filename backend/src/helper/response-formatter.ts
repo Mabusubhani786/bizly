@@ -195,8 +195,9 @@ export const MAX_LIMIT = 100;
 const PAGE_PARAMS = ["page", "limit", "page_count"] as const;
 
 const positiveInt = (value: unknown): number | undefined => {
+  if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value))) return undefined;
   const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 };
 
 export interface PageRequest {
@@ -204,20 +205,18 @@ export interface PageRequest {
   limit: number;
   /** Documents to skip, for `.skip()`. */
   skip: number;
-  /** True when the caller actually asked for a page in the URL. */
-  requested: boolean;
 }
 
 /** Read `?page=&limit=` (alias `?page_count=`) out of a query object. */
-export const parsePage = (query: Record<string, unknown> = {}): PageRequest => {
-  const page = positiveInt(query.page) ?? DEFAULT_PAGE;
-  const limit = Math.min(positiveInt(query.limit ?? query.page_count) ?? DEFAULT_LIMIT, MAX_LIMIT);
+export const parsePage = (query: unknown = {}): PageRequest => {
+  const values = query && typeof query === "object" ? query as Record<string, unknown> : {};
+  const limit = Math.min(positiveInt(values.limit ?? values.page_count) ?? DEFAULT_LIMIT, MAX_LIMIT);
+  const page = Math.min(positiveInt(values.page) ?? DEFAULT_PAGE, Math.floor(2_147_483_647 / limit) + 1);
 
   return {
     page,
     limit,
     skip: (page - 1) * limit,
-    requested: PAGE_PARAMS.some((key) => query[key] !== undefined),
   };
 };
 
@@ -231,6 +230,11 @@ export const buildPagination = (
   total_page_count: totalRecordCount > 0 ? Math.ceil(totalRecordCount / limit) : 0,
   total_record_count: totalRecordCount,
 });
+
+export function pageCollection<T>(rows: readonly T[], query?: unknown) {
+  const page = parsePage(query);
+  return { data: rows.slice(page.skip, page.skip + page.limit), pagination: buildPagination(page, rows.length) };
+}
 
 /**
  * Drop pagination params from a query object. Without this they leak into the

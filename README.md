@@ -8,7 +8,7 @@ orders, manage inventory, and track sales analytics.
 
 Staff record Cash, UPI, or Card after customers pay outside Bizly.
 
-See the [end-to-end guide and verification](docs/E2E_REVIEW.md), [product requirements](PRD/Bizly_Product_Requirements_Specification_v3.md), and [module worklists](docs/modules/README.md).
+See the [project overview](docs/PROJECT_OVERVIEW.md), [page inventory](docs/PAGES.md), [end-to-end guide and verification](docs/E2E_REVIEW.md), [product requirements](PRD/Bizly_Product_Requirements_Specification_v3.md), and [module worklists](docs/modules/README.md).
 
 ## Roles
 

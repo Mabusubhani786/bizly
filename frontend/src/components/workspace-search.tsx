@@ -24,7 +24,7 @@ export function WorkspaceSearch({ label, query, placeholder, children, actions, 
       onSearch(String(fields.get("q") ?? "").trim(), fields)
     }}>
       <FieldGroup className={cn("flex flex-row flex-wrap items-end gap-2.5",
-        "[&_[data-slot=native-select]]:min-h-11 [&_[data-slot=native-select]]:rounded-control sm:[&_[data-slot=native-select]]:min-h-9",
+        "sm:[&_[role=combobox]]:h-9 sm:[&_[data-slot=field]_[data-slot=input-group]]:h-9",
         children && "[&>[data-slot=field]:not(:first-child)]:w-auto [&>[data-slot=field]:not(:first-child)]:flex-[0_1_9rem]")}>
         <Field className={cn("min-w-40 sm:max-w-md", children ? "flex-[1_1_100%] sm:flex-[1_1_13rem]" : "flex-[1_1_11rem]")}>
           <FieldLabel htmlFor={inputId} className="sr-only">{label}</FieldLabel>
@@ -34,7 +34,7 @@ export function WorkspaceSearch({ label, query, placeholder, children, actions, 
               onChange={event => setDraft({ query, value: event.currentTarget.value })} />
             <InputGroupAddon><Search aria-hidden /></InputGroupAddon>
             <InputGroupAddon align="inline-end" className="gap-1 py-0">
-              {(draft.value || query) && <InputGroupButton size="icon-sm" className="size-11 sm:size-8" aria-label="Clear search"
+              {(draft.value || query) && <InputGroupButton size="sm" className="size-11 p-0 sm:size-8" aria-label="Clear search"
                 onClick={event => {
                   const form = event.currentTarget.form
                   setDraft({ query, value: "" })

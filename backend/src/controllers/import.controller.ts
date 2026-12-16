@@ -8,7 +8,7 @@ import { importContracts, maxImportBytes, readImportFile, type ImportEntity as E
 import { maxUnitsPerSale, sellableName, stockUnits, validateSellableSize } from "../db/product-units.ts";
 import { applyStock, ReceiptIssue } from "../db/sync-stock.ts";
 import type { TradingTransaction } from "../db/workflow-connections.ts";
-import { formatSuccessResponse } from "../helper/response-formatter.ts";
+import { buildPagination, formatSuccessResponse, parsePage } from "../helper/response-formatter.ts";
 import { databaseErrorCode, isObject, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
@@ -362,10 +362,13 @@ export async function importReport(request: FastifyRequest, reply: FastifyReply)
     const db = getTradingDatabase();
     const [batch] = await db.select({ uuid: importBatches.uuid }).from(importBatches).where(recordIdentity(importBatches, id));
     if (!batch) throw new RequestError("Import batch not found.", 404);
+    const page = parsePage(request.query);
+    const scope = and(eq(importRows.batch_id, batch.uuid), gt(importRows.row_number, 0));
     const rows = await db.select({ row_number: importRows.row_number, natural_key: importRows.natural_key,
       target_id: importRows.target_id, error: importRows.error }).from(importRows)
-      .where(and(eq(importRows.batch_id, batch.uuid), gt(importRows.row_number, 0))).orderBy(asc(importRows.row_number)).limit(2000);
-    return reply.send(formatSuccessResponse({ message: "Import report fetched.", data: rows }));
+      .where(scope).orderBy(asc(importRows.row_number)).limit(page.limit).offset(page.skip);
+    return reply.send(formatSuccessResponse({ message: "Import report fetched.", data: rows,
+      pagination: buildPagination(page, await db.$count(importRows, scope)) }));
   } catch (error) {
     return respondToError(reply, "import report", error);
   }

@@ -12,12 +12,19 @@ const successEnvelope = {
   type: "object", required: ["status", "message", "data"],
   properties: {
     status: { type: "string", enum: ["success"] }, message: { type: "string" }, data: { type: "array", items: record },
-    pagination: { type: "object", additionalProperties: { type: "integer" } }, key_value: record,
+    pagination: {
+      type: "object", required: ["count", "current_page", "total_page_count", "total_record_count"],
+      properties: { count: { type: "integer" }, current_page: { type: "integer" },
+        total_page_count: { type: "integer" }, total_record_count: { type: "integer" } },
+    }, key_value: record,
   },
 };
 
 const collectionNames = new Set(["categories", "products", "menus", "pricing_rules", "orders", "users", "stock_ledger",
-  "audit_events", "notifications", "devices", "stock_balances", "cash_sessions", "import_batches", "reconciliation_exceptions"]);
+  "audit_events", "notifications", "devices", "stock_balances", "cash_sessions", "import_batches", "reconciliation_exceptions",
+  "locations", "analytics", "roles"]);
+const pagedRoutes = new Set(["/platform/vendors", "/platform/plans", "/platform/countries", "/platform/vendors/:id/images",
+  "/vendor/images", "/vendor/images/targets", "/vendor/templates", "/vendor/held-uploads", "/public/menus/:token", "/import_batches/:id/rows"]);
 const text = { type: "string" };
 const amount = { type: "integer", minimum: 0 };
 const flag = { type: "boolean" };
@@ -141,8 +148,8 @@ export async function registerApiDocumentation(server: FastifyInstance) {
         summary: `${method.toUpperCase()} ${path.replace(/:([\w]+)/g, "{$1}")}`,
         security: publicRoute ? [] : [device ? { deviceGrant: [] } : platform ? { platformSession: [] } : { vendorSession: [], vendorUserId: [], vendorClientId: [] }],
         ...(parameters.length ? { params: jsonObject(Object.fromEntries(parameters.map(name => [name, text])), parameters) } : {}),
-        ...(method === "get" && !action && collectionNames.has(resource ?? "") ? { querystring: jsonObject({
-          page: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1 }, q: text,
+        ...(method === "get" && ((!action && collectionNames.has(resource ?? "")) || pagedRoutes.has(path)) ? { querystring: jsonObject({
+          page: { type: "integer", minimum: 1, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 10 }, q: text,
         }) } : {}),
         ...(method === "post" || method === "patch" || method === "put" ? { body } : {}),
         response,

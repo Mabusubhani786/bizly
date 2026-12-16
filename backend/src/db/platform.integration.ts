@@ -233,7 +233,16 @@ try {
   await check(401, "POST", "/platform/auth/refresh", { refresh_token: refreshed.refresh_token });
   await check(401, "GET", "/platform/vendors");
   await check(401, "GET", "/platform/countries");
-  const { countries } = await check(200, "GET", "/platform/countries", undefined, admin.access_token);
+  const directory = await check(200, "GET", "/platform/countries?page=1&limit=100", undefined, admin.access_token);
+  assert.equal(directory.pagination.current_page, 1);
+  assert.equal(directory.pagination.count, 100);
+  const countries = [...directory.countries];
+  for (let page = 2; page <= directory.pagination.total_page_count; page++) {
+    const next = await check(200, "GET", `/platform/countries?page=${page}&limit=100`, undefined, admin.access_token);
+    assert.equal(next.pagination.current_page, page);
+    countries.push(...next.countries);
+  }
+  assert.equal(new Set(countries.map(item => item.code)).size, directory.pagination.total_record_count);
   assert.ok(countries.some((item: { code: string; currency: string }) => item.code === "IN" && item.currency === "INR"));
   assert.ok(countries.some((item: { code: string; currency: string }) => item.code === "JP" && item.currency === "JPY"));
   const plan = await check(201, "POST", "/platform/plans", planInput, admin.access_token);

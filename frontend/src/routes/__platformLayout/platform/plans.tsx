@@ -1,19 +1,21 @@
 import { toast } from "@/components/ui/toast"
 import { useState } from "react"
-import { createFileRoute, useRouter } from "@tanstack/react-router"
+import { createFileRoute, useRouter, type SearchSchemaInput } from "@tanstack/react-router"
 import { Plus } from "lucide-react"
 import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
-import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
-import { DrawerTrigger } from "@/components/ui/drawer"
+import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
+import { SheetTrigger } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
+import { Switch } from "@/components/ui/switch"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { ApiError, platformRequest } from "@/lib/api"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { ApiError, platformRequest, type PageInfo } from "@/lib/api"
+import { WorkspacePagination } from "@/components/workspace-pagination"
 import type { PlatformPlan } from "@/lib/platform-types"
 
 export const Route = createFileRoute("/__platformLayout/platform/plans")({
@@ -22,12 +24,18 @@ export const Route = createFileRoute("/__platformLayout/platform/plans")({
   pendingMinMs: 0,
   pendingComponent: () => <PlatformPageSkeleton page="Plans" />,
   errorComponent: PlatformPageError,
-  loader: async ({ abortController }) => (await platformRequest<{ plans: PlatformPlan[] }>("/plans", { signal: abortController.signal })).plans,
+  validateSearch: (search: { page?: unknown } & SearchSchemaInput) => ({
+    page: typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 0 ? search.page : 1,
+  }),
+  loaderDeps: ({ search }) => search,
+  loader: ({ abortController, deps }) => platformRequest<{ plans: PlatformPlan[]; pagination: PageInfo }>(
+    `/plans?page=${deps.page}&limit=25`, { signal: abortController.signal }),
   component: Plans,
 })
 
 function Plans() {
-  const plans = Route.useLoaderData()
+  const { plans, pagination } = Route.useLoaderData()
+  const navigate = Route.useNavigate()
   const router = useRouter()
   const [panel, setPanel] = useState<{ mode: "create" } | { mode: "view" | "edit"; plan: PlatformPlan } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -57,14 +65,14 @@ function Plans() {
   }
 
   return (
-    <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
+    <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
       <PlatformTabs page="Plans" actions={
-        <DrawerTrigger render={<Button className="min-h-11 sm:min-h-0" />} onClick={() => { setPanel({ mode: "create" }) }}>
+        <SheetTrigger render={<Button className="min-h-11 sm:min-h-0" />} onClick={() => { setPanel({ mode: "create" }) }}>
           <Plus aria-hidden data-icon="inline-start" /> Create plan
-        </DrawerTrigger>
+        </SheetTrigger>
       } />
       {panel && (
-        <WorkspaceDrawer
+        <WorkspaceSheet
           title={viewing ? plan.name : plan ? `Edit ${plan.name}` : "Create plan"}
           description={viewing ? "Review pricing, limits, and availability." : "Set pricing, limits, and availability for this plan."}
           closeLabel={viewing ? "Close" : "Cancel"}
@@ -106,19 +114,17 @@ function Plans() {
                 ))}
                 <Field>
                   <FieldLabel htmlFor="billing_period">Billing period</FieldLabel>
-                  <NativeSelect className="w-full" id="billing_period" name="billing_period" defaultValue={plan?.billing_period ?? "monthly"}>
-                    <NativeSelectOption value="monthly">Monthly</NativeSelectOption>
-                    <NativeSelectOption value="yearly">Yearly</NativeSelectOption>
-                  </NativeSelect>
+                  <WorkspaceCombobox id="billing_period" name="billing_period" defaultValue={plan?.billing_period ?? "monthly"}
+                    options={[{ value: "monthly", label: "Monthly" }, { value: "yearly", label: "Yearly" }]} />
                 </Field>
                 <Field orientation="horizontal">
-                  <Checkbox id="plan-active" name="is_active" defaultChecked={plan?.is_active ?? true} />
+                  <Switch size="sm" id="plan-active" name="is_active" defaultChecked={plan?.is_active ?? true} />
                   <FieldLabel htmlFor="plan-active">Available for assignment</FieldLabel>
                 </Field>
               </FieldGroup>
             </form>
           )}
-        </WorkspaceDrawer>
+        </WorkspaceSheet>
       )}
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {plans.map(item => (
@@ -129,15 +135,16 @@ function Plans() {
             </CardHeader>
             <CardContent className="flex flex-col items-start gap-3">
               <p>{item.staff_limit} staff · {item.location_limit} locations</p>
-              <div className="flex gap-2">
-                <DrawerTrigger render={<Button variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</DrawerTrigger>
-                <DrawerTrigger render={<Button variant="ghost" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</DrawerTrigger>
-              </div>
+              <ButtonGroup aria-label={`Actions for ${item.name}`}>
+                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</SheetTrigger>
+                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</SheetTrigger>
+              </ButtonGroup>
             </CardContent>
           </Card>
         ))}
         {!plans.length && <Empty className="col-span-full"><EmptyHeader><EmptyDescription>No plans yet.</EmptyDescription></EmptyHeader></Empty>}
       </div>
-    </WorkspaceDrawerRoot>
+      <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { page } })} />
+    </WorkspaceSheetRoot>
   )
 }

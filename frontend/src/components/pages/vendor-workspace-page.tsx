@@ -7,25 +7,29 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { DrawerTrigger } from "@/components/ui/drawer"
+import { SheetTrigger } from "@/components/ui/sheet"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
-import { WorkspaceDrawer, WorkspaceDrawerRoot } from "@/components/workspace-drawer"
+import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
 import { CatalogImport } from "@/components/pages/catalog-import"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
 import { WorkspaceSearch } from "@/components/workspace-search"
+import { WorkspacePagination } from "@/components/workspace-pagination"
+import { WorkspaceRadioField } from "@/components/workspace-radio-field"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
 import { vendorTabs, type WorkspacePage } from "@/config/menu"
 import { analyticsPeriods, editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
-import { ApiError, workspaceApi } from "@/lib/api"
+import { ApiError, workspaceApi, type PageInfo } from "@/lib/api"
 import { downloadImportCsv } from "@/lib/catalog-import"
 import type { User } from "@/lib/types"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
@@ -79,24 +83,26 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: { code: stri
 type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
-export function VendorWorkspacePage({ workspace, account }: { workspace: WorkspacePage; account: User }) {
+type WorkspaceFilters = {
+  page: number; q: string; status: string; view: "balances" | "ledger"; period: string; location: string
+}
+
+export function VendorWorkspacePage({ workspace, account, filters: currentFilters, setFilters }: {
+  workspace: WorkspacePage; account: User; filters: WorkspaceFilters; setFilters: (patch: Partial<WorkspaceFilters>) => void
+}) {
   const inventory = workspace.id === "inventory"
-  const [showInventoryLedger, setShowInventoryLedger] = useState(false)
+  const { page, q: query, status, view, period, location } = currentFilters
+  const showInventoryLedger = view === "ledger"
   const config = vendorRecords[inventory && showInventoryLedger ? "inventoryLedger" : workspace.id]
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
   const analytics = workspace.id === "analytics"
   const importing = workspace.id === "imports"
-  const [page, setPage] = useState(1)
-  const [query, setQuery] = useState("")
-  const [period, setPeriod] = useState("today")
-  const [location, setLocation] = useState("")
-  const [status, setStatus] = useState("")
   const [locations, setLocations] = useState<{ uuid: string; id: number; name: string }[]>([])
   const [currency, setCurrency] = useState<{ code: string; exponent: number }>()
   const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
-  const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pages: number; details?: RecordRow; error?: string }>()
+  const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pagination?: PageInfo; details?: RecordRow; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState("")
@@ -107,10 +113,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     account.uuid, analytics ? location : "", setRevision)
 
   const filters = new URLSearchParams(config.filters)
-  if (!config.unpaginated) {
-    filters.set("page", String(page))
-    filters.set("limit", "25")
-  }
+  filters.set("page", String(page))
+  filters.set("limit", "25")
   if (query && config.searchable) filters.set("q", query)
   if (orderPage && status) filters.set("status", status)
   if (analytics) {
@@ -126,11 +130,11 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     const abort = new AbortController()
     void workspaceApi.list<RecordRow>(url, abort.signal).then(
       response => {
-        if (!abort.signal.aborted) setResult({ key, rows: response.data, pages: response.pagination?.total_page_count ?? 1,
+        if (!abort.signal.aborted) setResult({ key, rows: response.data, pagination: response.pagination,
           details: response.key_value })
       },
       error => {
-        if (!abort.signal.aborted) setResult({ key, rows: [], pages: 0, error: errorText(error) })
+        if (!abort.signal.aborted) setResult({ key, rows: [], error: errorText(error) })
       },
     )
     return () => abort.abort()
@@ -139,8 +143,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   useEffect(() => {
     const abort = new AbortController()
     if (analytics || importing) {
-      void workspaceApi.list<{ uuid: string; id: number; name: string; is_active: boolean }>("/locations", abort.signal)
-        .then(response => { if (!abort.signal.aborted) setLocations(importing ? response.data.filter(site => site.is_active) : response.data) }).catch(() => {})
+      void workspaceApi.all<{ uuid: string; id: number; name: string; is_active: boolean }>("/locations", abort.signal)
+        .then(rows => { if (!abort.signal.aborted) setLocations(importing ? rows.filter(site => site.is_active) : rows) }).catch(() => {})
     }
     if (workspace.id === "products" || workspace.id === "cash") {
       void workspaceApi.get<{ currency_code: string; currency_exponent: number }>("/business", abort.signal)
@@ -204,9 +208,9 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
     setBusy(true)
     setProblem("")
     try {
-      const response = await workspaceApi.list<RecordRow>("/import_batches/" + encodeURIComponent(String(record.uuid)) + "/rows")
+      const rows = await workspaceApi.all<RecordRow>("/import_batches/" + encodeURIComponent(String(record.uuid)) + "/rows")
       const columns = ["row_number", "natural_key", "target_id", "error"]
-      downloadImportCsv("import-report.csv", columns, response.data.map(row => columns.map(key => row[key])))
+      downloadImportCsv("import-report.csv", columns, rows.map(row => columns.map(key => row[key])))
     } catch (error) { toast.add({ title: errorText(error), type: "error" }) }
     finally { setBusy(false) }
   }
@@ -277,16 +281,16 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
   const tabs = vendorTabs(account, workspace)
   const actionInSearch = !tabs.pages?.length && config.searchable
   const pageAction = canEdit || orderPage ? (
-    <DrawerTrigger render={<Button type="button" className="h-11 sm:h-9" />} onClick={() => show({ mode: "create" })}>
+    <SheetTrigger render={<Button type="button" className="h-11 sm:h-9" />} onClick={() => show({ mode: "create" })}>
       <Plus aria-hidden data-icon="inline-start" /> Create {config.singular}
-    </DrawerTrigger>
+    </SheetTrigger>
   ) : workspace.id === "notifications" ? (
     <Button type="button" className="h-11 sm:h-9" variant="outline" disabled={busy} onClick={() => run(async () => {
       await workspaceApi.action("/notifications/read-all", "PATCH")
     }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button>
   ) : null
 
-  return <WorkspaceDrawerRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
+  return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
     <div className="flex flex-col gap-5">
       <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} actions={actionInSearch ? undefined : pageAction} />
       {importing && owner && <>
@@ -297,57 +301,66 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
       {workspace.id === "cash" && <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />}
       {inventory && <Field className="w-full sm:max-w-xs">
         <FieldLabel htmlFor="inventory-view">Inventory view</FieldLabel>
-        <NativeSelect id="inventory-view" className="w-full" value={showInventoryLedger ? "ledger" : "balances"} onChange={event => {
-          setShowInventoryLedger(event.target.value === "ledger")
-          setQuery("")
-          setPage(1)
-        }}>
-          <NativeSelectOption value="balances">Stock balances</NativeSelectOption>
-          <NativeSelectOption value="ledger">Connected order ledger</NativeSelectOption>
-        </NativeSelect>
+        <WorkspaceCombobox id="inventory-view" value={view}
+          onValueChange={value => setFilters({ view: value === "ledger" ? "ledger" : "balances", q: "", page: 1 })}
+          options={[{ value: "balances", label: "Stock balances" }, { value: "ledger", label: "Connected order ledger" }]} />
       </Field>}
       {config.searchable && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
         query={query} placeholder={workspace.id === "notifications" ? "Search…" : undefined}
-        actions={actionInSearch ? pageAction : undefined} onSearch={value => { setQuery(value); setPage(1) }}>
+        actions={actionInSearch ? pageAction : undefined} onSearch={q => setFilters({ q, page: 1 })}>
         {orderPage && <Field className="min-w-0 sm:w-44">
           <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
-          <NativeSelect id="workspace-order-status" className="w-full" value={status}
-            onChange={event => { setStatus(event.target.value); setPage(1) }}>
-            <NativeSelectOption value="">All statuses</NativeSelectOption>
-            {["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"].map(value =>
-              <NativeSelectOption key={value} value={value}>{recordLabel(value)}</NativeSelectOption>)}
-          </NativeSelect>
+          <WorkspaceCombobox id="workspace-order-status" value={status}
+            onValueChange={value => setFilters({ status: value, page: 1 })}
+            options={[{ value: "", label: "All statuses" },
+              ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
+                .map(value => ({ value, label: recordLabel(value) }))]} />
         </Field>}
       </WorkspaceSearch>}
       {analytics && <div className="grid max-w-xl gap-2 sm:grid-cols-2">
         <Field><FieldLabel htmlFor="analytics-period">Period</FieldLabel>
-          <NativeSelect id="analytics-period" className="w-full" value={period} onChange={event => setPeriod(event.target.value)}>
-            {Object.entries(analyticsPeriods).map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}
-          </NativeSelect></Field>
+          <WorkspaceCombobox id="analytics-period" value={period} onValueChange={value => setFilters({ period: value, page: 1 })}
+            options={Object.entries(analyticsPeriods).map(([value, label]) => ({ value, label }))} /></Field>
         <Field><FieldLabel htmlFor="analytics-location">Location</FieldLabel>
-          <NativeSelect id="analytics-location" className="w-full" value={location} onChange={event => setLocation(event.target.value)}>
-            <NativeSelectOption value="">All available locations</NativeSelectOption>
-            {locations.map(item => <NativeSelectOption key={item.uuid} value={item.uuid}>{item.name}</NativeSelectOption>)}
-          </NativeSelect></Field>
+          <WorkspaceCombobox id="analytics-location" value={location} onValueChange={value => setFilters({ location: value, page: 1 })}
+            options={[{ value: "", label: "All available locations" }, ...locations.map(item => ({ value: item.uuid, label: item.name }))]} /></Field>
       </div>}
       {analytics && typeof loaded?.details?.as_of === "string" && <p className="text-sm text-muted-foreground">
         As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
       </p>}
-      <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
+      {workspace.id === "notifications" && !loaded ? (
+        <div className="divide-y rounded-lg border bg-card" role="status" aria-label="Loading notifications">
+          {[0, 1, 2].map(row => <div className="p-4" key={row}><Skeleton className="h-4 w-2/3" /></div>)}
+        </div>
+      ) : workspace.id === "notifications" && loaded && !loaded.error ? (
+        loaded.rows.length ? <Accordion className="rounded-lg border bg-card" aria-label="Notifications" aria-busy={refreshing}>
+          {loaded.rows.map(record => <AccordionItem key={String(record.uuid)} value={String(record.uuid)}>
+            <AccordionTrigger className="items-center gap-3 px-4 hover:bg-muted/30 hover:no-underline">
+              <span className="min-w-0 flex-1 truncate group-aria-expanded/accordion-trigger:wrap-anywhere group-aria-expanded/accordion-trigger:whitespace-pre-wrap">{String(record.text ?? "")}</span>
+              {!record.read_at && <Badge variant="secondary">Unread</Badge>}
+            </AccordionTrigger>
+            <AccordionContent className="px-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">{showValue(record, { key: "created_time", label: "Received", format: "date" })}</span>
+                {record.read_at ? <Badge variant="outline">Read</Badge> : <Button size="sm" variant="outline" disabled={busy}
+                  onClick={() => runRowAction(record, "/read", "PATCH", "Notification marked as read.")}>Mark as read</Button>}
+              </div>
+            </AccordionContent>
+          </AccordionItem>)}
+        </Accordion> : <Empty className="border bg-card"><EmptyHeader><EmptyDescription>
+          {query ? "No notifications match your search." : "No notifications on this page."}
+        </EmptyDescription></EmptyHeader></Empty>
+      ) : <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
         rowKey={(record, index) => String(record.uuid ?? record.currency_code ?? index)}
         error={loaded?.error} onRetry={() => setRevision(current => current + 1)}
-        emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />
-      {!config.unpaginated && loaded && !loaded.error && (loaded.pages > 1 || page > 1) && <div className="flex items-center justify-end gap-2">
-        <Button variant="outline" disabled={page === 1} onClick={() => setPage(current => current - 1)}>Previous</Button>
-        <span className="text-sm text-muted-foreground">Page {page}</span>
-        <Button variant="outline" disabled={page >= loaded.pages} onClick={() => setPage(current => current + 1)}>Next</Button>
-      </div>}
+        emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />}
+      <WorkspacePagination pagination={loaded?.pagination} onPageChange={page => setFilters({ page })} />
     </div>
-    {panel && <WorkspaceDrawer title={title} description={dialogDescription} busy={busy}
+    {panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
       actions={panel.mode === "view" ? undefined : <Button disabled={busy} type="submit" form="vendor-record-form" className="min-h-11 sm:min-h-0"
         variant={panel.mode === "delete" ? "destructive" : "default"}>
         {busy && <Spinner aria-hidden data-icon="inline-start" />}
-        {{ create: orderPage ? "Save draft" : "Create", edit: "Save changes", delete: "Delete", payment: "Record payment",
+        {{ create: orderPage ? "Save draft" : "Create", edit: orderPage ? "Save changes" : "Update", delete: "Delete", payment: "Record payment",
           cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
@@ -399,10 +412,8 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                 event.preventDefault()
                 runRowAction(panel.row, "/payments", "POST", "Payment recorded.", { method: new FormData(event.currentTarget).get("method") })
               }}>
-                <Field><FieldLabel htmlFor="workspace-payment-method">Payment method</FieldLabel>
-                  <NativeSelect id="workspace-payment-method" name="method" className="w-full" required>
-                    {["Cash", "UPI", "Card"].map(method => <NativeSelectOption key={method} value={method}>{method}</NativeSelectOption>)}
-                  </NativeSelect></Field>
+                <WorkspaceRadioField name="method" label="Payment method" defaultValue="Cash"
+                  options={["Cash", "UPI", "Card"].map(method => ({ value: method, label: method }))} />
               </form>
                 : <div className="flex flex-col gap-4">
                   <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -484,8 +495,6 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                     {owner && workspace.id === "reconciliation" && !panel.row.resolved_at &&
                       !["negative_stock", "vendor_unavailable", "plan_expired"].includes(String(panel.row.kind)) &&
                       <Button variant="outline" onClick={() => show({ mode: "resolve", row: panel.row })}>Resolve exception</Button>}
-                    {workspace.id === "notifications" && !panel.row.read_at &&
-                      <Button disabled={busy} onClick={() => runRowAction(panel.row, "/read", "PATCH", "Notification marked as read.")}>Mark as read</Button>}
                   </div>
                   {workspace.id === "menus" && menuLink && menuLink.menu === panel.row.uuid &&
                     <div className="space-y-2">
@@ -494,6 +503,6 @@ export function VendorWorkspacePage({ workspace, account }: { workspace: Workspa
                     </div>}
                 </div>}
       </div>
-    </WorkspaceDrawer>}
-  </WorkspaceDrawerRoot>
+    </WorkspaceSheet>}
+  </WorkspaceSheetRoot>
 }

@@ -1,14 +1,10 @@
 import { useId, useState } from "react"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { businessTypeLabel, businessTypes, type VendorProfile } from "@/lib/platform-types"
-
-export function BusinessTypeOptions() {
-  return businessTypes.map(type => <NativeSelectOption key={type} value={type}>{businessTypeLabel(type)}</NativeSelectOption>)
-}
+import { businessTypeOptions, type VendorProfile } from "@/lib/platform-types"
 
 export function VendorProfileFields({ profile }: { profile?: VendorProfile }) {
   const id = useId()
@@ -17,10 +13,8 @@ export function VendorProfileFields({ profile }: { profile?: VendorProfile }) {
   return <>
     <Field>
       <FieldLabel htmlFor={id + "-type"}>Business type</FieldLabel>
-      <NativeSelect id={id + "-type"} name="business_type" className="w-full" value={type} onChange={event => setType(event.target.value)}>
-        <NativeSelectOption value="">Choose a business type</NativeSelectOption>
-        <BusinessTypeOptions />
-      </NativeSelect>
+      <WorkspaceCombobox id={id + "-type"} name="business_type" value={type} onValueChange={setType}
+        placeholder="Choose a business type" options={businessTypeOptions} />
     </Field>
     {type === "other" && <Field>
       <FieldLabel htmlFor={id + "-custom-type"}>Custom business type</FieldLabel>

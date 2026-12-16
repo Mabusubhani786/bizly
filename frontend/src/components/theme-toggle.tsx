@@ -13,7 +13,8 @@ function ThemeToggle() {
   return (
     <Button
       variant="outline"
-      size="icon-sm"
+      size="sm"
+      className="size-8 p-0"
       onClick={() => setTheme(isDark ? "light" : "dark")}
     >
       <Sun className="h-4 w-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />

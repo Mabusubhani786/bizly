@@ -8,6 +8,7 @@ import {
   errorMessage,
   formatFailResponse,
   formatSuccessResponse,
+  pageCollection,
   successMessage,
 } from "@/helper/response-formatter.ts";
 
@@ -22,12 +23,11 @@ import {
  */
 class RoleController {
   /** GET /api/v1/roles */
-  public readonly getAll = async (_request: FastifyRequest, reply: FastifyReply) =>
+  public readonly getAll = async (request: FastifyRequest, reply: FastifyReply) =>
     reply.send(
       formatSuccessResponse({
-        data: [...ROLE_DEFINITIONS],
+        ...pageCollection(ROLE_DEFINITIONS, request.query),
         message: successMessage("roles", "listed"),
-        totalRecordCount: ROLE_DEFINITIONS.length,
       })
     );
 
