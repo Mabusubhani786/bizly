@@ -84,7 +84,7 @@ export const vendorRecords: Record<string, VendorRecords> = {
       status, { key: "payment_status", label: "Payment", format: "badge" }],
   },
   inventory: {
-    endpoint: "/stock_balances", singular: "stock balance", searchPlaceholder: "Product name, SKU, or location",
+    endpoint: "/stock_balances", singular: "stock balance", searchPlaceholder: "Product, SKU, location",
     columns: [{ key: "product_name", label: "Product", format: "sellable-product" }, { key: "sku", label: "SKU" },
       { key: "location_name", label: "Location" }, { key: "quantity", label: "On hand", format: "stock" },
       { key: "updated_time", label: "Updated", format: "date" }],
