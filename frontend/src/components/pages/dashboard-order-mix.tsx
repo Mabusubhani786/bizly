@@ -1,17 +1,17 @@
-export function DashboardOrderMix({ dineIn, takeaway }: { dineIn: number; takeaway: number }) {
-  const total = dineIn + takeaway
-  const dineInShare = total > 0 ? 100 * dineIn / total : 0
-  const dineInPercent = Math.round(dineInShare)
+import { DashboardChart } from "./dashboard-chart"
 
-  return <div className="mt-2 flex flex-col gap-1.5" role="img"
-    aria-label={`Order mix. Dine-in: ${dineIn.toLocaleString()}. Takeaway: ${takeaway.toLocaleString()}.`}>
-    <svg viewBox="0 0 100 10" preserveAspectRatio="none" className="h-2.5 w-full overflow-hidden rounded-full" aria-hidden="true">
-      <rect width={100} height={10} fill="var(--chart-2)" />
-      <rect width={dineInShare} height={10} fill="var(--chart-1)" />
-    </svg>
-    <p aria-hidden="true" className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
-      <span>Dine-in {dineInPercent}% ({dineIn.toLocaleString()})</span>
-      <span>Takeaway {100 - dineInPercent}% ({takeaway.toLocaleString()})</span>
-    </p>
-  </div>
+export function DashboardOrderMix({ dineIn, takeaway }: { dineIn: number; takeaway: number }) {
+  const rows = [{ label: "Dine-in", value: dineIn }, { label: "Takeaway", value: takeaway }]
+  return <>
+    <DashboardChart kind="donut" label="Order mix" rows={rows} />
+    <dl className="grid grid-cols-2 divide-x border-t pt-3">
+      {rows.map(({ label, value }, index) => <div key={label} className={index === 0 ? "pr-3" : "pl-3"}>
+        <dt className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span aria-hidden className={index === 0 ? "size-2 rounded-sm bg-primary" : "size-2 rounded-sm bg-chart-3"} />
+          {label}
+        </dt>
+        <dd className="mt-1 text-lg font-semibold tabular-nums">{value.toLocaleString()}</dd>
+      </div>)}
+    </dl>
+  </>
 }

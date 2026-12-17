@@ -25,10 +25,11 @@ async function checkWorkspaceScroll(page: Page) {
 }
 
 test("platform admin provisions a vendor and its owner activates the account", async ({ page, browser, request }) => {
-  test.setTimeout(180_000)
-  page.setDefaultTimeout(10_000)
-  const frontend = "http://127.0.0.1:4178"
   const captureDir = process.env.BIZLY_UI_CAPTURE_DIR
+  test.setTimeout(captureDir ? 300_000 : 180_000)
+  page.setDefaultTimeout(10_000)
+  page.setDefaultNavigationTimeout(30_000)
+  const frontend = "http://127.0.0.1:4178"
   const response = await request.get("http://127.0.0.1:41097/docs/json")
   expect(response.ok()).toBe(true)
   const contract = await response.json()
@@ -68,6 +69,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await expect(page.getByRole("heading", { name: "Platform overview" })).toBeVisible()
 
   await expect(page.getByRole("heading", { name: "Vendor status" })).toBeVisible()
+  await expect(page.getByRole("img", { name: /^Vendor status\./ }).locator("svg")).toBeVisible()
   await expect(page.getByRole("heading", { name: "Sales overview" })).toHaveCount(0)
   if (captureDir) {
     await page.screenshot({ path: join(captureDir, "dashboard-platform.png"), animations: "disabled" })
@@ -136,7 +138,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
   const businessType = page.getByRole("combobox", { name: "Business type", exact: true })
   const businessTypeField = page.locator('[data-slot="input-group"]').filter({ has: businessType })
   await expect(businessTypeField).toHaveCSS("height", "36px")
-  await expect(businessTypeField).toHaveCSS("border-top-left-radius", "0px")
+  await expect(businessTypeField).toHaveCSS("border-top-left-radius", "4px")
   const vendorSearch = page.getByRole("searchbox", { name: "Search vendors" })
   await expect(vendorSearch).toHaveAttribute("placeholder", "Name, code, or email")
   await vendorSearch.fill("no matching vendor")
@@ -276,18 +278,33 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await category.getByRole("button", { name: "Create", exact: true }).click()
     const categoriesTable = ownerPage.getByRole("table", { name: "Categories", exact: true })
     const drinks = categoriesTable.getByRole("row").filter({ hasText: "Browser drinks" })
-    const activity = drinks.getByRole("switch", { name: "Active status for Browser drinks" })
+    const activity = drinks.getByRole("button", { name: "Active status for Browser drinks" })
     await expect(drinks.getByText("Hot and cold drinks", { exact: true })).toBeVisible()
-    await expect(activity).toBeChecked()
-    const activeColor = await activity.evaluate(element => getComputedStyle(element).backgroundColor)
-    await activity.click()
-    await expect(activity).not.toBeChecked()
-    await expect(drinks.getByText("Inactive", { exact: true })).toBeVisible()
-    await expect(activity).not.toHaveCSS("background-color", activeColor)
+    await expect(activity).toHaveAttribute("aria-pressed", "true")
+    await expect(activity).toHaveText("Active")
+    await expect(activity.locator("svg")).toHaveAttribute("fill", "currentColor")
+    const categoryPatch = /\/api\/v1\/categories\/[^/?]+$/
+    const releaseCategoryPatch = Promise.withResolvers<void>()
+    await ownerPage.route(categoryPatch, async route => {
+      await releaseCategoryPatch.promise
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await activity.click()
+      await expect(activity).toBeDisabled()
+      const otherCategory = categoriesTable.getByRole("row").filter({ hasText: "Browser import category" })
+      await expect(otherCategory.getByRole("button", { name: "Active status for Browser import category" })).toBeEnabled()
+      await expect(otherCategory.getByRole("button", { name: "Delete Browser import category" })).toBeEnabled()
+    } finally {
+      releaseCategoryPatch.resolve()
+    }
+    await expect(activity).toHaveAttribute("aria-pressed", "false")
+    await expect(activity).toHaveText("Inactive")
+    await expect(activity.locator("svg")).toHaveAttribute("fill", "none")
     if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "category-activity-desktop.png"), animations: "disabled" })
     await activity.click()
-    await expect(activity).toBeChecked()
-    await expect(drinks.getByText("Active", { exact: true })).toBeVisible()
+    await expect(activity).toHaveAttribute("aria-pressed", "true")
+    await expect(activity).toHaveText("Active")
     await ownerPage.getByRole("link", { name: "Management", exact: true }).click()
     await ownerPage.getByRole("button", { name: "Create staff member" }).click()
     const staffForm = ownerPage.getByRole("dialog", { name: "Create staff member" })
@@ -331,6 +348,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
       await expect(staffPage).toHaveURL(frontend + "/dashboard")
       await expect(staffPage.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible()
       await expect(staffPage.getByRole("heading", { name: "Shift tools" })).toBeVisible()
+      await expect(staffPage.getByRole("heading", { name: "Order activity" })).toBeVisible()
       await expect(staffPage.getByText("No orders in your workspace yet.")).toBeVisible()
       await expect(staffPage.getByRole("heading", { name: "Sales overview" })).toHaveCount(0)
       expect(staffAnalyticsRequests).toEqual([])
@@ -352,7 +370,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
       await tabs.getByRole("link", { name: "Categories", exact: true }).press("Enter")
       await expect(tabs.getByRole("link", { name: "Categories" })).toHaveAttribute("aria-current", "page")
       await expect(staffPage.getByText("Browser drinks", { exact: true })).toBeVisible()
-      await expect(staffPage.getByRole("switch", { name: "Active status for Browser drinks" })).toHaveCount(0)
+      await expect(staffPage.getByRole("button", { name: "Active status for Browser drinks" })).toHaveCount(0)
       await expect(staffPage.getByRole("button", { name: "Create category" })).toHaveCount(0)
     } finally {
       await staff.close()
@@ -370,7 +388,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     const productTable = ownerPage.getByRole("table", { name: "Products", exact: true })
     await expect(productSearch).toHaveAttribute("placeholder", "Product name or SKU")
     const productSearchField = productSearchForm.locator('[data-slot="input-group"]')
-    await expect(productSearchField).toHaveCSS("border-top-left-radius", "0px")
+    await expect(productSearchField).toHaveCSS("border-top-left-radius", "4px")
     await expect(productSearchField.getByRole("button", { name: "Search", exact: true })).toHaveCount(0)
     await expect(submitProductSearch).toHaveCSS("height", "28px")
     await productSearch.fill("Browser coffee")
@@ -550,7 +568,14 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await expect(ownerPage.getByRole("row", { name: /Browser coffee/ }).getByRole("cell", { name: "₹25.00", exact: true })).toBeVisible()
     if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "bill-desktop.png"), animations: "disabled" })
     await ownerPage.getByRole("link", { name: "Back to orders" }).click()
-    const statusFilter = ownerPage.getByLabel("Status", { exact: true })
+    const orderSearch = ownerPage.getByRole("search", { name: "Search orders" })
+    const statusFilter = orderSearch.getByLabel("Status", { exact: true })
+    const queryBox = (await orderSearch.getByRole("searchbox").boundingBox())!
+    const filterBox = (await statusFilter.boundingBox())!
+    const submitBox = (await orderSearch.getByRole("button", { name: "Search", exact: true }).boundingBox())!
+    expect(queryBox.x + queryBox.width).toBeLessThanOrEqual(filterBox.x)
+    expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(submitBox.x)
+    expect(Math.abs(queryBox.y - submitBox.y)).toBeLessThan(3)
     await statusFilter.click()
     await ownerPage.getByRole("option", { name: "Draft", exact: true }).click()
     await expect(ownerPage.getByText("No records match your search or filters.")).toBeVisible()
@@ -625,6 +650,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.unroute(analyticsUrl)
     await sales.getByRole("button", { name: "Try again" }).click()
     await expect(sales.getByText("Paid sales")).toBeVisible()
+    await expect(sales.getByRole("img", { name: /^Sales breakdown\./ }).locator("svg")).toBeVisible()
     const chart = sales.getByRole("img", { name: /^Order mix\./ })
     await expect(chart.locator("svg")).toBeVisible()
     await ownerPage.getByRole("combobox", { name: "Sales period" }).click()

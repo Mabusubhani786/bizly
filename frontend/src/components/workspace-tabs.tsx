@@ -4,17 +4,16 @@ import { cn } from "cn"
 
 type WorkspaceTab = { path: string; label: string }
 
-export function WorkspaceTabs({ label, activePath, navigationLabel = label, pages, actions, toolbar, filter }: {
+export function WorkspaceTabs({ label, activePath, navigationLabel = label, pages, actions, toolbar }: {
   label: string
   activePath?: string
   navigationLabel?: string
   pages?: readonly WorkspaceTab[]
   actions?: ReactNode
   toolbar?: ReactNode
-  filter?: ReactNode
 }) {
   const rail = useRef<HTMLElement>(null)
-  const hasToolbar = Boolean(toolbar || filter)
+  const hasToolbar = Boolean(toolbar)
 
   useLayoutEffect(() => {
     const nav = rail.current
@@ -44,9 +43,7 @@ export function WorkspaceTabs({ label, activePath, navigationLabel = label, page
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {pages && <div className={cn("min-w-0",
-        hasToolbar && "grid gap-2 @min-[44rem]:items-end @min-[44rem]:border-b",
-        hasToolbar && (filter ? "@min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,27rem)]"
-          : "@min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,21rem)]"))}>
+        hasToolbar && "grid gap-2 @min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,21rem)] @min-[44rem]:items-end @min-[44rem]:border-b")}>
         <nav ref={rail} aria-label={`${navigationLabel} tabs`}
           className={cn("relative flex min-w-0 items-stretch overflow-x-auto overscroll-x-contain border-b [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:bg-muted-foreground/50", hasToolbar && "@min-[44rem]:border-b-0")}>
           {pages.map(page => <Link key={page.path} to={page.path} preload={page.path === activePath ? false : "intent"}
@@ -55,10 +52,7 @@ export function WorkspaceTabs({ label, activePath, navigationLabel = label, page
             {page.label}
           </Link>)}
         </nav>
-        {hasToolbar && <div className="flex min-w-0 items-center gap-2 @min-[44rem]:pb-1">
-          {filter}
-          {toolbar && <div className="min-w-0 flex-1">{toolbar}</div>}
-        </div>}
+        {toolbar && <div className="min-w-0 @min-[44rem]:pb-1">{toolbar}</div>}
       </div>}
     </div>
   )

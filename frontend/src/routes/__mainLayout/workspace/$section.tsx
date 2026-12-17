@@ -40,11 +40,10 @@ function PendingVendorWorkspace() {
   if (!workspace || !config) return <WorkspaceCardsSkeleton label="Loading workspace" />
   const tabs = account && vendorTabs(account, workspace)
   const searchInTabs = tabs && tabs.pages?.length && section !== "imports" && section !== "cash"
-  const search = config.searchPlaceholder && <Skeleton aria-hidden="true" className="h-9 w-full max-w-md rounded-none sm:h-7" />
+  const search = config.searchPlaceholder && <Skeleton aria-hidden="true" className="h-9 w-full max-w-md rounded-control sm:h-7" />
 
   return <div className="flex flex-col gap-4">
-    <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} toolbar={searchInTabs ? search : undefined}
-      filter={section === "inventory" && <Skeleton aria-hidden="true" className="h-9 w-32 shrink-0 rounded-none sm:h-7" />} />
+    <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} toolbar={searchInTabs ? search : undefined} />
     {!searchInTabs && search}
     <WorkspaceTable label={workspace.label}
       columns={config.columns.map(({ key, label, className }) => ({ key, label, className, cell: () => null }))}

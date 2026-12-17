@@ -1,7 +1,7 @@
 import { toast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRight, Bell, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowUpRight, Bell, Bookmark, Pencil, Plus, Trash2 } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -13,9 +13,9 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { Switch } from "@/components/ui/switch"
+import { Toggle } from "@/components/ui/toggle"
 import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
@@ -46,9 +46,14 @@ function errorText(error: unknown) {
 
 type RecordCurrency = { code: string; exponent: number }
 
+function activityLabel(active: boolean, availability: boolean) {
+  if (availability) return active ? "Available" : "Paused"
+  return active ? "Active" : "Inactive"
+}
+
 function ActivityBadge({ active, availability = false }: { active: boolean; availability?: boolean }) {
   return <Badge variant={active ? "secondary" : "destructive"}>
-    {availability ? active ? "Available" : "Paused" : active ? "Active" : "Inactive"}
+    {activityLabel(active, availability)}
   </Badge>
 }
 
@@ -169,6 +174,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pagination?: PageInfo; details?: RecordRow; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pendingActivity, setPendingActivity] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState("")
   const [menuLink, setMenuLink] = useState<{ menu: string; token: string }>()
   const canEdit = owner && !!config.fields?.length
@@ -269,6 +275,31 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     }, message)
   }
 
+  async function updateActivity(record: RecordRow, field: "is_active" | "is_available", active: boolean) {
+    const id = String(record.uuid)
+    setPendingActivity(current => new Set(current).add(id))
+    try {
+      await workspaceApi.update(config.endpoint, id, { [field]: active })
+      setResult(current => current && {
+        ...current,
+        rows: current.rows.map(row => row.uuid === record.uuid ? { ...row, [field]: active } : row),
+      })
+      setRevision(current => current + 1)
+      toast.add({
+        title: field === "is_available" ? "Availability updated." : `${recordLabel(config.singular)} ${active ? "activated" : "deactivated"}.`,
+        type: "success",
+      })
+    } catch (error) {
+      toast.add({ title: errorText(error), type: "error" })
+    } finally {
+      setPendingActivity(current => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+    }
+  }
+
   async function downloadImportReport(record: RecordRow) {
     setBusy(true)
     setProblem("")
@@ -358,11 +389,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   })
 
   function recordActions(record: RecordRow, size: "xs" | "sm" = "xs") {
+    const updating = pendingActivity.has(String(record.uuid))
     return <div className="inline-flex items-center gap-1">
-      <SheetTrigger render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
+      <SheetTrigger disabled={updating} render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
         View<ArrowUpRight aria-hidden data-icon="inline-end" />
       </SheetTrigger>
-      {canDelete && <SheetTrigger disabled={busy} render={<Button variant="outline" size={size}
+      {canDelete && <SheetTrigger disabled={busy || updating} render={<Button variant="outline" size={size}
         className="text-destructive hover:text-destructive" aria-label={`Delete ${String(record.name ?? config.singular)}`} />}
         onClick={() => show({ mode: "delete", row: record })}>
         <Trash2 aria-hidden data-icon="inline-start" />Delete
@@ -375,19 +407,20 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     if (typeof active !== "boolean") return "—"
     const availability = key === "is_available"
     const canToggle = availability ? canToggleAvailability : canEdit && config.fields?.some(field => field.key === key)
-    return <div className="inline-flex items-center gap-2">
-      <ActivityBadge active={active} availability={availability} />
-      {canToggle && <Switch size="sm" checked={active} disabled={busy || refreshing}
-        className="data-unchecked:bg-destructive dark:data-unchecked:bg-destructive"
-        aria-label={`${availability ? "Availability" : "Active status"} for ${String(record.name)}`}
-        onCheckedChange={checked => {
-          if (!checked && workspace.id === "menus" && record.is_published === true) {
-            show({ mode: "deactivate", row: record })
-            return
-          }
-          runRowAction(record, "", "PATCH", availability ? "Availability updated." : `${recordLabel(config.singular)} ${checked ? "activated" : "deactivated"}.`, { [key]: checked })
-        }} />}
-    </div>
+    if (!canToggle) return <ActivityBadge active={active} availability={availability} />
+    return <Toggle size="sm" variant="outline" pressed={active} disabled={pendingActivity.has(String(record.uuid))}
+      className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+      aria-label={`${availability ? "Availability" : "Active status"} for ${String(record.name)}`}
+      onPressedChange={pressed => {
+        if (!pressed && workspace.id === "menus" && record.is_published === true) {
+          show({ mode: "deactivate", row: record })
+          return
+        }
+        void updateActivity(record, key, pressed)
+      }}>
+      <Bookmark aria-hidden data-icon="inline-start" className="size-3" fill={active ? "currentColor" : "none"} />
+      {activityLabel(active, availability)}
+    </Toggle>
   }
 
   const tabs = vendorTabs(account, workspace)
@@ -414,21 +447,25 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
             .map(value => ({ value, label: recordLabel(value) }))]} />
     </Field>}
+    {inventory && <Field className="min-w-0">
+      <Select value={view} onValueChange={value => {
+        if (value === "balances" || value === "ledger") setFilters({ view: value, q: "", page: 1 })
+      }} items={{ balances: "Balances", ledger: "Order ledger" }}>
+        <SelectTrigger aria-label="Inventory view" className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0">
+          <SelectGroup>
+            <SelectItem value="balances">Balances</SelectItem>
+            <SelectItem value="ledger">Order ledger</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </Field>}
   </WorkspaceSearch>
 
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
     <div className="flex flex-col gap-4">
       <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path}
-        actions={actionInSearch ? undefined : pageAction} toolbar={searchInTabs ? search : undefined}
-        filter={inventory && <Select value={view} onValueChange={value => {
-          if (value === "balances" || value === "ledger") setFilters({ view: value, q: "", page: 1 })
-        }} items={{ balances: "Balances", ledger: "Order ledger" }}>
-          <SelectTrigger aria-label="Inventory view" className="w-32 shrink-0"><SelectValue /></SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0">
-            <SelectItem value="balances">Balances</SelectItem>
-            <SelectItem value="ledger">Order ledger</SelectItem>
-          </SelectContent>
-        </Select>} />
+        actions={actionInSearch ? undefined : pageAction} toolbar={searchInTabs ? search : undefined} />
       {importing && owner && <>
         <p className="text-sm text-muted-foreground">Use a file for each step or bring a complete catalog JSON. Preview each step before saving rows to your workspace.</p>
         <CatalogImport key={account.uuid} locations={locations} onImported={() => setRevision(current => current + 1)} />

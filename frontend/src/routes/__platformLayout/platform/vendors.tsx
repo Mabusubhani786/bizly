@@ -236,9 +236,9 @@ function Vendors() {
       )}
       <div className="mt-4">
         <WorkspaceSearch label="Search vendors" query={search.q} placeholder="Name, code, or email" onSearch={filter}
-          actions={<Button variant="outline" type="button" disabled={busy}
+          actions={<Button aria-label="Refresh" variant="outline" type="button" disabled={busy}
             onClick={() => void run(refresh)}>
-            <RotateCw aria-hidden data-icon="inline-start" />Refresh
+            <RotateCw aria-hidden data-icon="inline-start" /><span className="hidden sm:inline">Refresh</span>
           </Button>}>
           <Field className="min-w-0 sm:w-36">
             <FieldLabel htmlFor="business-type-filter">Business type</FieldLabel>

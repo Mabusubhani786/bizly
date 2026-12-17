@@ -24,8 +24,8 @@ export function PlatformPageSkeleton({ page }: { page: string }) {
       ) : (
         <div aria-hidden="true" className="space-y-4">
           {page === "Vendors" && <div className="flex flex-wrap gap-2">
-            <Skeleton className="h-9 w-full max-w-sm rounded-none sm:h-7" />
-            {[0, 1, 2].map(filter => <Skeleton key={filter} className="h-9 w-24 rounded-none sm:h-7" />)}
+            <Skeleton className="h-9 w-full max-w-sm rounded-control sm:h-7" />
+            {[0, 1, 2].map(filter => <Skeleton key={filter} className="h-9 w-24 rounded-control sm:h-7" />)}
           </div>}
           <div className="divide-y rounded-lg border bg-card">
             {[0, 1, 2, 3, 4].map(row => <div key={row} className="grid h-9 grid-cols-3 items-center gap-3 px-3">
