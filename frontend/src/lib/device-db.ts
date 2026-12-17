@@ -1,5 +1,5 @@
 /** Device-local store. It never stores credentials. */
-import { deviceLifecycleStatus, uploadDeviceReceipt } from "./api"
+import { deviceLifecycleStatus, deviceReceiptStatus, uploadDeviceReceipt } from "./api"
 
 export interface DeviceEvent {
   reference: string
@@ -20,6 +20,14 @@ export type LocalProjection = {
   key: string
   // Use namespaced keys for sale, inventory and cash-session projections.
   value: unknown
+}
+
+type DeviceSnapshot = Awaited<ReturnType<typeof import("./api").getDeviceSnapshot>>
+type LocalStockLine = { productId: string; delta: number }
+type PreparedEvent = (sequence: number, snapshot: DeviceSnapshot) => {
+  event: Omit<DeviceEvent, "reference">
+  projections: LocalProjection[]
+  stock?: LocalStockLine[]
 }
 
 function result<T>(request: IDBRequest<T>) {
@@ -56,6 +64,56 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
   const db = await result(request)
   db.onversionchange = () => db.close()
 
+  async function save(reference: string, prepare: (sequence: number, meta: IDBObjectStore) => Promise<{
+    event: DeviceEvent; projections: readonly LocalProjection[]; stock?: LocalStockLine[]
+  }>, expected?: DeviceEvent) {
+    if (!reference || reference.length > 128 || reference.startsWith("conflict:")) throw new Error("Invalid device event reference")
+    const transaction = db.transaction(["events", "outbox", "projections", "meta"], "readwrite", { durability: "strict" })
+    const complete = completion(transaction)
+    const events = transaction.objectStore("events")
+    const meta = transaction.objectStore("meta")
+    try {
+      const status = await result<string | undefined>(meta.get("platform-status"))
+      if (status && status !== "active") throw new Error("This workspace is read-only or unavailable.")
+      const existing = await result<WaitingEvent | undefined>(events.get(reference))
+      if (existing) {
+        if (expected && exactContent(expected) !== exactContent(existing)) throw new Error("Device reference already has different content")
+        await complete
+        return existing
+      }
+      const sequence = ((await result<number | undefined>(meta.get("sequence"))) ?? 0) + 1
+      const { event, projections, stock } = await prepare(sequence, meta)
+      const queued: WaitingEvent = { ...event, sequence, version: 1, status: "waiting" }
+      const local = transaction.objectStore("projections")
+      for (const adjustment of stock ?? []) {
+        const key = "stock:" + adjustment.productId
+        const prior = await result<LocalProjection | undefined>(local.get(key))
+        const snapshot = await result<DeviceSnapshot>(meta.get("workspace-snapshot"))
+        const baseline = (snapshot.payload.stock as { product_id: string; quantity: number }[] | undefined)
+          ?.find(row => row.product_id === adjustment.productId)?.quantity ?? 0
+        const outstanding = Array.isArray(prior?.value)
+          ? (prior.value as { sequence: number; delta: number }[]).filter(move =>
+            move.sequence > (snapshot.stock_watermark ?? 0) || snapshot.held_stock_sequences?.includes(move.sequence))
+          : []
+        const quantity = baseline + outstanding.reduce((sum, move) => sum + move.delta, 0) + adjustment.delta
+        if (quantity < 0 && (snapshot.payload.settings as { negative_stock_policy?: string }).negative_stock_policy !== "allow") {
+          throw new Error("This device does not have enough stock for the sale.")
+        }
+        local.put({ key, value: [...outstanding, { sequence, delta: adjustment.delta }] })
+      }
+      events.add(queued)
+      transaction.objectStore("outbox").add(queued)
+      for (const projection of projections) local.put(projection)
+      meta.put(sequence, "sequence")
+      await complete
+      return queued
+    } catch (error) {
+      try { transaction.abort() } catch { /* The browser may have already aborted. */ }
+      await complete.catch(() => {})
+      throw error
+    }
+  }
+
   return {
     close: () => db.close(),
 
@@ -76,37 +134,29 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       return lifecycle.status
     },
 
-    async save(event: DeviceEvent, projections: readonly LocalProjection[]) {
-      if (!event.reference || event.reference.length > 128 || event.reference.startsWith("conflict:")) {
-        throw new Error("Invalid device event reference")
-      }
-      const transaction = db.transaction(["events", "outbox", "projections", "meta"], "readwrite", { durability: "strict" })
-      const complete = completion(transaction)
-      const events = transaction.objectStore("events")
-      const meta = transaction.objectStore("meta")
-      try {
-        const status = await result<string | undefined>(meta.get("platform-status"))
-        if (status && status !== "active") throw new Error("This workspace is read-only or unavailable.")
-        const existing = await result<WaitingEvent | undefined>(events.get(event.reference))
-        if (existing) {
-          if (exactContent(event) !== exactContent(existing)) throw new Error("Device reference already has different content")
-          await complete
-          return existing
+    save(event: DeviceEvent, projections: readonly LocalProjection[]) {
+      return save(event.reference, async () => ({ event, projections }), event)
+    },
+
+    savePrepared(reference: string, prepare: PreparedEvent, expectedProjection?: { key: string; revision: number }) {
+      return save(reference, async (sequence, meta) => {
+        const snapshot = await result<DeviceSnapshot | undefined>(meta.get("workspace-snapshot"))
+        if (!snapshot || !(Date.parse(snapshot.offline_until) > Date.now()) || !snapshot.payload.settings) {
+          throw new Error("Refresh the approved device snapshot before recording a sale.")
         }
-        const sequence = ((await result<number | undefined>(meta.get("sequence"))) ?? 0) + 1
-        const queued: WaitingEvent = { ...event, sequence, version: 1, status: "waiting" }
-        events.add(queued)
-        transaction.objectStore("outbox").add(queued)
-        const local = transaction.objectStore("projections")
-        for (const projection of projections) local.put(projection)
-        meta.put(sequence, "sequence")
-        await complete
-        return queued
-      } catch (error) {
-        try { transaction.abort() } catch { /* The browser may have already aborted. */ }
-        await complete.catch(() => {})
-        throw error
-      }
+        if (expectedProjection) {
+          const projections = meta.transaction.objectStore("projections")
+          const previous = await result<LocalProjection | undefined>(projections.get(expectedProjection.key))
+          const version = (previous?.value as { revision?: number } | undefined)?.revision ?? 0
+          if (!previous || version !== expectedProjection.revision) throw new Error("The saved sale changed. Reopen it and try again.")
+        }
+        const prepared = prepare(sequence, snapshot)
+        return { ...prepared, event: { ...prepared.event, reference } }
+      })
+    },
+
+    snapshot() {
+      return result<DeviceSnapshot | undefined>(db.transaction("meta").objectStore("meta").get("workspace-snapshot"))
     },
 
     async waiting(limit = 100) {
@@ -126,12 +176,12 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       return values.map(value => value.value as T)
     },
 
-    async storeSnapshot(snapshot: { uuid: string; version: number; payload: Record<string, unknown> }) {
+    async storeSnapshot(snapshot: DeviceSnapshot) {
       const transaction = db.transaction("meta", "readwrite", { durability: "strict" })
       const complete = completion(transaction)
       const meta = transaction.objectStore("meta")
       const current = await result<{ version: number } | undefined>(meta.get("workspace-snapshot"))
-      if (!current || current.version < snapshot.version) meta.put(snapshot, "workspace-snapshot")
+      if (!current || current.version <= snapshot.version) meta.put(snapshot, "workspace-snapshot")
       await complete
     },
 
@@ -166,12 +216,17 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
 
 export async function flushDeviceQueue(db: Awaited<ReturnType<typeof openDeviceDatabase>>, grant: string) {
   const status = await db.checkLifecycle(grant)
-  if (status !== "active") return status
-  // A held record remains visible locally. It must not prevent later receipts uploading.
+  if (status === "purged" || status === "pending") return status
+  // Check held records after new uploads so an unavailable review lookup cannot delay later receipts.
   for (const record of await db.waiting(2000)) {
     if (record.status === "needs_attention") continue
     const acknowledgement = await uploadDeviceReceipt(grant, record)
     await db.acknowledge(record.reference, acknowledgement.status)
+  }
+  for (const record of await db.waiting(2000)) {
+    if (record.status !== "needs_attention") continue
+    const outcome = await deviceReceiptStatus(grant, record.reference)
+    if (outcome.status === "applied") await db.acknowledge(record.reference, outcome.status)
   }
   return status
 }

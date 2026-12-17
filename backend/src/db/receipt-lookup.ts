@@ -16,7 +16,7 @@ export async function findVendorReceipt(
 
   return withVendorDatabase(parent, vendorUuid, credentials, async (db, vendor) => {
     if (vendor.status !== "active") return undefined;
-    const [user] = await db.select({ role: users.role_code, locations: users.locations })
+    const [user] = await db.select({ id: users.uuid, role: users.role_code, locations: users.locations, revenueVisible: users.revenue_visible })
       .from(users).where(and(eq(users.uuid, userUuid), eq(users.status, "active")));
     if (!user || (user.role !== "VENDOR_OWNER" && user.role !== "VENDOR_STAFF")) return undefined;
 
@@ -25,7 +25,7 @@ export async function findVendorReceipt(
 }
 
 export async function readVendorReceipt(db: TradingDb, user: {
-  role: typeof users.$inferSelect.role_code; locations: typeof users.$inferSelect.locations;
+  id: string; role: typeof users.$inferSelect.role_code; locations: typeof users.$inferSelect.locations; revenueVisible: boolean;
 }, code: string) {
   if (!uuidPattern.test(code)) return undefined;
   const [receipt] = await db.select({
@@ -33,11 +33,12 @@ export async function readVendorReceipt(db: TradingDb, user: {
     orderType: orders.order_type, status: orders.status, settlementStatus: orders.payment_status,
     currencyCode: orders.currency_code, currencyExponent: orders.currency_exponent,
     location: orders.location, items: orders.items, totals: orders.totals, orderUuid: orders.uuid,
-    payments: orders.payments,
+    payments: orders.payments, creator: orders.creator,
   }).from(orders).where(and(eq(orders.receipt_code, code), ne(orders.status, "draft"), isNotNull(orders.confirmed_at)));
   if (!receipt) return undefined;
   if (user.role === "VENDOR_STAFF" && !user.locations.some((location) => String(location.id) === String(receipt.location.id))) return undefined;
-  const { orderUuid, payments, ...bill } = receipt;
+  if (user.role === "VENDOR_STAFF" && !user.revenueVisible && String(receipt.creator.id) !== user.id) return undefined;
+  const { orderUuid, payments, creator: _creator, ...bill } = receipt;
   const devicePayments = await db.select({ method: paymentRecords.method }).from(paymentRecords)
     .where(eq(paymentRecords.order_id, orderUuid)).orderBy(paymentRecords.id);
   const methods = [...payments.filter((payment) => !payment.is_pay_later).map((payment) => payment.method),

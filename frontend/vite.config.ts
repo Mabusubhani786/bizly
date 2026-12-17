@@ -1,7 +1,7 @@
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type Plugin } from "vite"
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite"
 import { tanstackRouter } from "@tanstack/router-plugin/vite"
 
 /**
@@ -47,6 +47,7 @@ const malformedPathFallback = (): Plugin => ({
 
 // https://vite.dev/config/
 export default defineConfig({
+  server: { fs: { allow: [searchForWorkspaceRoot(__dirname), path.resolve(__dirname, "../backend/src/helper/order-totals.ts")] } },
   plugins: [
     malformedPathFallback(),
     tanstackRouter({

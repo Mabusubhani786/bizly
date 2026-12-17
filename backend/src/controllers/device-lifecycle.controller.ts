@@ -7,7 +7,7 @@ import { users } from "../../drizzle/schema.ts";
 import { deviceUsers, devices, receiptKind, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { ClusterConnections, DatabaseSetupError } from "../db/database-address.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, readDeviceSnapshot, registerDevice } from "../db/device-setup.ts";
-import { processVendorReceipts, receiveVendorReceipt, reviewHeldVendorReceipt } from "../db/sync-receipts.ts";
+import { processVendorReceipts, receiveVendorReceipt, retryableReceiptFailures, reviewHeldVendorReceipt } from "../db/sync-receipts.ts";
 import { ReceiptIssue } from "../db/sync-stock.ts";
 import { storedVendorConnection } from "../db/vendor-credentials.ts";
 import { planIsReadOnly } from "../db/vendor-policy.ts";
@@ -17,7 +17,7 @@ import { buildPagination, formatSuccessResponse, parsePage, type ResponsePaginat
 import { isObject, isUuid, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
-type DeviceGrant = { vendorUuid: string; deviceUuid: string; userUuid: string; expires: number };
+type DeviceGrant = { vendorUuid: string; deviceUuid: string; userUuid: string; expires: number; scope?: "lifecycle" };
 const signature = (value: string) => {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("Device signing key is unavailable.");
@@ -29,7 +29,7 @@ function signedGrant(grant: DeviceGrant) {
   return payload + "." + signature(payload).toString("base64url");
 }
 
-function grantFrom(request: FastifyRequest): DeviceGrant {
+function grantFrom(request: FastifyRequest, allowLifecycleOnly = false): DeviceGrant {
   const token = request.headers["x-device-grant"];
   if (typeof token !== "string" || token.length > 1024) throw new RequestError("A device grant is required.", 401);
   try {
@@ -40,6 +40,7 @@ function grantFrom(request: FastifyRequest): DeviceGrant {
     if (actual.length !== expected.length || !timingSafeEqual(expected, actual)) throw new Error();
     const grant = JSON.parse(Buffer.from(payload, "base64url").toString()) as DeviceGrant;
     if (!isUuid(grant.vendorUuid) || !isUuid(grant.deviceUuid) || !isUuid(grant.userUuid) ||
+        (grant.scope !== undefined && (grant.scope !== "lifecycle" || !allowLifecycleOnly)) ||
         !Number.isSafeInteger(grant.expires) || grant.expires <= Date.now()) throw new Error();
     return grant;
   } catch {
@@ -139,18 +140,20 @@ export const issueDeviceLifecycleGrant = handle(async request => {
     .where(and(eq(deviceUsers.device_id, deviceUuid), eq(deviceUsers.user_id, userUuid), isNull(deviceUsers.revoked_at),
       eq(devices.status, "active")));
   const account = deviceAccount(request);
-  if (!assignment || assignment.until <= new Date() ||
+  if (!assignment || assignment.until.getTime() + 35 * 86400000 <= Date.now() ||
       (account.role_code === "VENDOR_STAFF" && !account.locations.some(({ id }) => id === assignment.location))) {
     throw new RequestError("The device has no live approval.", 403);
   }
   const [vendor] = await parent.select({ uuid: vendors.uuid }).from(vendors).where(eq(vendors.organization_code, code));
   if (!vendor) throw new RequestError("Vendor not found.", 404);
   const expires = assignment.until.getTime() + 35 * 86400000;
-  return { device_grant: signedGrant({ vendorUuid: vendor.uuid, deviceUuid, userUuid, expires }), vendor_uuid: vendor.uuid };
+  const identity = { vendorUuid: vendor.uuid, deviceUuid, userUuid };
+  return { device_grant: signedGrant({ ...identity, expires }), vendor_uuid: vendor.uuid,
+    lifecycle_grant: signedGrant({ ...identity, scope: "lifecycle", expires: assignment.until.getTime() + 120 * 86400000 }) };
 });
 
 export const deviceLifecycleStatus = handle(async request => {
-  const grant = grantFrom(request);
+  const grant = grantFrom(request, true);
   const db = organizationDatabases?.parent;
   if (!db) throw new RequestError("Device status unavailable.", 503);
   const [vendor] = await db.select({ status: vendors.status, expiresAt: vendors.plan_expires_at })
@@ -165,11 +168,12 @@ export const deviceLifecycleStatus = handle(async request => {
         .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id)).innerJoin(users, eq(users.uuid, deviceUsers.user_id))
         .where(and(eq(deviceUsers.device_id, grant.deviceUuid), eq(deviceUsers.user_id, grant.userUuid),
           isNull(deviceUsers.revoked_at), eq(devices.status, "active"), eq(users.status, "active")));
-      return !!approval && approval.until > new Date() &&
-        (approval.role === "VENDOR_OWNER" || approval.assignments.some(({ id }) => id === approval.location));
+      if (!approval || (approval.role !== "VENDOR_OWNER" && !approval.assignments.some(({ id }) => id === approval.location))) {
+        return "suspended";
+      }
+      return approval.until > new Date() ? "active" : "read_only";
     });
-    if (!mayTrade) status = "suspended";
-    else if (planIsReadOnly(vendor.expiresAt)) status = "read_only";
+    status = mayTrade === "active" && planIsReadOnly(vendor.expiresAt) ? "read_only" : mayTrade;
   }
   return { vendor_uuid: grant.vendorUuid, device_uuid: grant.deviceUuid, status };
 });
@@ -229,7 +233,7 @@ export const listHeldReceipts = handle(async request => {
   const db = getTradingDatabase();
   const page = parsePage(request.query);
   const scope = and(eq(syncReceipts.status, "needs_attention"),
-    inArray(syncReceipts.failure_reason, ["vendor_unavailable", "plan_expired"]));
+    inArray(syncReceipts.failure_reason, retryableReceiptFailures));
   const receipts = await db.select({
     uuid: syncReceipts.uuid, reference: syncReceipts.reference, kind: syncReceipts.kind,
     occurred_at: syncReceipts.occurred_at, failure_reason: syncReceipts.failure_reason,
@@ -241,5 +245,10 @@ export const retryHeldReceipt = handle(async request => {
   const { parent, vendorUuid, userUuid } = await ownerSession(request);
   const { id } = request.params as { id?: string };
   if (!isUuid(id)) throw new RequestError("Upload not found.", 404);
-  return reviewHeldVendorReceipt(parent, vendorUuid, storedVendorConnection(parent, ClusterConnections.fromEnv(process.env)), id, userUuid);
+  const note = isObject(request.body) ? request.body.note : undefined;
+  if (note !== undefined && (typeof note !== "string" || !note.trim() || note.length > 500)) {
+    throw new RequestError("Supply a review reason of up to 500 characters.", 422);
+  }
+  return reviewHeldVendorReceipt(parent, vendorUuid, storedVendorConnection(parent, ClusterConnections.fromEnv(process.env)),
+    id, userUuid, typeof note === "string" ? note.trim() : undefined);
 });

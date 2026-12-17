@@ -22,6 +22,7 @@ import { platformLifecycle } from "./platform-operations.ts";
 import { processPlatformJob, refreshPlatformHealth, schedulePlatformJobs } from "./platform-worker.ts";
 import { verifyJwt } from "../helper/jwtTokenGenerater.ts";
 import { hashToken } from "../helper/token.helper.ts";
+import { hashPassword } from "../helper/password.helper.ts";
 import { storedVendorConnection } from "./vendor-credentials.ts";
 import { ensureVendorImageBucket, maxImageBytes } from "./vendor-storage.ts";
 import { connectParent, withVendorDatabase } from "./workflow-connections.ts";
@@ -202,8 +203,15 @@ async function runBrowser() {
 }
 
 try {
-  await api.register(cors, { origin: "http://127.0.0.1:4178", methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] });
+  await api.register(cors, { origin: ["http://127.0.0.1:4178", "http://localhost:4178"], methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] });
   if (browser) {
+    api.post("/_fixture/enable-platform-passkey", async () => {
+      const setupCode = randomUUID();
+      process.env.PLATFORM_PASSKEY_BOOTSTRAP_EMAIL = process.env.SUPER_ADMIN_EMAIL!;
+      process.env.PLATFORM_PASSKEY_BOOTSTRAP_HASH = await hashPassword(setupCode);
+      process.env.PLATFORM_WEBAUTHN_ORIGIN = "http://localhost:4178";
+      return { setupCode };
+    });
     api.get("/_fixture/platform-mail", async (request) => {
       const { email } = request.query as { email: string };
       await refreshPlatformHealth(worker);
@@ -721,7 +729,14 @@ try {
   await check(200, "POST", paidPath + "/confirm", { idempotency_key: "refund-return-confirm" }, owner.access_token);
   await check(200, "POST", paidPath + "/payments", { method: "Card" }, owner.access_token);
   await check(200, "POST", paidPath + "/complete", {}, owner.access_token);
-  const returned = await check(200, "POST", paidPath + "/returns", { items: [{ item_id: paidOrder.items[0].id, qty: 1 }] }, owner.access_token);
+  const returnItems = [{ item_id: paidOrder.items[0].id, qty: 1 }];
+  await check(422, "POST", paidPath + "/returns", { items: returnItems, refund_minor: 1001, reason_note: "Above payment" }, owner.access_token);
+  await check(422, "POST", paidPath + "/returns", { items: returnItems, refund_minor: 900 }, owner.access_token);
+  const returned = await check(200, "POST", paidPath + "/returns", {
+    items: returnItems, refund_minor: 900, reason_note: "Fixture adjustment",
+  }, owner.access_token);
+  assert.equal(returned.returns[0].refund_minor, 900);
+  assert.equal(returned.returns[0].items[0].refund_minor, 900);
   assert.equal(returned.refund_pending, true);
   const nextDay = new Date(Date.now() + day);
   await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
@@ -733,6 +748,47 @@ try {
     const inbox = await trading.select().from(notifications).where(eq(notifications.user_id, ownerRecord!.uuid));
     assert.deepEqual(inbox.filter(notice => notice.ref?.id === paidOrder.uuid).map(notice => notice.type), ["refund_due"]);
   });
+
+  const editProduct = await check(201, "POST", "/products", {
+    name: "Revision fixture stock", price_minor: 1000, track_inventory: true, stock: 3,
+  }, owner.access_token);
+  const menuItem = { product_id: editProduct.uuid, name: editProduct.name, price_minor: 800, display_order: 0 };
+  const editMenu = await check(201, "POST", "/menus", {
+    name: "Revision offer", items: [menuItem], is_active: true,
+  }, owner.access_token);
+  const revisionSale = {
+    ...orderDraft, menu: { id: editMenu.uuid, name: "Untrusted name" },
+    currency_code: vendorInput.currency_code, currency_exponent: 2, discount: { type: "fixed", value: 50 },
+    items: [{ ...menuItem, qty: 1, unit_price_minor: 1000 }],
+  };
+  const eligibleMenus = await api.inject({ url: "/api/v1/orders/menus", headers: bearerHeaders(owner.access_token) });
+  assert.equal(eligibleMenus.statusCode, 200, eligibleMenus.body);
+  assert.ok(eligibleMenus.json().data.some((menu: { uuid: string }) => menu.uuid === editMenu.uuid));
+  const editQuote = await check(200, "POST", "/orders/preview", revisionSale, owner.access_token);
+  assert.equal(editQuote.grand_minor, 750);
+  await check(409, "POST", "/orders", { ...revisionSale, expected_totals: { ...editQuote, grand_minor: 1 } }, owner.access_token);
+  const editing = await check(201, "POST", "/orders", { ...revisionSale, expected_totals: editQuote }, owner.access_token);
+  assert.equal(editing.menu.name, "Revision offer");
+  const editingPath = `/orders/${editing.uuid}`;
+  const editConfirmed = await check(200, "POST", editingPath + "/confirm", {}, owner.access_token);
+  assert.deepEqual(editConfirmed.totals, editQuote);
+  const revision = { expected_version: editConfirmed.updated_time, items: [{ ...editConfirmed.items[0], qty: 2 }] };
+  await check(403, "PATCH", editingPath + "/revision", revision, staffSession.access_token);
+  await check(409, "PATCH", editingPath + "/revision", { ...revision, items: [{ ...revision.items[0], qty: 4 }] }, owner.access_token);
+  const edited = await check(200, "PATCH", editingPath + "/revision", revision, owner.access_token);
+  assert.equal(edited.totals.grand_minor, 1550);
+  await check(409, "PATCH", editingPath + "/revision", revision, owner.access_token);
+  await check(200, "POST", editingPath + "/complete", {}, owner.access_token);
+  await check(409, "PATCH", editingPath + "/revision", { ...revision, expected_version: edited.updated_time }, owner.access_token);
+  const balance = await check(200, "GET", "/stock_balances?q=Revision%20fixture%20stock", undefined, owner.access_token);
+  assert.equal(balance.quantity, 1);
+  const adjustment = { kind: "movement", product: editProduct.uuid, location: balance.location_id,
+    quantity: 2, reason: "Fixture delivery", reference: randomUUID() };
+  await check(403, "POST", "/stock_balances/adjust", adjustment, staffSession.access_token);
+  const firstAdjustment = await check(200, "POST", "/stock_balances/adjust", adjustment, owner.access_token);
+  assert.deepEqual(firstAdjustment, { before: 1, after: 3 });
+  assert.deepEqual(await check(200, "POST", "/stock_balances/adjust", adjustment, owner.access_token), firstAdjustment);
+  await check(409, "POST", "/stock_balances/adjust", { ...adjustment, quantity: 3 }, owner.access_token);
 
   const grant = await check(200, "POST", "/vendor/device-grants", { device_uuid: deviceUuid }, owner.access_token);
   const lifecycle = `/platform/vendors/${vendor.uuid}/lifecycle`;

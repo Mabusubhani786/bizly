@@ -33,6 +33,56 @@ test("cash acknowledgements persist after reload", async ({ page }) => {
   expect(state).toEqual({ lastUpload: upload, waiting: [] })
 })
 
+test("a device sale commits the bill and stock together without a connection", async ({ page, context }) => {
+  await page.goto("http://127.0.0.1:4178/about")
+  const identity = await page.evaluate(async () => {
+    const vendor = crypto.randomUUID()
+    const device = crypto.randomUUID()
+    const product = crypto.randomUUID()
+    const databasePath = "/src/lib/device-db.ts"
+    const salePath = "/src/lib/device-sale.ts"
+    const { openDeviceDatabase } = await import(databasePath) as typeof import("../src/lib/device-db")
+    await import(salePath)
+    const db = await openDeviceDatabase(vendor, device)
+    await db.storeSnapshot({
+      uuid: crypto.randomUUID(), version: 1, location_id: crypto.randomUUID(),
+      offline_until: new Date(Date.now() + 60_000).toISOString(),
+      payload: { settings: { currency_code: "INR", currency_exponent: 2, negative_stock_policy: "block" },
+        products: [{ uuid: product, name: "Device fixture", price_minor: 500, is_available: true, track_inventory: true, units_per_sale: 2 }],
+        stock: [{ product_id: product, quantity: 2 }], rules: [] },
+    })
+    db.close()
+    return { vendor, device, product }
+  })
+  await context.setOffline(true)
+  try {
+    const result = await page.evaluate(async ({ vendor, device, product }) => {
+      const databasePath = "/src/lib/device-db.ts"
+      const salePath = "/src/lib/device-sale.ts"
+      const { openDeviceDatabase } = await import(databasePath) as typeof import("../src/lib/device-db")
+      const { recordDeviceSale } = await import(salePath) as typeof import("../src/lib/device-sale")
+      const store = await openDeviceDatabase(vendor, device)
+      const first = crypto.randomUUID()
+      await recordDeviceSale(store, device, first, "dine_in", [{ productId: product, qty: 1 }], null)
+      await recordDeviceSale(store, device, first, "dine_in", [{ productId: product, qty: 1 }], null)
+      const shortage = await recordDeviceSale(store, device, crypto.randomUUID(), "dine_in", [{ productId: product, qty: 1 }], null)
+        .then(() => false, () => true)
+      const baseline = (await store.snapshot())!
+      await store.storeSnapshot({ ...baseline, stock_watermark: 1, held_stock_sequences: [],
+        payload: { ...baseline.payload, stock: [{ product_id: product, quantity: 2 }] } })
+      await recordDeviceSale(store, device, crypto.randomUUID(), "dine_in", [{ productId: product, qty: 1 }], null)
+      store.close()
+      const reopened = await openDeviceDatabase(vendor, device)
+      const state = { shortage, bills: (await reopened.projections("sale:")).length, pending: (await reopened.waiting()).length }
+      reopened.close()
+      return state
+    }, identity)
+    expect(result).toEqual({ shortage: true, bills: 2, pending: 2 })
+  } finally {
+    await context.setOffline(false)
+  }
+})
+
 async function checkWorkspaceScroll(page: Page) {
   const viewport = page.viewportSize()!
   await page.setViewportSize({ ...viewport, height: Math.min(viewport.height, 520) })
@@ -260,7 +310,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     const setup = ownerPage.getByRole("dialog", { name: "Workspace setup" })
     await setup.getByRole("button", { name: "Complete setup" }).click()
     await expect(ownerPage.locator('[data-slot="toast-title"]').getByText("Workspace is ready for orders.", { exact: true })).toBeVisible()
-    await ownerPage.keyboard.press("Escape")
+    await setup.getByRole("button", { name: "Close", exact: true }).click()
     await expect(setup).toBeHidden()
     await ownerPage.getByRole("link", { name: "Operations", exact: true }).click()
     await ownerPage.getByRole("navigation", { name: "Operations tabs" }).getByRole("link", { name: "Catalog import" }).click()
@@ -607,17 +657,16 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await expect(orderForm.getByRole("definition").filter({ hasText: "25.00" })).toHaveCount(3)
     if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "new-order-desktop.png"), animations: "disabled" })
     await orderForm.getByRole("button", { name: "Save draft" }).click()
-    const draftSavedToast = ownerPage.locator('[data-slot="toast"]').filter({ hasText: "Order draft saved." })
-    await draftSavedToast.getByRole("button", { name: "Close toast" }).click()
-    await expect(draftSavedToast).toBeHidden()
+    await expect(orderForm).toBeHidden()
     await ownerPage.getByRole("button", { name: "View", exact: true }).click()
     const order = ownerPage.getByRole("dialog", { name: "Order details" })
     await order.getByRole("button", { name: "Edit draft" }).click()
     const draft = ownerPage.getByRole("dialog", { name: "Edit order" })
     await expect(draft.getByLabel("Product 1")).not.toHaveValue("")
     await draft.getByLabel("Customer name").fill("Counter pickup")
+    await expect(draft.getByRole("definition").filter({ hasText: "25.00" })).toHaveCount(3)
     await draft.getByRole("button", { name: "Save changes" }).click()
-    await expect(ownerPage.locator('[data-slot="toast-title"]').getByText("Order draft saved.", { exact: true })).toBeVisible()
+    await expect(draft).toBeHidden()
     await ownerPage.getByRole("button", { name: "View", exact: true }).click()
     await order.getByRole("button", { name: "Confirm order" }).click()
     await expect(ownerPage.locator('[data-slot="toast-title"]').getByText("Order confirmed.", { exact: true })).toBeVisible()
@@ -840,4 +889,52 @@ test("platform admin provisions a vendor and its owner activates the account", a
   await expect(page).toHaveURL(frontend + "/platform")
   await page.goto(frontend + "/platform/overview")
   await expect(page).toHaveURL(frontend + "/platform")
+})
+
+test("platform recovery enrolls a passkey and later logins require it", async ({ page, context, request }) => {
+  const api = "http://127.0.0.1:41097"
+  const frontend = "http://localhost:4178"
+  const oldLogin = await request.post(api + "/api/v1/platform/auth/sign-in", { data: {
+    email: process.env.SUPER_ADMIN_EMAIL, password: process.env.SUPER_ADMIN_PASSWORD,
+  } })
+  expect(oldLogin.ok()).toBe(true)
+  const [oldSession] = (await oldLogin.json()).data
+  const configured = await request.post(api + "/_fixture/enable-platform-passkey")
+  const { setupCode } = await configured.json()
+  const revoked = await request.get(api + "/api/v1/platform/auth/me", {
+    headers: { Authorization: "Bearer " + oldSession.access_token },
+  })
+  expect(revoked.status()).toBe(401)
+  const browser = await context.newCDPSession(page)
+  await browser.send("WebAuthn.enable")
+  await browser.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true,
+    isUserVerified: true, automaticPresenceSimulation: true,
+  } })
+  const signIn = async () => {
+    await page.getByLabel("Email or username").fill(process.env.SUPER_ADMIN_EMAIL!)
+    await page.getByLabel("Password", { exact: true }).fill(process.env.SUPER_ADMIN_PASSWORD!)
+    const responses = Promise.all([
+      page.waitForResponse(response => response.url() === api + "/api/v1/platform/auth/sign-in" && response.request().method() === "POST"),
+      page.waitForResponse(response => response.url() === api + "/api/v1/platform/auth/sign-in" &&
+        response.request().method() === "POST" && !!response.request().postDataJSON()?.passkey_response),
+    ])
+    await page.getByRole("button", { name: "Sign in", exact: true }).click()
+    for (const response of await responses) expect(response.status()).toBe(200)
+    await expect(page).toHaveURL(frontend + "/platform/overview")
+  }
+  await page.goto(frontend + "/platform")
+  await page.getByText("Set up or recover a passkey").click()
+  await page.getByLabel("Administrator setup code").fill(setupCode)
+  await signIn()
+  const passwordOnly = await request.post(api + "/api/v1/platform/auth/sign-in", { data: {
+    email: process.env.SUPER_ADMIN_EMAIL, password: process.env.SUPER_ADMIN_PASSWORD,
+  } })
+  expect(passwordOnly.ok()).toBe(true)
+  const [challenge] = (await passwordOnly.json()).data
+  expect(challenge.passkey_mode).toBe("authenticate")
+  expect(challenge.access_token).toBeUndefined()
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await expect(page).toHaveURL(frontend + "/platform")
+  await signIn()
 })

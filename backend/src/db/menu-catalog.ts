@@ -4,6 +4,22 @@ import { menuPublications } from "../../drizzle/workflow-schema.ts";
 import { isSequentialId, isUuid, RequestError } from "../helper/rest.controller.ts";
 import type { TradingTransaction } from "./workflow-connections.ts";
 
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+export function menuAvailableAt(schedule: typeof menus.$inferSelect["schedule"], timezone: string, now = new Date()) {
+  if (!schedule) return true;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const day = weekdays.indexOf(parts.find(part => part.type === "weekday")?.value ?? "");
+  const time = parts.find(part => part.type === "hour")?.value + ":" + parts.find(part => part.type === "minute")?.value;
+  if (schedule.start <= schedule.end) {
+    return schedule.days.includes(day) && schedule.start <= time && time < schedule.end;
+  }
+  return (schedule.days.includes(day) && schedule.start <= time) ||
+    (schedule.days.includes((day + 6) % 7) && time < schedule.end);
+}
+
 export async function availableMenuProducts(tx: TradingTransaction, items: typeof menus.$inferSelect["items"]) {
   const references = items.map(item => item.product_id);
   const catalog = await tx.select({

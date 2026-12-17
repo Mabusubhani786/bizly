@@ -7,9 +7,17 @@ export default new RestController(menus, {
   resource: "menus",
   searchable: ["name", "description"],
   order: ["name"],
-  writable: ["name", "description", "is_active", "is_published", "public_token", "items"],
+  writable: ["name", "description", "is_active", "is_published", "public_token", "items", "schedule"],
   softDelete: menus.is_deleted,
   preSave(values) {
+    const schedule = values.schedule;
+    const isTime = (value: unknown) => typeof value === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+    if (schedule != null && (!isObject(schedule) || !Array.isArray(schedule.days) || !schedule.days.length ||
+        schedule.days.length > 7 || new Set(schedule.days).size !== schedule.days.length ||
+        schedule.days.some(day => !Number.isInteger(day) || day < 0 || day > 6) ||
+        !isTime(schedule.start) || !isTime(schedule.end) || schedule.start === schedule.end)) {
+      throw new RequestError("Choose days and different start and end times for the menu schedule.", 422);
+    }
     if (values.items === undefined) return values;
     if (!Array.isArray(values.items)) throw new RequestError("Invalid menu items");
     return { ...values, items: values.items.map((item) => {

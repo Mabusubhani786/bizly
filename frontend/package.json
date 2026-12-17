@@ -17,6 +17,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",
     "@shadcn/react": "^0.3.1",
+    "@simplewebauthn/browser": "14.2.0",
     "@supabase/supabase-js": "2.110.8",
     "@tailwindcss/vite": "^4",
     "@tanstack/react-router": "^1.170.18",

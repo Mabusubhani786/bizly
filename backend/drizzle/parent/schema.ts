@@ -28,6 +28,9 @@ export const platformAdmins = pgTable("user", {
   failed_login_count: integer().default(0).notNull(),
   first_login_failure_at: timestamp({ withTimezone: true }),
   locked_until: timestamp({ withTimezone: true }),
+  passkey: jsonb().$type<{ id: string; publicKey: string; counter: number }>(),
+  passkey_challenge: jsonb().$type<{ challenge: string; mode: "register" | "authenticate"; expiresAt: number }>(),
+  passkey_bootstrap_digest: varchar({ length: 64 }),
 }, (t) => [
   check("platform_admins_role_check", sql`${t.role_code} = 'SUPER_ADMIN'`),
   check("platform_admins_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),
@@ -196,6 +199,7 @@ export const platformSessions = pgTable("platform_session", {
   ...auditFields(),
   refresh_token_hash: varchar({ length: 64 }).unique(),
   refresh_expires_at: timestamp({ withTimezone: true }),
+  mfa_verified_at: timestamp({ withTimezone: true }),
 }, (t) => [index("platform_sessions_expires_idx").on(t.expires_at)]).enableRLS();
 
 export const platformJobs = pgTable("platform_job", {

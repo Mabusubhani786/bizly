@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { currentOrganizationCode, currentVendorIdentity, getTradingDatabase } from "../../drizzle/index.ts";
 import { userAuthTokens, users } from "../../drizzle/schema.ts";
 import { databaseErrorCode, isUuid } from "@/helper/rest.controller.ts";
@@ -230,6 +230,7 @@ class JwtUserController {
         eq(userAuthTokens.refresh_token_hash, oldHash),
         eq(userAuthTokens.user_id, claims.sub),
         eq(userAuthTokens.is_revoked, false),
+        sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
       )).limit(1);
 
       if (!tokenRecord) {
@@ -277,11 +278,13 @@ class JwtUserController {
         refresh_token_hash: hashToken(refreshToken.token),
         refresh_expires_at: refreshToken.expiresAt,
         rotated_at: new Date(),
+        last_activity_at: sql`now()`,
         updated_by: claims.sub,
       }).where(and(
         eq(userAuthTokens.id, tokenRecord.id),
         eq(userAuthTokens.is_revoked, false),
         eq(userAuthTokens.refresh_token_hash, oldHash),
+        sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
       )).returning({ id: userAuthTokens.id });
 
       if (!rotated.length) {

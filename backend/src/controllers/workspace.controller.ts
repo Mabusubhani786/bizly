@@ -9,10 +9,11 @@ import {
 } from "../../drizzle/workflow-schema.ts";
 import { readVendorReceipt } from "../db/receipt-lookup.ts";
 import { cashReview } from "../db/sync-cash.ts";
+import { ReceiptIssue, recordConnectedStock } from "../db/sync-stock.ts";
 import { publishVendorSites } from "../db/vendor-profile.ts";
 import { buildPagination, formatSuccessResponse, pageCollection, parsePage } from "../helper/response-formatter.ts";
 import RestController, { isObject, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
-import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
+import { staffHas, staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
 export const workspaceDevices = new RestController(devices, { resource: "devices", searchable: ["name"], order: ["name"] });
 export const workspaceImports = new RestController(importBatches, { resource: "import_batches", searchable: ["filename"], order: ["-created_time"] });
@@ -58,6 +59,41 @@ const stockBalanceController = new RestController(stockBalances, {
 });
 export const workspaceStockBalances = stockBalanceController.getAll;
 
+export async function adjustWorkspaceStock(request: FastifyRequest, reply: FastifyReply) {
+  try {
+    const actor = tenantAccount(request);
+    if (!actor || (actor.role_code !== "VENDOR_OWNER" && !staffHas(actor, "inventory.adjust"))) {
+      throw new RequestError("Stock adjustment access required.", 403);
+    }
+    const body = request.body;
+    if (!isObject(body) || !isUuid(body.location) || !isUuid(body.product) || !isUuid(body.reference) ||
+        typeof body.reason !== "string" || !body.reason.trim() || body.reason.trim().length > 200 ||
+        typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || Math.abs(body.quantity) > 2147483647 ||
+        (body.kind !== "count" && body.kind !== "movement") ||
+        (body.kind === "count" ? body.quantity < 0 : body.quantity === 0)) {
+      throw new RequestError("Provide a valid count or stock movement, location, product, and reason.", 422);
+    }
+    const { location, product, reference, quantity, kind } = body;
+    const reason = body.reason.trim();
+    const data = await getTradingDatabase().transaction(async tx => {
+      const [site] = await tx.select().from(locations)
+        .where(and(eq(locations.uuid, location), eq(locations.is_active, true))).for("share");
+      if (!site || (actor.role_code === "VENDOR_STAFF" &&
+          !actor.locations.some(item => item.id === site.uuid || Number(item.id) === site.id))) {
+        throw new RequestError("Stock location not found.", 404);
+      }
+      const [record] = await tx.select({ uuid: products.uuid }).from(products)
+        .where(and(eq(products.uuid, product), eq(products.is_deleted, false), eq(products.track_inventory, true))).for("share");
+      if (!record) throw new RequestError("Tracked product not found.", 404);
+      return recordConnectedStock(tx, { location, product, actor: actor.uuid, reference, reason,
+        ...(kind === "count" ? { counted: quantity } : { delta: quantity }) });
+    });
+    return reply.send(formatSuccessResponse({ message: "Stock adjustment recorded.", data }));
+  } catch (error) {
+    return respondToError(reply, "stock adjustment", error instanceof ReceiptIssue ? new RequestError(error.message, 409) : error);
+  }
+}
+
 export async function resolveWorkspaceException(request: FastifyRequest, reply: FastifyReply) {
   try {
     const actor = tenantAccount(request);
@@ -93,7 +129,7 @@ export async function workspaceReceipt(request: FastifyRequest, reply: FastifyRe
     const { bill_code } = request.params as { bill_code?: string };
     const account = tenantAccount(request);
     const receipt = isUuid(bill_code) && account && await readVendorReceipt(getTradingDatabase(),
-      { role: account.role_code, locations: account.locations }, bill_code);
+      { id: account.uuid, role: account.role_code, locations: account.locations, revenueVisible: account.revenue_visible }, bill_code);
     if (!receipt) throw new RequestError("Receipt not found.", 404);
     return reply.send(formatSuccessResponse({ message: "Receipt fetched.", data: receipt }));
   } catch (error) {

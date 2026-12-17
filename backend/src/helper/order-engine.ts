@@ -8,6 +8,7 @@ import { sellableName, soldStockUnits } from "../db/product-units.ts";
 import { queueTradingNotice } from "../db/workflow-delivery.ts";
 import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
+import { staffHas } from "../router/tenant-access.ts";
 
 export class OrderError extends RequestError {
   constructor(message: string, readonly code: string, statusCode: number) {
@@ -19,7 +20,7 @@ type Transaction = Parameters<Parameters<ReturnType<typeof getTradingDatabase>["
 type Order = typeof orders.$inferSelect;
 type Product = typeof products.$inferSelect;
 type OrderContext = { orderId: string; actor: NamedRef };
-type StockReason = "order_confirmed" | "order_cancelled" | "return_restocked";
+type StockReason = "order_confirmed" | "order_cancelled" | "return_restocked" | "order_edited";
 
 async function lockOrder(tx: Transaction, orderId: string) {
   const [order] = await tx.select().from(orders).where(recordIdentity(orders, orderId)).for("update");
@@ -66,7 +67,7 @@ export async function settleOrderRefund(orderId: string, refundId: string, actor
   });
 }
 
-async function lockProducts(tx: Transaction, order: Order) {
+async function lockProducts(tx: Transaction, order: Pick<Order, "items">) {
   const references = order.items.map((item) => item.product_id);
   const ids = references.filter(isSequentialId);
   const uuids = references.filter(isUuid);
@@ -146,12 +147,97 @@ export function priceOrder(
   return totals;
 }
 
+export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, prepare }: OrderContext & {
+  expectedVersion: string;
+  prepare: (tx: Transaction, order: Order) => Promise<typeof orders.$inferInsert>;
+}) {
+  return getTradingDatabase().transaction(async tx => {
+    const order = await lockOrder(tx, orderId);
+    const [account] = await tx.select().from(users)
+      .where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active"))).for("share");
+    if (!account || (account.role_code !== "VENDOR_OWNER" &&
+        (account.role_code !== "VENDOR_STAFF" || !staffHas(account, "order.edit")))) {
+      throw new OrderError("Order edit access denied", "ORDER_FORBIDDEN", 403);
+    }
+    if (account.role_code === "VENDOR_STAFF" && !account.locations.some(site => String(site.id) === String(order.location.id))) {
+      throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
+    }
+    if (order.status !== "confirmed" || order.payment_status !== "unpaid" || order.payments.length ||
+        await tx.$count(receiptOrders, eq(receiptOrders.order_id, order.uuid))) {
+      throw new OrderError("Only unpaid connected orders can be edited", "INVALID_STATUS", 409);
+    }
+    if (order.updated_time.toISOString() !== expectedVersion) {
+      throw new OrderError("This order has changed. Reopen it before editing.", "ORDER_CHANGED", 409);
+    }
+    const changes = await prepare(tx, order);
+    const items = (changes.items ?? order.items).map(line => ({ ...line }));
+    const rules = changes.rules ?? order.rules;
+    const discount = changes.discount === undefined ? order.discount : changes.discount;
+    const totals = priceOrder({ items, rules }, discount, {
+      role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor,
+    });
+    const [site] = await tx.select({ uuid: locations.uuid }).from(locations)
+      .where(and(recordIdentity(locations, String(order.location.id)), eq(locations.is_active, true))).for("share");
+    if (!site) throw new OrderError("Choose an active order location", "INACTIVE_LOCATION", 409);
+    const locked = await lockProducts(tx, { items: [...order.items, ...items] });
+    const deltas = new Map<string, { product: Product; location?: string; delta: number }>();
+    const addDelta = (product: Product, inventory: NonNullable<Order["items"][number]["inventory"]>, qty: number) => {
+      const location = inventory.source === "location" ? site.uuid : undefined;
+      const key = product.uuid + ":" + inventory.source;
+      const delta = (deltas.get(key)?.delta ?? 0) + soldStockUnits(Math.abs(qty), inventory.units_per_sale) * Math.sign(qty);
+      if (!Number.isSafeInteger(delta)) throw new OrderError("Stock quantity exceeds the supported range", "STOCK_RANGE", 422);
+      deltas.set(key, { product, ...(location ? { location } : {}), delta });
+    };
+    for (const line of order.items) {
+      const product = locked.get(line.product_id);
+      if (product && line.inventory) addDelta(product, line.inventory, line.qty);
+    }
+    for (const line of items) {
+      const product = locked.get(line.product_id);
+      if (!product?.is_available || product.is_deleted) {
+        throw new OrderError("A product in this order is unavailable", "PRODUCT_UNAVAILABLE", 409);
+      }
+      const prior = order.items.find(item => item.id === line.id && locked.get(item.product_id)?.uuid === product.uuid);
+      if (prior) {
+        // Before tracking was enabled this line had no stock to reverse.
+        if (prior.inventory) line.inventory = prior.inventory;
+        else if (product.track_inventory && line.qty > prior.qty) {
+          throw new OrderError("Add a new line for additional units of this tracked product.", "STOCK_SNAPSHOT_MISSING", 409);
+        }
+      } else if (product.track_inventory) {
+        const locationStock = product.units_per_sale !== 1 || product.stock_unit !== "unit" ||
+          await tx.$count(stockBalances, eq(stockBalances.product_id, product.uuid)) > 0;
+        line.inventory = { source: locationStock ? "location" : "legacy", units_per_sale: product.units_per_sale };
+      }
+      if (line.inventory) addDelta(product, line.inventory, -line.qty);
+    }
+    for (const { product, location, delta } of deltas.values()) {
+      if (!delta) continue;
+      const [balance] = location ? await tx.select({ quantity: stockBalances.quantity }).from(stockBalances)
+        .where(and(eq(stockBalances.location_id, location), eq(stockBalances.product_id, product.uuid))).for("update") : [];
+      if (delta < 0 && (location ? balance?.quantity ?? 0 : product.stock) < -delta) {
+        throw new OrderError(`Not enough stock for "${product.name}"`, "INSUFFICIENT_STOCK", 409);
+      }
+      await applyMovement(tx, product, delta, order.uuid, actor, "order_edited", location);
+    }
+    const updated = await saveOrder(tx, order.id, actor, { ...changes, items, totals });
+    const snapshot = (value: Order) => ({ items: value.items, totals: value.totals, discount: value.discount,
+      order_type: value.order_type, menu: value.menu });
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: account.role_code }, action: "order.edited", entity: { type: "order", id: order.uuid },
+      before: snapshot(order), after: snapshot(updated), created_by: String(actor.id),
+    });
+    return updated;
+  });
+}
+
 export async function confirmOrder({
-  orderId, actor, idempotencyKey, discount,
-}: OrderContext & { idempotencyKey?: string; discount: OrderDiscount | null }) {
+  orderId, actor, idempotencyKey, discount: requestedDiscount,
+}: OrderContext & { idempotencyKey?: string; discount?: OrderDiscount | null }) {
   try {
     return await getTradingDatabase().transaction(async (tx) => {
       const order = await lockOrder(tx, orderId);
+      const discount = requestedDiscount === undefined ? order.discount : requestedDiscount;
       const [account] = await tx.select({ role: users.role_code, locations: users.locations,
         discountBps: users.discount_limit_bps, discountMax: users.discount_max_minor,
       }).from(users).where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active"))).for("share");
@@ -324,10 +410,16 @@ export function recordOrderPayment({ orderId, actor, method }: OrderContext & { 
 }
 
 export async function returnOrderItems({
-  orderId, actor, items, reasonNote,
-}: OrderContext & { items: { itemId: string; qty: number; restock: boolean }[]; reasonNote?: string }) {
+  orderId, actor, items, reasonNote, refundOverride,
+}: OrderContext & { items: { itemId: string; qty: number; restock: boolean }[]; reasonNote?: string; refundOverride?: number }) {
   return getTradingDatabase().transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
+    const [account] = await tx.select({ role: users.role_code }).from(users)
+      .where(and(eq(users.uuid, String(actor.id)), eq(users.status, "active"))).for("share");
+    if (!account) throw new OrderError("An active vendor account is required", "ORDER_FORBIDDEN", 403);
+    if (refundOverride !== undefined && account.role !== "VENDOR_OWNER") {
+      throw new OrderError("Only the Owner can adjust the refund", "REFUND_FORBIDDEN", 403);
+    }
     if (order.status !== "completed" && order.status !== "partially_returned") {
       throw new OrderError("This order cannot be returned", "INVALID_STATUS", 409);
     }
@@ -351,7 +443,11 @@ export async function returnOrderItems({
     const prorated = () => subtotal > 0
       ? Number((BigInt(paid) * BigInt(returnedValue()) + BigInt(subtotal) / 2n) / BigInt(subtotal)) : 0;
     let remainingRefund = Math.max(0, paid - order.returns.reduce((sum, entry) => sum + entry.refund_minor, 0));
-    const returned = [];
+    if (refundOverride !== undefined && (!Number.isSafeInteger(refundOverride) ||
+        refundOverride < 0 || refundOverride > remainingRefund || !reasonNote?.trim())) {
+      throw new OrderError("An adjusted refund needs a reason and must fit within the remaining payment", "REFUND_OVERRIDE", 422);
+    }
+    const returned: Order["returns"][number]["items"] = [];
     for (const item of items) {
       const line = order.items.find((entry) => entry.id === item.itemId);
       if (!line) throw new OrderError("A returned line does not belong to this order", "ITEM_MISMATCH", 422);
@@ -369,7 +465,20 @@ export async function returnOrderItems({
       returned.push({ item_id: line.id, name: line.name, qty: item.qty, restock: item.restock, refund_minor: refund });
     }
 
-    const amount = returned.reduce((sum, item) => sum + item.refund_minor, 0);
+    const proportionalAmount = returned.reduce((sum, item) => sum + item.refund_minor, 0);
+    const amount = refundOverride ?? proportionalAmount;
+    if (refundOverride !== undefined) {
+      const weight = (line: typeof returned[number]) => proportionalAmount ? line.refund_minor : line.qty;
+      const totalWeight = BigInt(returned.reduce((sum, line) => sum + weight(line), 0));
+      let cumulativeWeight = 0n;
+      let allocated = 0;
+      for (const line of returned) {
+        cumulativeWeight += BigInt(weight(line));
+        const cumulativeRefund = Number(BigInt(amount) * cumulativeWeight / totalWeight);
+        line.refund_minor = cumulativeRefund - allocated;
+        allocated = cumulativeRefund;
+      }
+    }
     const returnId = randomUUID();
     if (amount > 0) await queueTradingNotice(tx, "refund_due", returnId, { kind: "order", id: order.uuid });
     const saved = await saveOrder(tx, order.id, actor, {
@@ -381,12 +490,11 @@ export async function returnOrderItems({
       status: order.items.every((line) => line.returned_qty === line.qty) ? "fully_returned" : "partially_returned",
       refund_pending: order.refund_pending || amount > 0,
     });
-    const [account] = await tx.select({ role: users.role_code }).from(users).where(eq(users.uuid, String(actor.id)));
-    if (!account) throw new OrderError("An active vendor account is required", "ORDER_FORBIDDEN", 403);
     await tx.insert(auditEvents).values({
       actor: { ...actor, role: account.role }, action: "order.returned", entity: { type: "order", id: order.uuid },
       before: { status: order.status, refund_pending: order.refund_pending },
       after: { status: saved.status, return_id: returnId, refund_due_minor: amount,
+        ...(refundOverride !== undefined ? { proportional_refund_minor: proportionalAmount, override_reason: reasonNote } : {}),
         items: returned.map(({ item_id, qty, restock, refund_minor }) => ({ item_id, qty, restock, refund_minor })) },
       created_by: String(actor.id),
     });

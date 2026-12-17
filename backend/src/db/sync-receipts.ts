@@ -18,6 +18,7 @@ type User = typeof users.$inferSelect;
 type Assignment = typeof deviceUsers.$inferSelect;
 type Vendor = Parameters<Parameters<typeof withVendorDatabase>[3]>[1];
 type Binding = { deviceUuid: string; userUuid: string };
+export const retryableReceiptFailures = ["vendor_unavailable", "plan_expired", "user_unavailable", "location_unavailable", "device_unavailable", "device_clock"];
 type Envelope = {
   reference: string; sequence: number; version: number; kind: Kind; occurredAt: string; payload: Record<string, unknown>;
 };
@@ -236,7 +237,7 @@ export async function processVendorReceipt(parent: ParentDb, vendorUuid: string,
 }
 
 export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid: string, credentials: VendorConnection,
-  receiptUuid: string, ownerUuid: string) {
+  receiptUuid: string, ownerUuid: string, note = "Owner reviewed the restored workspace access.") {
   return parent.transaction(async parentTx => {
     const [target] = await parentTx.select({ id: vendors.id }).from(vendors).where(eq(vendors.uuid, vendorUuid)).for("share");
     if (!target) throw new DatabaseSetupError("Vendor database is unavailable.");
@@ -250,7 +251,7 @@ export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid:
       const { device, user, assignment } = await deviceAndUser(tx, candidate);
       const [receipt] = await tx.select().from(syncReceipts).where(eq(syncReceipts.uuid, receiptUuid)).for("update");
       if (receipt?.status === "applied") return { reference: receipt.reference, status: "applied" };
-      if (!receipt || receipt.status !== "needs_attention" || !["vendor_unavailable", "plan_expired"].includes(receipt.failure_reason ?? "") ||
+      if (!receipt || receipt.status !== "needs_attention" || !retryableReceiptFailures.includes(receipt.failure_reason ?? "") ||
           !device || !user || !assignment || receipt.sequence > device.last_resolved_sequence + 1 || receipt.version !== 1 ||
           receiptGate(vendor, device, user, assignment, receipt.occurred_at, new Date()) || receipt.occurred_at.getTime() > Date.now() + 300000) {
         throw new DatabaseSetupError("This upload still requires review or has an unresolved predecessor.");
@@ -258,9 +259,15 @@ export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid:
       await apply(tx, receipt, user);
       const now = new Date();
       await tx.update(syncReceipts).set({ status: "applied", applied_at: now, failure_reason: null }).where(eq(syncReceipts.id, receipt.id));
-      await tx.update(reconciliationExceptions).set({ resolved_at: now, resolved_by: ownerUuid, resolution: "applied_after_account_review" })
+      await tx.update(reconciliationExceptions).set({ resolved_at: now, resolved_by: ownerUuid, resolution: note })
         .where(and(eq(reconciliationExceptions.receipt_id, receipt.uuid), isNull(reconciliationExceptions.resolved_at),
-          inArray(reconciliationExceptions.kind, ["vendor_unavailable", "plan_expired"])));
+          inArray(reconciliationExceptions.kind, retryableReceiptFailures)));
+      await tx.insert(auditEvents).values({
+        actor: { id: ownerUuid, name: "Vendor Owner", role: "VENDOR_OWNER" },
+        action: "sync.review_applied", entity: { type: "sync_receipt", id: receipt.uuid },
+        before: { status: receipt.status, reason: receipt.failure_reason },
+        after: { status: "applied", note }, created_by: ownerUuid,
+      });
       if (device.last_resolved_sequence < receipt.sequence) {
         await tx.update(devices).set({ last_resolved_sequence: receipt.sequence }).where(eq(devices.id, device.id));
       }

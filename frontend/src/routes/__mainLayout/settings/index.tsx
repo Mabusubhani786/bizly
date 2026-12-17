@@ -197,13 +197,22 @@ function Settings() {
                 ) : uploads?.receipts.length ? (
                   <ul className="divide-y">
                     {uploads.receipts.map(upload => (
-                      <li key={upload.uuid} className="flex items-center justify-between gap-3 py-2">
-                        <span className="min-w-0 wrap-break-word">{upload.reference} · {upload.kind}</span>
-                        <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
-                          await retryVendorUpload(upload.uuid)
+                      <li key={upload.uuid} className="py-2">
+                        <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+                          event.preventDefault()
+                          const note = String(new FormData(event.currentTarget).get("note") ?? "").trim()
+                          void run(async () => {
+                          await retryVendorUpload(upload.uuid, note)
                           setUploads(await getHeldVendorUploads(uploads.pagination.current_page))
                           toast.add({ title: "Upload reviewed and applied.", type: "success" })
-                        })}>Retry upload</Button>
+                          })
+                        }}>
+                          <Field className="min-w-0 flex-1">
+                            <FieldLabel htmlFor={"review-" + upload.uuid}>{upload.reference} · {upload.kind}</FieldLabel>
+                            <Input id={"review-" + upload.uuid} name="note" placeholder="Review reason" required maxLength={500} />
+                          </Field>
+                          <Button variant="outline" disabled={busy} type="submit">Retry upload</Button>
+                        </form>
                       </li>
                     ))}
                   </ul>

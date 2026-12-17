@@ -15,7 +15,7 @@ type Reference = { id: string | number; uuid: string; name: string; variant_name
 function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow }) {
   const [records, setRecords] = useState<Reference[] | null>(null)
   const [failed, setFailed] = useState(false)
-  const saved = Array.isArray(row?.[field.key]) ? row[field.key] as { id?: string | number; product_id?: string | number }[] : []
+  const saved = Array.isArray(row?.[field.key]) ? row[field.key] as { id?: string | number; product_id?: string | number; price_minor?: number | null }[] : []
   useEffect(() => {
     const abort = new AbortController()
     void workspaceApi.all<Reference>(field.source!, abort.signal).then(
@@ -32,12 +32,15 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
           <input type="hidden" name={field.key + "_loaded"} value="1" />
           {records.length ? <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
             {records.map(record => {
-              const existing = saved.some(item => [record.uuid, String(record.id)].includes(String(item.id ?? item.product_id)))
+              const existing = saved.find(item => [record.uuid, String(record.id)].includes(String(item.id ?? item.product_id)))
               const name = productLabel(record)
               return <Field orientation="horizontal" key={record.uuid}>
                 <Checkbox id={field.key + record.uuid} name={field.key} value={JSON.stringify({ id: record.uuid, name })}
-                  defaultChecked={existing} />
+                  defaultChecked={!!existing} />
                 <FieldLabel htmlFor={field.key + record.uuid}>{name}</FieldLabel>
+                {field.key === "items" && <Input type="number" min={0} step={1} name={"menu-price-" + record.uuid}
+                  aria-label={`Menu price for ${name} in minor units`} className="w-28"
+                  defaultValue={existing?.price_minor ?? ""} placeholder="Base price" />}
               </Field>
             })}
           </div> : <p className="text-sm text-muted-foreground">No records available.</p>}
@@ -50,6 +53,25 @@ function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
   const initial = row?.[field.key] ?? field.initial
   const value = typeof initial === "string" || typeof initial === "number" ? String(initial) : ""
   if (field.type === "references") return <ReferenceField field={field} row={row} />
+  if (field.type === "menu-schedule") {
+    const schedule = initial as { days: number[]; start: string; end: string } | undefined
+    return <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">{field.label}</legend>
+      <p className="text-sm text-muted-foreground">Times use the workspace timezone. Leave the schedule empty for all hours.</p>
+      <div className="flex flex-wrap gap-3">
+        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, index) => <Field key={day} orientation="horizontal">
+          <Checkbox id={id + day} name="schedule_day" value={String(index)} defaultChecked={schedule?.days.includes(index)} />
+          <FieldLabel htmlFor={id + day}>{day}</FieldLabel>
+        </Field>)}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Field><FieldLabel htmlFor={id + "-start"}>Starts at</FieldLabel>
+          <Input id={id + "-start"} name="schedule_start" type="time" defaultValue={schedule?.start} /></Field>
+        <Field><FieldLabel htmlFor={id + "-end"}>Ends at</FieldLabel>
+          <Input id={id + "-end"} name="schedule_end" type="time" defaultValue={schedule?.end} /></Field>
+      </div>
+    </fieldset>
+  }
   if (field.type === "checkbox") return <Field orientation="horizontal">
     <Switch size="sm" id={id} name={field.key} defaultChecked={initial === true} />
     <FieldLabel htmlFor={id}>{field.label}</FieldLabel>

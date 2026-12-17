@@ -134,6 +134,20 @@
       "when": 1797341906775,
       "tag": "0018_sellable_product_sizes",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797501062445,
+      "tag": "0019_menu_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797502167610,
+      "tag": "0020_vendor_session_activity",
+      "breakpoints": true
     }
   ]
 }

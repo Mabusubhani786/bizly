@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { auditEvents, business, categories, notifications, pricingRules, products, orders, users } from "../../drizzle/schema.ts";
+import { auditEvents, business, categories, notifications, pricingRules, products, orders, userAuthTokens, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -177,6 +177,13 @@ try {
     assert.equal(refreshClaims?.organization_code, vendor.organization_code);
     assert.equal(refreshClaims?.user_data, undefined);
     assert.equal(refreshClaims?.vendor_name, undefined);
+    await withVendorDatabase(db, vendor.uuid, credentials, trading => trading.update(userAuthTokens)
+      .set({ last_activity_at: new Date(Date.now() - 31 * 60_000) })
+      .where(eq(userAuthTokens.refresh_token_hash, hashToken(usernameTokens.refresh_token))));
+    assert.equal((await api.inject({ url: "/api/v1/business", headers: bearerHeaders(usernameTokens.access_token) })).statusCode, 401);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/refresh",
+      payload: { refresh_token: usernameTokens.refresh_token },
+    })).statusCode, 401);
     assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/sign-in", payload: {
       customer_code: vendor.organization_code, organization_code: bravo.organization_code,

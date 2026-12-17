@@ -114,6 +114,7 @@ export const userAuthTokens = pgTable("user_auth_token", {
   device_info: varchar({ length: 500 }),
   ip_address: varchar({ length: 45 }),
   ...auditFields(),
+  last_activity_at: timestamp({ withTimezone: true }),
 }, (t) => [
   index("user_auth_tokens_user_revoked_idx").on(t.user_id, t.is_revoked),
   index("user_auth_tokens_expiration_idx").on(t.refresh_expires_at),
@@ -209,6 +210,7 @@ export const menus = pgTable("menu", {
   items: jsonb().$type<{ product_id: string | number; name: string; price_minor: number | null; display_order: number }[]>().default([]).notNull(),
   is_deleted: boolean().default(false).notNull(),
   ...auditFields(),
+  schedule: jsonb().$type<{ days: number[]; start: string; end: string }>(),
 }, (t) => [
   uniqueIndex("menus_live_name_key").on(t.name).where(sql`not ${t.is_deleted}`),
 ]).enableRLS();

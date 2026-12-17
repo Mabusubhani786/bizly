@@ -235,8 +235,23 @@ export const readPlatformAccount = async (signal?: AbortSignal) => {
   }
 }
 
-export const signInPlatform = async (identifier: string, password: string) => {
-  const tokens = await postAuth<Pick<Tokens, "access_token" | "refresh_token" | "logged_in_at">>("/platform/auth/sign-in", credentials(identifier, password))
+export const signInPlatform = async (identifier: string, password: string, setupCode?: string) => {
+  type PlatformTokens = Pick<Tokens, "access_token" | "refresh_token" | "logged_in_at">
+  type PasskeyRequest = import("@simplewebauthn/browser").PublicKeyCredentialRequestOptionsJSON
+  type PasskeyCreation = import("@simplewebauthn/browser").PublicKeyCredentialCreationOptionsJSON
+  const input = { ...credentials(identifier, password), ...(setupCode ? { passkey_setup_code: setupCode } : {}) }
+  const path = "/platform/auth/sign-in"
+  const response = await postAuth<PlatformTokens |
+    { passkey_mode: "authenticate"; passkey_options: PasskeyRequest } |
+    { passkey_mode: "register"; passkey_options: PasskeyCreation }>(path, input)
+  let tokens: PlatformTokens
+  if ("passkey_mode" in response) {
+    const passkey = await import("@simplewebauthn/browser")
+    const passkey_response = response.passkey_mode === "register"
+      ? await passkey.startRegistration({ optionsJSON: response.passkey_options })
+      : await passkey.startAuthentication({ optionsJSON: response.passkey_options })
+    tokens = await postAuth<PlatformTokens>(path, { ...input, passkey_response })
+  } else tokens = response
   const session = buildPlatformSession(tokens.access_token, tokens.logged_in_at, tokens.refresh_token)
   if (!session) throw new ApiError(502, "We could not start your session. Please try again.")
   savePlatformSession(session)
@@ -289,12 +304,13 @@ export const registerCashDevice = (name: string, location_uuid: string) =>
   request<{ uuid: string }>("/devices", { method: "POST", body: JSON.stringify({ name, location_uuid }) })
 export const getDeviceSnapshot = (id: string) => request<{
   uuid: string; version: number; payload: Record<string, unknown>; location_id: string; offline_until: string;
+  stock_watermark?: number; held_stock_sequences?: number[];
 }>(`/devices/${encodeURIComponent(id)}/snapshot`)
 export const acknowledgeDeviceSnapshot = (id: string, snapshot_uuid: string) =>
   request<{ ready: boolean }>(`/devices/${encodeURIComponent(id)}/snapshot/acknowledge`, {
     method: "POST", body: JSON.stringify({ snapshot_uuid }),
   })
-export const getDeviceGrant = (device_uuid: string) => request<{ vendor_uuid: string; device_grant: string }>("/vendor/device-grants", {
+export const getDeviceGrant = (device_uuid: string) => request<{ vendor_uuid: string; device_grant: string; lifecycle_grant: string }>("/vendor/device-grants", {
   method: "POST", body: JSON.stringify({ device_uuid }),
 })
 export const uploadDeviceReceipt = (grant: string, event: {
@@ -402,8 +418,13 @@ export type VendorReceipt = {
 
 export const getVendorReceipt = (code: string) => request<VendorReceipt>("/receipts/" + encodeURIComponent(code))
 
-export const retryVendorUpload = (id: string) =>
-  request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`, { method: "POST" })
+export const retryVendorUpload = (id: string, note: string) =>
+  request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`,
+    { method: "POST", body: JSON.stringify({ note }) })
+
+export const deviceReceiptStatus = (grant: string, reference: string) =>
+  request<{ status: "received" | "needs_attention" | "applied"; failure_reason: string | null }>(
+    `/device/receipts/${encodeURIComponent(reference)}`, { headers: { "X-Device-Grant": grant } }, false)
 
 let pendingRefresh: { token: string; promise: Promise<boolean> } | undefined
 let pendingLogout: Promise<void> | undefined

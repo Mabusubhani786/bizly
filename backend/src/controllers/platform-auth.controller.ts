@@ -1,7 +1,9 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
+  type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { organizationDatabases } from "../../drizzle/index.ts";
-import { platformAdmins, platformSessions } from "../../drizzle/parent/schema.ts";
+import { platformAdmins, platformAuditEvents, platformSessions } from "../../drizzle/parent/schema.ts";
 import { databaseErrorCode } from "../db/database-address.ts";
 import { bearerToken } from "../helper/auth.guard.ts";
 import { accessTokenExpiresIn, generateAccessToken, generateRefreshToken, verifyJwt } from "../helper/jwtTokenGenerater.ts";
@@ -15,6 +17,8 @@ const audience = "bizly-platform";
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const sessionIdleBoundary = sql`now() - interval '30 minutes'`;
+const MFA_CHALLENGE_MS = 120_000;
+const requirePlatformMfa = () => !!process.env.PLATFORM_WEBAUTHN_ORIGIN;
 const identity = {
   id: platformAdmins.id,
   uuid: platformAdmins.uuid,
@@ -65,32 +69,103 @@ export async function platformSignIn(request: FastifyRequest, reply: FastifyRepl
       const [admin] = await tx.select({ user: identity, password: platformAdmins.password,
         failed: platformAdmins.failed_login_count, firstFailure: platformAdmins.first_login_failure_at,
         lockedUntil: platformAdmins.locked_until,
+        passkey: platformAdmins.passkey, pending: platformAdmins.passkey_challenge,
+        bootstrapDigest: platformAdmins.passkey_bootstrap_digest,
       }).from(platformAdmins).where(matchingAdmin).limit(1).for("update");
       const now = new Date();
       if (!admin || (admin.lockedUntil && admin.lockedUntil > now)) return;
       const match = eq(platformAdmins.uuid, admin.user.uuid);
-      if (!await verifyPassword(password, admin.password)) {
+      async function failure() {
+        if (!admin) return;
         const inWindow = !admin.lockedUntil && admin.firstFailure &&
           now.getTime() - admin.firstFailure.getTime() < LOGIN_WINDOW_MS;
         const failures = inWindow ? admin.failed + 1 : 1;
         const lockedUntil = failures >= LOGIN_FAILURE_LIMIT ? new Date(now.getTime() + LOGIN_WINDOW_MS) : null;
         await tx.update(platformAdmins).set({ failed_login_count: failures,
-          first_login_failure_at: inWindow ? admin.firstFailure : now, locked_until: lockedUntil }).where(match);
+          first_login_failure_at: inWindow ? admin.firstFailure : now, locked_until: lockedUntil,
+          passkey_challenge: null }).where(match);
         if (lockedUntil) request.log.warn({ adminId: admin.user.uuid }, "Platform sign-in temporarily locked");
-        return;
+      }
+      if (!await verifyPassword(password, admin.password)) return failure();
+      let mfaVerified = false;
+      if (requirePlatformMfa() || admin.passkey) {
+        const configuredOrigin = process.env.PLATFORM_WEBAUTHN_ORIGIN;
+        if (!configuredOrigin) throw new Error("Platform passkey origin is required");
+        const origin = new URL(configuredOrigin);
+        if (configuredOrigin !== origin.origin ||
+            (origin.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(origin.hostname))) {
+          throw new Error("Invalid platform passkey origin");
+        }
+        const rpID = origin.hostname;
+        const bootstrapHash = process.env.PLATFORM_PASSKEY_BOOTSTRAP_HASH;
+        const bootstrapDigest = bootstrapHash ? hashToken(bootstrapHash) : null;
+        const bootstrap = typeof body.passkey_setup_code === "string" && body.passkey_setup_code.length >= 32 &&
+          Buffer.byteLength(body.passkey_setup_code) <= 72 &&
+          !!bootstrapHash && bootstrapDigest !== admin.bootstrapDigest &&
+          admin.user.email === process.env.PLATFORM_PASSKEY_BOOTSTRAP_EMAIL &&
+          await verifyPassword(body.passkey_setup_code, bootstrapHash);
+        const mode = bootstrap ? "register" : "authenticate";
+        if ((body.passkey_setup_code && !bootstrap) || (!admin.passkey && !bootstrap)) {
+          await failure();
+          return;
+        }
+        if (!body.passkey_response) {
+          const options = mode === "register" ? await generateRegistrationOptions({
+            rpName: "Bizly Platform", rpID, userName: admin.user.email, userID: new TextEncoder().encode(admin.user.uuid),
+            timeout: MFA_CHALLENGE_MS, attestationType: "none", authenticatorSelection: { userVerification: "required" },
+          }) : await generateAuthenticationOptions({
+            rpID, timeout: MFA_CHALLENGE_MS, userVerification: "required",
+            allowCredentials: [{ id: admin.passkey!.id }],
+          });
+          await tx.update(platformAdmins).set({ passkey_challenge: { mode, challenge: options.challenge,
+            expiresAt: now.getTime() + MFA_CHALLENGE_MS } }).where(match);
+          return { passkey_mode: mode, passkey_options: options };
+        }
+        const pending = admin.pending;
+        if (!pending || pending.mode !== mode || pending.expiresAt <= now.getTime() || !isObject(body.passkey_response)) return failure();
+        const verificationOptions = { expectedChallenge: pending.challenge, expectedOrigin: origin.origin,
+          expectedRPID: rpID, requireUserVerification: true };
+        if (mode === "register") {
+          const verified = await verifyRegistrationResponse({ ...verificationOptions,
+            response: body.passkey_response as unknown as RegistrationResponseJSON }).catch(() => undefined);
+          if (!verified?.verified || !verified.registrationInfo) return failure();
+          const { credential } = verified.registrationInfo;
+          await tx.update(platformAdmins).set({
+            passkey_challenge: null, passkey_bootstrap_digest: bootstrapDigest,
+            passkey: { id: credential.id, publicKey: Buffer.from(credential.publicKey).toString("base64url"), counter: credential.counter },
+          }).where(match);
+          await tx.update(platformSessions).set({ revoked_at: now, updated_by: admin.user.uuid })
+            .where(and(eq(platformSessions.admin_uuid, admin.user.uuid), isNull(platformSessions.revoked_at)));
+          await tx.insert(platformAuditEvents).values({
+            actor_uuid: admin.user.uuid, action: admin.passkey ? "platform.passkey.recovered" : "platform.passkey.enrolled",
+            detail: {}, created_by: admin.user.uuid,
+          });
+          request.log.info({ adminId: admin.user.uuid, replaced: !!admin.passkey }, "Platform passkey enrolled");
+        } else {
+          const passkey = admin.passkey!;
+          const verified = await verifyAuthenticationResponse({ ...verificationOptions,
+            response: body.passkey_response as unknown as AuthenticationResponseJSON,
+            credential: { ...passkey, publicKey: Buffer.from(passkey.publicKey, "base64url") },
+          }).catch(() => undefined);
+          if (!verified?.verified) return failure();
+          await tx.update(platformAdmins).set({ passkey_challenge: null,
+            passkey: { ...passkey, counter: verified.authenticationInfo.newCounter } }).where(match);
+        }
+        mfaVerified = true;
       }
       if (admin.failed || admin.lockedUntil) {
         await tx.update(platformAdmins).set({
           failed_login_count: 0, first_login_failure_at: null, locked_until: null,
         }).where(match);
       }
-      const { access, refresh, body } = platformTokens(admin.user);
+      const { access, refresh, body: sessionBody } = platformTokens(admin.user);
       await tx.insert(platformSessions).values({
         admin_uuid: admin.user.uuid, token_hash: hashToken(access.token), expires_at: access.expiresAt, created_by: admin.user.uuid,
         created_time: access.issuedAt,
         refresh_token_hash: hashToken(refresh.token), refresh_expires_at: refresh.expiresAt,
+        mfa_verified_at: mfaVerified ? now : null,
       });
-      return body;
+      return sessionBody;
     });
     if (!tokens) return reply.code(401).send(formatFailResponse({ message: "Invalid credentials" }));
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Token generated successfully", data: tokens }));
@@ -114,7 +189,8 @@ export async function platformRefresh(request: FastifyRequest, reply: FastifyRep
         .from(platformSessions).innerJoin(platformAdmins, eq(platformAdmins.uuid, platformSessions.admin_uuid))
         .where(and(eq(platformSessions.admin_uuid, claims.sub), eq(platformSessions.refresh_token_hash, hashToken(token)),
           isNull(platformSessions.revoked_at), gt(platformSessions.refresh_expires_at, sql`now()`),
-          gt(platformSessions.updated_time, sessionIdleBoundary)))
+          gt(platformSessions.updated_time, sessionIdleBoundary),
+          requirePlatformMfa() ? isNotNull(platformSessions.mfa_verified_at) : undefined))
         .for("update", { of: platformSessions });
       if (!session) return undefined;
       const { access, refresh, body } = platformTokens(session.user, session.loggedInAt);
@@ -142,7 +218,8 @@ export async function requirePlatformAdmin(request: FastifyRequest, reply: Fasti
     const [session] = await parent.update(platformSessions).set({ updated_time: sql`now()` })
       .where(and(eq(platformSessions.admin_uuid, claims.sub), eq(platformSessions.token_hash, hashToken(token)),
         isNull(platformSessions.revoked_at), gt(platformSessions.expires_at, sql`now()`),
-        gt(platformSessions.updated_time, sessionIdleBoundary))).returning({ id: platformSessions.id });
+        gt(platformSessions.updated_time, sessionIdleBoundary),
+        requirePlatformMfa() ? isNotNull(platformSessions.mfa_verified_at) : undefined)).returning({ id: platformSessions.id });
     if (!session) return unauthorized();
     const authenticated = request as PlatformRequest;
     authenticated.platformActor = claims.sub;

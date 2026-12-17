@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import RestController, { isObject, isRecordReference, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { cancelOrder, completeOrder, confirmOrder, priceOrder, recordOrderPayment, returnOrderItems, settleOrderRefund } from "@/helper/order-engine.ts";
+import { cancelOrder, completeOrder, confirmOrder, priceOrder, recordOrderPayment, returnOrderItems, reviseConfirmedOrder, settleOrderRefund } from "@/helper/order-engine.ts";
 import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
-import { business, orders, pricingRules, products, type NamedRef, type OrderDiscount } from "../../drizzle/schema.ts";
+import { business, menus, orders, pricingRules, products, type NamedRef, type OrderDiscount } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { sellableName } from "../db/product-units.ts";
-import { staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
+import { menuAvailableAt } from "../db/menu-catalog.ts";
+import { staffHas, staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
   const claims = (request as AuthedRequest).auth;
@@ -33,6 +34,13 @@ function readDiscount(input: unknown): OrderDiscount | null {
     throw new RequestError("Invalid discount");
   }
   return { type: input.type, value: input.value };
+}
+
+function checkQuotedTotals(quote: unknown, totals: ReturnType<typeof priceOrder>) {
+  if (quote === undefined) return;
+  if (!isObject(quote) || Object.entries(totals).some(([key, value]) => quote[key] !== value)) {
+    throw new RequestError("Order totals have changed. Review the latest totals and try again.", 409);
+  }
 }
 
 type OrderRequest = FastifyRequest<{ Params: { id: string } }>;
@@ -68,7 +76,7 @@ class OrderController extends RestController<typeof orders> {
       searchable: ["order_number", "bill_code", "customer_name", "customer_phone"],
       order: ["-confirmed_at", "-created_time"],
       writable: ["order_type", "location", "menu", "table_ref", "note", "customer_name", "customer_phone",
-        "currency_code", "currency_exponent", "items", "rules"],
+        "currency_code", "currency_exponent", "items", "rules", "discount"],
       writeFilter: eq(orders.status, "draft"),
       filter: staffOrderLocation,
       async preSave(values, operation, { request, tx, existing }) {
@@ -113,21 +121,36 @@ class OrderController extends RestController<typeof orders> {
           ["percent", "fixed"].includes(rule.value_type) && Number.isSafeInteger(rule.value) &&
           rule.value >= 0 && (rule.value_type !== "percent" || rule.value <= 10000)
         ))) throw new RequestError("Invalid order rules");
-        if (account?.role_code === "VENDOR_STAFF") {
-          if (values.rules !== undefined) throw new RequestError("Only a Vendor Owner can supply custom order rules.", 403);
-          if (values.items?.length) {
-            const references = values.items.map(item => item.product_id);
+        const menuRef = values.menu === undefined ? existing?.menu : values.menu;
+        if (operation !== "delete" && (values.items || values.menu !== undefined)) {
+          const [menu] = menuRef ? await tx.select().from(menus).where(and(
+            recordIdentity(menus, String(menuRef.id)), eq(menus.is_active, true), eq(menus.is_deleted, false),
+          )).for("share") : [];
+          if (menuRef) {
+            const [profile] = await tx.select({ timezone: business.timezone }).from(business).where(eq(business.business_key, "business"));
+            if (!menu || !profile || !menuAvailableAt(menu.schedule, profile.timezone)) {
+              throw new RequestError("The selected menu is unavailable at this time.", 409);
+            }
+            values.menu = { id: menu.uuid, name: menu.name };
+          }
+          const items = values.items ?? existing?.items;
+          const priceItems = menu || values.menu === null || account?.role_code === "VENDOR_STAFF";
+          if (items?.length && priceItems) {
+            const references = items.map(item => item.product_id);
             const records = await tx.select().from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true), or(
               inArray(products.id, references.filter((id): id is number => typeof id === "number")),
               inArray(products.uuid, references.filter(isUuid)),
             )));
-            for (const item of values.items) {
+            values.items = items.map(item => {
               const product = records.find(row => row.id === item.product_id || row.uuid === item.product_id);
               if (!product) throw new RequestError("A product in this order is unavailable.", 409);
-              item.name = sellableName(product);
-              item.unit_price_minor = product.price_minor;
-            }
+              const offer = menu?.items.find(line => line.product_id === product.uuid || line.product_id === product.id);
+              return { ...item, name: sellableName(product), unit_price_minor: offer?.price_minor ?? product.price_minor };
+            });
           }
+        }
+        if (account?.role_code === "VENDOR_STAFF") {
+          if (values.rules !== undefined) throw new RequestError("Only a Vendor Owner can supply custom order rules.", 403);
           if (operation === "create" || values.currency_code !== undefined || values.currency_exponent !== undefined) {
             const [profile] = await tx.select({ currency_code: business.currency_code, currency_exponent: business.currency_exponent })
               .from(business).where(eq(business.business_key, "business"));
@@ -147,10 +170,31 @@ class OrderController extends RestController<typeof orders> {
             value: rule.value, is_inclusive: rule.is_inclusive, is_taxable: rule.is_taxable, amount_minor: 0,
           }));
         }
+        if (values.discount !== undefined) {
+          const discount = readDiscount(values.discount);
+          values.discount = discount ? { ...discount, rule_id: null, limit_bps: null } : null;
+        }
+        if (operation !== "delete" && account && isObject(request.body)) {
+          const discount = values.discount === undefined ? existing?.discount ?? null : values.discount;
+          if (discount || request.body.expected_totals !== undefined) {
+            checkQuotedTotals(request.body.expected_totals,
+              priceOrder({ items: values.items ?? existing?.items ?? [], rules: values.rules ?? existing?.rules ?? [] }, discount,
+                { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor }));
+          }
+        }
         return values;
       },
     });
   }
+
+  readonly availableMenus = (_request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const db = getTradingDatabase();
+    const [profile] = await db.select({ timezone: business.timezone }).from(business).where(eq(business.business_key, "business"));
+    const rows = await db.select({ uuid: menus.uuid, name: menus.name, items: menus.items, schedule: menus.schedule })
+      .from(menus).where(and(eq(menus.is_active, true), eq(menus.is_deleted, false))).orderBy(menus.name);
+    const data = profile ? rows.filter(row => menuAvailableAt(row.schedule, profile.timezone)) : [];
+    return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Eligible menus loaded.", data }));
+  });
 
   readonly preview = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
     const account = tenantAccount(request);
@@ -165,13 +209,36 @@ class OrderController extends RestController<typeof orders> {
     const discount = readDiscount(body.discount);
     const data = await getTradingDatabase().transaction(async tx => {
       const [existing] = draftId ? await tx.select().from(orders).where(and(eq(orders.uuid, draftId),
-        eq(orders.status, "draft"), staffOrderLocation(request))) : [];
+        staffOrderLocation(request))) : [];
       if (draftId && !existing) throw new RequestError("Draft order not found", 404);
+      if (existing && existing.status !== "draft" && (existing.status !== "confirmed" || existing.payment_status !== "unpaid" ||
+          (account.role_code !== "VENDOR_OWNER" && !staffHas(account, "order.edit")))) {
+        throw new RequestError("Order is unavailable for editing.", 409);
+      }
       const draft = await this.prepareValues(values, existing ? "update" : "create", { request, tx, ...(existing ? { existing } : {}) });
       return priceOrder({ items: draft.items ?? existing?.items ?? [], rules: draft.rules ?? existing?.rules ?? [] }, discount,
         { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor });
     });
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Order totals calculated.", data }));
+  });
+
+  readonly revise = (request: OrderRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const body = request.body;
+    if (!isObject(body) || typeof body.expected_version !== "string") throw new RequestError("An order version is required");
+    const input = this.parseValues(body);
+    const data = await reviseConfirmedOrder({
+      orderId: request.params.id, actor: actorFrom(request), expectedVersion: body.expected_version,
+      prepare: async (tx, existing) => {
+        if ((input.location && String(input.location.id) !== String(existing.location.id)) ||
+            (input.currency_code !== undefined && input.currency_code !== existing.currency_code) ||
+            (input.currency_exponent !== undefined && input.currency_exponent !== existing.currency_exponent)) {
+          throw new RequestError("A confirmed order keeps its location and currency.", 409);
+        }
+        return this.prepareValues({ ...input, location: existing.location, currency_code: existing.currency_code,
+          currency_exponent: existing.currency_exponent }, "update", { request, tx, existing });
+      },
+    });
+    return reply.send(formatSuccessResponse({ message: "Order updated.", data }));
   });
 
   readonly confirm = orderAction("Order confirmed", (orderId, actor, body) => {
@@ -182,7 +249,7 @@ class OrderController extends RestController<typeof orders> {
     return confirmOrder({
       orderId, actor,
       ...(typeof key === "string" ? { idempotencyKey: key.trim() } : {}),
-      discount: readDiscount(body.discount),
+      ...(Object.hasOwn(body, "discount") ? { discount: readDiscount(body.discount) } : {}),
     });
   }, { locationCheckedInTransaction: true });
 
@@ -220,9 +287,14 @@ class OrderController extends RestController<typeof orders> {
           (item.restock !== undefined && typeof item.restock !== "boolean")) throw new RequestError("Invalid return item", 422);
       return { itemId: item.item_id, qty: item.qty, restock: item.restock ?? false };
     });
+    if (body.refund_minor !== undefined && (typeof body.refund_minor !== "number" || !Number.isSafeInteger(body.refund_minor))) {
+      throw new RequestError("Invalid adjusted refund", 422);
+    }
+    if (typeof body.reason_note === "string" && body.reason_note.length > 500) throw new RequestError("Return reason is too long", 422);
     return returnOrderItems({
       orderId, actor, items,
-      ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note } : {}),
+      ...(typeof body.reason_note === "string" ? { reasonNote: body.reason_note.trim() } : {}),
+      ...(typeof body.refund_minor === "number" ? { refundOverride: body.refund_minor } : {}),
     });
   });
 }

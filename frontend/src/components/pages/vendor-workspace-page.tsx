@@ -147,7 +147,9 @@ function RecordDetails({ columns, row, identityKey, pricing, currency }: {
   </div>
 }
 
-type RecordPanel = { mode: "create" } | { mode: "view" | "edit" | "delete" | "deactivate" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
+type RecordPanel = { mode: "create" } |
+  { mode: "adjust"; row: RecordRow; reference: string } |
+  { mode: "view" | "edit" | "delete" | "deactivate" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
 type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 type WorkspaceFilters = {
@@ -354,6 +356,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       : panel?.mode === "deactivate" ? "Deactivate menu"
       : panel?.mode === "payment" ? "Record payment" : panel?.mode === "cancel" ? "Cancel order"
         : panel?.mode === "return" ? "Return items" : panel?.mode === "resolve" ? "Resolve exception"
+          : panel?.mode === "adjust" ? "Adjust stock"
           : recordLabel(config.singular) + " details"
   const identityColumn = panel?.mode === "view"
     ? config.columns.find(column => (column.key === "name" || column.key === "order_number") &&
@@ -377,7 +380,8 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const canReturn = owner || account.permissions?.some(grant => ["order.return", "tenant.order.return"].includes(grant))
   const canDelete = canEdit && config.deletable
   const editLabel = panel?.mode === "view" && (canEdit ? "Edit"
-    : orderPage && canEditOrder && panel.row.status === "draft" ? "Edit draft" : undefined)
+    : orderPage && canEditOrder && panel.row.status === "draft" ? "Edit draft"
+    : orderPage && canEditOrder && panel.row.status === "confirmed" && panel.row.payment_status === "unpaid" ? "Edit order" : undefined)
 
   const columns: WorkspaceColumn<RecordRow>[] = config.columns.map(column => ({
     key: column.key,
@@ -493,7 +497,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         <h2 className="mt-2 text-xl font-semibold tracking-tight">Import history</h2>
       </>}
       {workspace.id === "cash" && <>
-        <CashDeviceWorkflow key={account.uuid} refresh={setRevision} />
+        <CashDeviceWorkflow key={account.uuid} refresh={setRevision} account={account} />
         <h2 className="text-xl font-semibold tracking-tight">Session history</h2>
       </>}
       {!searchInTabs && search}
@@ -605,7 +609,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         variant={panel.mode === "delete" || panel.mode === "deactivate" ? "destructive" : "default"}>
         {busy && <Spinner aria-hidden data-icon="inline-start" />}
         {{ create: orderPage ? "Save draft" : "Create", edit: orderPage ? "Save changes" : "Update", delete: "Delete", payment: "Record payment",
-          deactivate: "Deactivate", cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed" }[panel.mode]}
+          deactivate: "Deactivate", cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed", adjust: "Record adjustment" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
@@ -615,6 +619,23 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
           </form>
+            : panel.mode === "adjust" ? <form id="vendor-record-form" className="space-y-4" onSubmit={event => {
+              event.preventDefault()
+              const fields = new FormData(event.currentTarget)
+              run(async () => {
+                await workspaceApi.action("/stock_balances/adjust", "POST", {
+                  location: panel.row.location_id, product: panel.row.product_id, reference: panel.reference,
+                  kind: fields.get("kind"), quantity: Number(fields.get("quantity")), reason: fields.get("reason"),
+                })
+              }, "Stock adjustment recorded.")
+            }}>
+              <WorkspaceRadioField name="kind" label="Adjustment type" defaultValue="count"
+                options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Increase or decrease" }]} />
+              <Field><FieldLabel htmlFor="stock-adjust-quantity">Quantity in stock units</FieldLabel>
+                <Input id="stock-adjust-quantity" name="quantity" type="number" step={1} required /></Field>
+              <Field><FieldLabel htmlFor="stock-adjust-reason">Reason</FieldLabel>
+                <Input id="stock-adjust-reason" name="reason" maxLength={200} required /></Field>
+            </form>
             : panel.mode === "resolve" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
               runRowAction(panel.row, "/resolve", "POST", "Exception reviewed.",
@@ -645,7 +666,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                   const items = returnable.map(item => ({ item_id: item.id, qty: Number(fields.get("qty-" + item.id)),
                     restock: fields.has("restock-" + item.id) })).filter(item => item.qty > 0)
                   if (!items.length) { setProblem("Enter a quantity for at least one item."); return }
-                  runRowAction(panel.row, "/returns", "POST", "Return recorded.", { items, reason_note: fields.get("reason") })
+                  const refund = fields.get("refund_minor")
+                  runRowAction(panel.row, "/returns", "POST", "Return recorded.", {
+                    items, reason_note: fields.get("reason"), ...(refund ? { refund_minor: Number(refund) } : {}),
+                  })
                 }} className="flex flex-col gap-4">
                   {returnable.map(item => <div key={item.id} className="grid items-end gap-x-3 gap-y-2 rounded-lg border bg-card p-3 sm:grid-cols-[1fr_auto]">
                     <Field><FieldLabel htmlFor={"return-" + item.id}>{item.name}</FieldLabel>
@@ -655,6 +679,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                   </div>)}
                   <Field><FieldLabel htmlFor="workspace-return-reason">Return reason</FieldLabel>
                     <Textarea id="workspace-return-reason" name="reason" maxLength={500} /></Field>
+                  {owner && <Field><FieldLabel htmlFor="workspace-refund-override">Adjusted refund in minor units</FieldLabel>
+                    <Input id="workspace-refund-override" name="refund_minor" type="number" min={0} step={1}
+                      placeholder="Use the proportional refund" />
+                  </Field>}
                 </form>
               : panel.mode === "payment" ? <form id="vendor-record-form" onSubmit={event => {
                 event.preventDefault()
@@ -725,6 +753,9 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                       runRowAction(panel.row, "", "PATCH", "Availability updated.", { is_available: !panel.row.is_available })}>
                       {panel.row.is_available ? "Mark unavailable" : "Mark available"}
                     </Button>}
+                    {config.endpoint === "/stock_balances" && (owner || account.permissions?.some(grant =>
+                      ["inventory.adjust", "tenant.inventory.adjust"].includes(grant))) &&
+                      <Button variant="outline" onClick={() => show({ mode: "adjust", row: panel.row, reference: crypto.randomUUID() })}>Adjust stock</Button>}
                     {orderPage && panel.row.status === "draft" && <Button disabled={busy} onClick={() =>
                       runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", { idempotency_key: String(panel.row.uuid) })}>Confirm order</Button>}
                     {orderPage && ["confirmed", "completed"].includes(String(panel.row.status)) && panel.row.payment_status !== "paid" &&

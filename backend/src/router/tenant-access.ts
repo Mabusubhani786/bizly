@@ -37,6 +37,7 @@ export function tenantRouteAllowed(request: FastifyRequest, account: TenantAccou
   if (path?.startsWith("/cash_sessions")) return read;
   if (path === "/stock_balances" || path?.startsWith("/stock_ledger")) return read && staffHas(account, "inventory.adjust");
   if (path?.startsWith("/notifications")) return read || request.method === "PATCH";
+  if (path === "/stock_balances/adjust") return request.method === "POST" && staffHas(account, "inventory.adjust");
   if (path === "/locations" || path === "/business" || path?.startsWith("/categories") || path?.startsWith("/menus")) return read;
   if (path?.startsWith("/products")) {
     if (read) return true;

@@ -1,0 +1,1 @@
+ALTER TABLE "user_auth_token" ADD COLUMN "last_activity_at" timestamp with time zone;

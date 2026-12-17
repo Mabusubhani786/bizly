@@ -43,7 +43,7 @@ import productController from "@/controllers/product.controller.ts";
 import stockLedgerController from "@/controllers/stock-ledger.controller.ts";
 import userController from "@/controllers/user.controller.ts";
 import {
-  workspaceAnalytics, workspaceCashReview, workspaceCashSessions, workspaceDevices, workspaceExceptions,
+  adjustWorkspaceStock, workspaceAnalytics, workspaceCashReview, workspaceCashSessions, workspaceDevices, workspaceExceptions,
   resolveWorkspaceException, saveWorkspaceLocation, workspaceImports, workspaceLocations, workspaceReceipt, workspaceStockBalances,
 } from "@/controllers/workspace.controller.ts";
 
@@ -185,6 +185,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.post(route("/devices/:id/snapshot/acknowledge"), acknowledgeWorkspaceSnapshot);
     api.get(route("/receipts/:bill_code"), workspaceReceipt);
     api.get(route("/stock_balances"), workspaceStockBalances);
+    api.post(route("/stock_balances/adjust"), adjustWorkspaceStock);
     api.get(route("/cash_sessions/:id/review"), workspaceCashReview);
     api.get(route("/vendor/held-uploads"), listHeldReceipts);
     api.post(route("/vendor/held-uploads/:id/retry"), retryHeldReceipt);
@@ -215,6 +216,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.post(route("/menus/:id/publish"), saveMenuPublication);
     api.delete(route("/menus/:id/publication"), saveMenuPublication);
     mountRest(api, "/pricing_rules", pricingRuleController);
+    api.get(route("/orders/menus"), orderController.availableMenus);
     mountRest(api, "/orders", orderController);
 
     // Order lifecycle. NOT `mountRest` — a generic update cannot do
@@ -224,6 +226,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     // purpose so `/orders/:id` (the CRUD wildcard) cannot shadow them.
     api.post(route("/orders/:id/confirm"), orderController.confirm);
     api.post(route("/orders/preview"), orderController.preview);
+    api.patch(route("/orders/:id/revision"), orderController.revise);
     api.post(route("/orders/:id/complete"), orderController.complete);
     api.post(route("/orders/:id/payments"), orderController.recordPayment);
     api.post(route("/orders/:id/cancel"), orderController.cancel);

@@ -1,6 +1,6 @@
-import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import { business, categories, menus, pricingRules, products, users } from "../../drizzle/schema.ts";
-import { devices, deviceUsers, locations, stockBalances, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
+import { devices, deviceUsers, locations, stockBalances, syncReceipts, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "./database-address.ts";
 import type { TradingDb, TradingTransaction } from "./workflow-connections.ts";
 
@@ -135,17 +135,27 @@ export async function confirmDeviceSnapshot(db: TradingDb, deviceUuid: string, u
 }
 
 export async function readDeviceSnapshot(db: TradingDb, deviceUuid: string, userUuid: string) {
-  const [snapshot] = await db.select({
-    uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version, payload: workspaceSnapshots.payload,
-    location_id: workspaceSnapshots.location_id, offline_until: deviceUsers.offline_until,
-  }).from(devices)
-    .innerJoin(deviceUsers, eq(deviceUsers.device_id, devices.uuid))
-    .innerJoin(users, eq(users.uuid, deviceUsers.user_id))
-    .innerJoin(locations, eq(locations.uuid, devices.location_id))
-    .innerJoin(workspaceSnapshots, eq(workspaceSnapshots.location_id, devices.location_id))
-    .where(and(eq(devices.uuid, deviceUuid), eq(devices.status, "active"), eq(users.uuid, userUuid),
-      eq(users.status, "active"), eq(locations.is_active, true), isNull(deviceUsers.revoked_at),
-      gt(deviceUsers.offline_until, new Date())))
-    .orderBy(desc(workspaceSnapshots.version)).limit(1);
-  return snapshot;
+  return db.transaction(async tx => {
+    const [snapshot] = await tx.select({
+      uuid: workspaceSnapshots.uuid, version: workspaceSnapshots.version, payload: workspaceSnapshots.payload,
+      location_id: workspaceSnapshots.location_id, offline_until: deviceUsers.offline_until,
+      stock_watermark: devices.last_resolved_sequence,
+    }).from(devices)
+      .innerJoin(deviceUsers, eq(deviceUsers.device_id, devices.uuid))
+      .innerJoin(users, eq(users.uuid, deviceUsers.user_id))
+      .innerJoin(locations, eq(locations.uuid, devices.location_id))
+      .innerJoin(workspaceSnapshots, eq(workspaceSnapshots.location_id, devices.location_id))
+      .where(and(eq(devices.uuid, deviceUuid), eq(devices.status, "active"), eq(users.uuid, userUuid),
+        eq(users.status, "active"), eq(locations.is_active, true), isNull(deviceUsers.revoked_at),
+        gt(deviceUsers.offline_until, new Date())))
+      .orderBy(desc(workspaceSnapshots.version)).limit(1);
+    if (!snapshot) return undefined;
+    const stock = await tx.select({ product_id: stockBalances.product_id, quantity: stockBalances.quantity })
+      .from(stockBalances).where(eq(stockBalances.location_id, snapshot.location_id));
+    const held = await tx.select({ sequence: syncReceipts.sequence }).from(syncReceipts).where(and(
+      eq(syncReceipts.device_id, deviceUuid), lte(syncReceipts.sequence, snapshot.stock_watermark), ne(syncReceipts.status, "applied"),
+    ));
+    const payload: Record<string, unknown> = { ...snapshot.payload, stock };
+    return { ...snapshot, payload, held_stock_sequences: held.map(row => row.sequence) };
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }

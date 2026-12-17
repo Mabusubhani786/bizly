@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { menuAvailableAt } from "../db/menu-catalog.ts";
 import { computeOrderTotals, reconcileSaleTotals } from "./order-totals.ts";
 
 const totals = computeOrderTotals(
@@ -23,4 +24,9 @@ assert.deepEqual(reconcileSaleTotals([{ ...line, qty: 3 }], [exclusive], coheren
 assert.ok(reconcileSaleTotals([line], [exclusive], { ...coherent, discount_minor: 250 }).includes("discount"));
 assert.ok(reconcileSaleTotals([line], [exclusive], { ...coherent, taxable_base_minor: 10 }).includes("taxable_base"));
 assert.deepEqual(reconcileSaleTotals([line], [{ ...exclusive, value: 2000 }], coherent), ["grand_total", "tax"]);
-console.log("Order totals regression checks passed.");
+const overnight = { days: [1], start: "22:00", end: "01:00" };
+assert.equal(menuAvailableAt(overnight, "Asia/Kolkata", new Date("2026-12-14T18:00Z")), true);
+assert.equal(menuAvailableAt(overnight, "Asia/Kolkata", new Date("2026-12-14T19:00Z")), true);
+assert.equal(menuAvailableAt(overnight, "Asia/Kolkata", new Date("2026-12-14T19:30Z")), false);
+assert.equal(menuAvailableAt(overnight, "UTC", new Date("2026-12-14T19:00Z")), false);
+console.log("Order totals and menu scheduling regression checks passed.");

@@ -14,10 +14,11 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
 
-export function SignInForm({ authenticate, identifierPlaceholder = "bizly", passwordAction }: {
+export function SignInForm({ authenticate, identifierPlaceholder = "bizly", passwordAction, extraFields }: {
   authenticate: (identifier: string, password: string) => Promise<void>
   identifierPlaceholder?: string
   passwordAction?: ReactNode
+  extraFields?: ReactNode
 }) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
@@ -108,6 +109,7 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly", pass
           </InputGroup>
         </Field>
 
+        {extraFields}
         {error && (
           <Alert variant="destructive">
             <AlertCircle aria-hidden="true" />

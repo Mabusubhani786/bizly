@@ -1,5 +1,5 @@
 export type RecordRow = Record<string, unknown>
-type FieldType = "text" | "textarea" | "number" | "checkbox" | "select" | "password" | "email" | "references"
+type FieldType = "text" | "textarea" | "number" | "checkbox" | "select" | "password" | "email" | "references" | "menu-schedule"
 export type EditorField = {
   key: string; label: string; type?: FieldType; required?: boolean; initial?: string | number | boolean
   choices?: string[]; source?: string; max?: number; createOnly?: boolean
@@ -48,7 +48,8 @@ export const vendorRecords: Record<string, VendorRecords> = {
     endpoint: "/menus", singular: "menu", searchPlaceholder: "Menu name or description", deletable: true,
     columns: [name, descriptionColumn,
       { key: "items", label: "Products", format: "count", className: "w-px text-right" }, activeColumn],
-    fields: [label("name", "Name"), description, { key: "items", label: "Products", type: "references", source: "/products" }, { ...active, initial: false }],
+    fields: [label("name", "Name"), description, { key: "items", label: "Products", type: "references", source: "/products" },
+      { key: "schedule", label: "Checkout schedule", type: "menu-schedule" }, { ...active, initial: false }],
   },
   pricing: {
     endpoint: "/pricing_rules", singular: "pricing rule", searchPlaceholder: "Pricing rule name", deletable: true,
@@ -166,10 +167,18 @@ export function editorValues(form: FormData, fields: EditorField[], staff: boole
   for (const field of fields) {
     const raw = form.get(field.key)
     if (field.type === "checkbox") output[field.key] = form.has(field.key)
+    else if (field.type === "menu-schedule") {
+      const start = String(form.get("schedule_start") ?? "")
+      const end = String(form.get("schedule_end") ?? "")
+      const days = form.getAll("schedule_day").map(Number)
+      output[field.key] = start || end || days.length ? { days, start, end } : null
+    }
     else if (field.type === "references" && form.has(field.key + "_loaded")) {
       const refs = form.getAll(field.key).map(value => JSON.parse(String(value)) as { id: string; name: string })
-      output[field.key] = field.key === "items" ? refs.map(({ id, name }, display_order) =>
-        ({ product_id: id, name, price_minor: null, display_order })) : refs
+      output[field.key] = field.key === "items" ? refs.map(({ id, name }, display_order) => {
+        const price = String(form.get("menu-price-" + id) ?? "").trim()
+        return { product_id: id, name, price_minor: price ? Number(price) : null, display_order }
+      }) : refs
     } else if (raw !== null && field.type !== "references") {
       const value = String(raw).trim()
       if (value || !field.required && ["description", "sku", "address", "variant_name"].includes(field.key)) {

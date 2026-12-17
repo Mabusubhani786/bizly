@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { getTradingDatabase, organizationDatabases, withTradingDatabase } from "../../drizzle/index.ts";
 import { userAuthTokens, users } from "../../drizzle/schema.ts";
@@ -54,14 +54,6 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
     vendor?: { vendor_id: string; vendor_name: string }) => {
     if (selection === "protected") {
       if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
-      if (claims.sid !== undefined) {
-        if (!isUuid(claims.sid)) return fail(401, "Invalid session.");
-        const [session] = await trading.select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
-          eq(userAuthTokens.uuid, claims.sid), eq(userAuthTokens.user_id, claims.sub), eq(userAuthTokens.is_revoked, false),
-          gt(userAuthTokens.refresh_expires_at, new Date()),
-        ));
-        if (!session) return fail(401, "Session revoked or expired.");
-      }
       const [account] = await trading.select({
         uuid: users.uuid, role_code: users.role_code, permissions: users.permissions, locations: users.locations,
         revenue_visible: users.revenue_visible, discount_limit_bps: users.discount_limit_bps,
@@ -71,6 +63,15 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
       if (claims.sid && account.must_change_password &&
           !["/api/v1/auth/me", "/api/v1/auth/change-password"].includes(request.routeOptions.url ?? "")) {
         return fail(403, "Change your password before using this workspace.");
+      }
+      if (claims.sid !== undefined) {
+        if (!isUuid(claims.sid)) return fail(401, "Invalid session.");
+        const [session] = await trading.update(userAuthTokens).set({ last_activity_at: sql`now()` }).where(and(
+          eq(userAuthTokens.uuid, claims.sid), eq(userAuthTokens.user_id, claims.sub), eq(userAuthTokens.is_revoked, false),
+          gt(userAuthTokens.refresh_expires_at, sql`now()`),
+          sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
+        )).returning({ id: userAuthTokens.id });
+        if (!session) return fail(401, "Session revoked or expired.");
       }
       setTenantAccount(request, account);
     }

@@ -11,8 +11,10 @@ import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet
 import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspaceApi, registerCashDevice } from "@/lib/api"
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
 import { readSession } from "@/lib/session"
+import { DeviceSales } from "./device-sales"
+import type { User } from "@/lib/types"
 
-type Binding = { device: string; vendor?: string; deadline?: string }
+type Binding = { device: string; vendor?: string; deadline?: string; lifecycleGrant?: string }
 type DrawerSession = { key: string; reference: string; name: string; closed: boolean }
 type Panel = "register" | "open" | "move" | "close"
 type DeviceDb = Awaited<ReturnType<typeof openDeviceDatabase>>
@@ -24,7 +26,7 @@ function readBinding(key: string): Binding | undefined {
   } catch { return undefined }
 }
 
-export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: number) => number) => void }) {
+export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (revision: number) => number) => void; account: User }) {
   const session = readSession()
   const storageKey = `bizly:cash-device:${session?.customer_code ?? ""}:${session?.user_uuid ?? ""}`
   const [binding, setBinding] = useState(() => readBinding(storageKey))
@@ -38,6 +40,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   const [upload, setUpload] = useState<{ at?: string; error?: string }>({})
   const [syncing, setSyncing] = useState(false)
   const db = useRef<DeviceDb | undefined>(undefined)
+  const [salesStore, setSalesStore] = useState<DeviceDb>()
 
   async function run(work: () => Promise<void>) {
     setBusy(true)
@@ -83,27 +86,39 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
           return
         }
         db.current = store
+        setSalesStore(store)
         if (navigator.onLine) {
-          grant ??= (await getDeviceGrant(device)).device_grant
-          const state = await flushDeviceQueue(store, grant)
+          if (!grant) {
+            try { grant = (await getDeviceGrant(device)).device_grant }
+            catch (error) {
+              if (!binding?.lifecycleGrant) throw error
+              const state = await store.checkLifecycle(binding.lifecycleGrant)
+              if (state !== "purged") throw error
+            }
+          }
+          const state = grant ? await flushDeviceQueue(store, grant) : "purged"
           if (!stopped) setMode(state === "active" ? "Online" : state === "read_only" ? "Read-only" : "Device unavailable")
           if (state === "purged") {
             purged = true
             if (!stopped) {
               db.current = undefined
+              setSalesStore(undefined)
               setUpload({})
               setOutbox({ waiting: 0, held: 0 })
               setDrawers([])
+              localStorage.removeItem(storageKey)
             }
             store = undefined
             return
           }
           if (state === "active" && !stopped) {
             const snapshot = await getDeviceSnapshot(device)
-            if (!stopped && snapshot.uuid !== acknowledgedSnapshot) {
+            if (!stopped) {
               await store.storeSnapshot(snapshot)
-              await acknowledgeDeviceSnapshot(device, snapshot.uuid)
-              acknowledgedSnapshot = snapshot.uuid
+              if (snapshot.uuid !== acknowledgedSnapshot) {
+                await acknowledgeDeviceSnapshot(device, snapshot.uuid)
+                acknowledgedSnapshot = snapshot.uuid
+              }
             }
           }
         } else if (!stopped) setMode(Date.parse(deadline) > Date.now() ? "Offline" : "Approval expired")
@@ -155,7 +170,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       db.current = undefined
       store?.close()
     }
-  }, [binding, refresh])
+  }, [binding, refresh, storageKey])
 
   function prepare() {
     if (!binding) return
@@ -166,7 +181,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       try {
         await store.storeSnapshot(snapshot)
         await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
-        remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until })
+        remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until, lifecycleGrant: grant.lifecycle_grant })
         toast.add({ title: "Device prepared for offline use.", type: "success" })
       } finally { store.close() }
     })
@@ -244,6 +259,7 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       {upload.error && <p className="text-sm text-destructive" role="status">{upload.error}</p>}
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
     </CardContent></Card>
+    {ready && binding && salesStore && <DeviceSales store={salesStore} device={binding.device} account={account} />}
     {panel && <WorkspaceSheet title={label} description="Use this device and assigned location." busy={busy}
       actions={<Button type="submit" form="cash-device-form" disabled={busy}>Save</Button>}>
       <form id="cash-device-form" onSubmit={submit} className="space-y-3">

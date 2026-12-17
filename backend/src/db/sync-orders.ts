@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { business, orders, pricingRules, products, type OrderItem, users } from "../../drizzle/schema.ts";
-import { dailySales, locations, paymentRecords, receiptOrders, reversals, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { dailySales, locations, paymentRecords, receiptOrders, reversals, syncReceipts, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
 import { parsePaymentMethod } from "../helper/payment-method.ts";
 import { reconcileSaleTotals } from "../helper/order-totals.ts";
 import { postCashMovement } from "./sync-cash.ts";
@@ -72,6 +72,20 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
   const currency = text(data.currencyCode, "currency code", 3);
   if (!/^[A-Z]{3}$/.test(currency)) throw new ReceiptIssue("invalid_currency", "Currency code must use three letters.");
   const currencyExponent = int(data.currencyExponent, "currency exponent", 0, 4);
+  const snapshotId = data.snapshotUuid === undefined ? undefined : uuid(data.snapshotUuid, "snapshot UUID");
+  const [snapshot] = snapshotId ? await tx.select().from(workspaceSnapshots).where(and(
+    eq(workspaceSnapshots.uuid, snapshotId), eq(workspaceSnapshots.location_id, receipt.location_id),
+  )) : [];
+  if (snapshotId && (!snapshot || snapshot.created_time > receipt.occurred_at)) {
+    throw new ReceiptIssue("snapshot_unavailable", "The sale requires a snapshot for this device's location and sale time.");
+  }
+  const snapshotProducts = Array.isArray(snapshot?.payload.products) ? snapshot.payload.products as {
+    uuid: string; price_minor: number; is_available: boolean; units_per_sale: number; track_inventory: boolean;
+  }[] : [];
+  const snapshotSettings = snapshot?.payload.settings as { currency_code?: string; currency_exponent?: number } | undefined;
+  if (snapshotSettings && (snapshotSettings.currency_code !== currency || snapshotSettings.currency_exponent !== currencyExponent)) {
+    await flagReceipt(tx, receipt, "snapshot_currency", { currency, currencyExponent, snapshotId });
+  }
   if (currency !== settings.currency_code || currencyExponent !== settings.currency_exponent) {
     await flagReceipt(tx, receipt, "outdated_currency", { currency });
   }
@@ -98,6 +112,7 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
       }
       const valueMinor = money(rule.value, "rule value");
       const inclusive = boolean(rule.inclusive, "rule inclusive flag");
+      const taxable = rule.taxable === undefined ? undefined : boolean(rule.taxable, "rule taxable flag");
       const [current] = await tx.select().from(pricingRules).where(eq(pricingRules.uuid, ruleUuid));
       if (!current || current.version !== version || current.is_deleted || !current.is_active) {
         await flagReceipt(tx, receipt, "outdated_rule", { ruleUuid, version }, "outdated_rule:" + receipt.reference + ":" + ruleUuid);
@@ -109,6 +124,7 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
         rule_id: ruleUuid, kind: rule.kind, name: text(rule.name, "rule name", 150), value_type: rule.valueType,
         value: valueMinor, is_inclusive: inclusive,
         amount_minor: money(rule.amountMinor, "rule amount"), rule_version: version,
+        ...(taxable !== undefined ? { is_taxable: taxable } : {}),
       });
     }
   }
@@ -121,17 +137,24 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     const qty = int(line.quantity, "quantity", 1, 1000000);
     const unit = money(line.unitPriceMinor, "unit price");
     const [product] = await tx.select().from(products).where(eq(products.uuid, productId));
+    const captured = snapshotProducts.find(product => product.uuid === productId);
+    if (snapshot && (!captured?.is_available || captured.price_minor !== unit)) {
+      await flagReceipt(tx, receipt, "snapshot_product", { productUuid: productId, snapshotId },
+        "snapshot_product:" + receipt.reference + ":" + productId);
+    }
     // Retain a legitimate historic sale, even when the current catalog no longer matches it.
     if (!product || product.price_minor !== unit || product.is_deleted || !product.is_available) {
       await flagReceipt(tx, receipt, "outdated_product", { productUuid: productId }, "outdated_product:" + receipt.reference + ":" + productId);
     }
-    if (product?.track_inventory) quantities.set(productId,
-      int((quantities.get(productId) ?? 0) + qty * product.units_per_sale, "stock quantity", 1, 2147483647));
+    const stock = (captured ?? product)?.track_inventory && product?.track_inventory;
+    const units = captured?.units_per_sale ?? product?.units_per_sale ?? 1;
+    if (stock) quantities.set(productId,
+      int((quantities.get(productId) ?? 0) + qty * units, "stock quantity", 1, 2147483647));
     items.push({
-      id: lineId, product_id: productId, name: text(line.name, "product name", 200), qty, unit_price_minor: unit,
+      id: lineId, product_id: productId, name: text(line.name, "product name", 300), qty, unit_price_minor: unit,
       discount_minor: money(line.discountMinor ?? 0, "line discount"), tax_minor: money(line.taxMinor ?? 0, "line tax"),
       total_minor: money(line.totalMinor, "line total"), returned_qty: 0,
-      ...(product?.track_inventory ? { inventory: { units_per_sale: product.units_per_sale, source: "location" as const } } : {}),
+      ...(stock ? { inventory: { units_per_sale: units, source: "location" as const } } : {}),
     });
   }
   if (new Set(items.map((item) => item.id)).size !== items.length) throw new ReceiptIssue("duplicate_line", "Order lines must be unique.");

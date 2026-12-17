@@ -14,6 +14,7 @@ import { productLabel, type RecordRow } from "@/config/vendor-records"
 type Product = { id: number; uuid: string; name: string; variant_name?: string | null; price_minor: number; is_available: boolean }
 type Location = { id: number; uuid: string; name: string; is_active: boolean; is_default: boolean }
 type Business = { currency_code: string; currency_exponent: number }
+type OrderMenu = { uuid: string; name: string; items: { product_id: string | number; price_minor: number | null }[] }
 type DraftLine = { id: string; product_id: string | number; qty: number }
 const totalFields = {
   subtotal_minor: "Subtotal", discount_minor: "Discount", taxable_base_minor: "Taxable base",
@@ -22,18 +23,25 @@ const totalFields = {
 type PricePreview = Record<keyof typeof totalFields, number>
 const totalKeys = Object.keys(totalFields) as (keyof typeof totalFields)[]
 
-function OrderTotalsPreview({ body, format }: { body: string; format: (minor: number) => string }) {
+function OrderTotalsPreview({ body, format, onQuote }: {
+  body: string; format: (minor: number) => string
+  onQuote: (quote: { body: string; totals: PricePreview }) => void
+}) {
   const [result, setResult] = useState<{ totals?: PricePreview; error?: string }>()
   useEffect(() => {
     const abort = new AbortController()
     const timer = window.setTimeout(() => {
       void workspaceApi.previewOrder<PricePreview>(body, abort.signal).then(
-        totals => { if (!abort.signal.aborted) setResult({ totals }) },
+        totals => {
+          if (abort.signal.aborted) return
+          setResult({ totals })
+          onQuote({ body, totals })
+        },
         error => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : "Totals are unavailable." }) },
       )
     }, 180)
     return () => { window.clearTimeout(timer); abort.abort() }
-  }, [body])
+  }, [body, onQuote])
   if (!result) return <p role="status" className="text-sm text-muted-foreground">Calculating totals…</p>
   if (!result.totals) return <p role="status" className="text-sm text-destructive">{result.error}</p>
   const totals = result.totals
@@ -49,11 +57,19 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   draft?: RecordRow
   onSave: (work: () => Promise<void>) => void
 }) {
-  const [sources, setSources] = useState<{ products: Product[]; locations: Location[]; business: Business } | null>(null)
+  const [sources, setSources] = useState<{ products: Product[]; locations: Location[]; business: Business; menus: OrderMenu[] } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [orderType, setOrderType] = useState(String(draft?.order_type ?? "dine_in"))
   const [locationChoice, setLocationChoice] = useState<string>()
+  const draftMenu = draft?.menu as { id: string; name: string } | undefined
+  const [menuChoice, setMenuChoice] = useState(draftMenu?.id ?? "regular")
+  const savedDiscount = draft?.discount as { type: "fixed" | "percent"; value: number } | null | undefined
+  const [discountMode, setDiscountMode] = useState(savedDiscount?.type ?? "fixed")
+  const [discountValue, setDiscountValue] = useState(savedDiscount ? String(savedDiscount.value) : "")
+  const confirmed = draft?.status === "confirmed"
+  const [quote, setQuote] = useState<{ body: string; totals: PricePreview }>()
+  const [quoteAttempt, setQuoteAttempt] = useState(0)
   const original = Array.isArray(draft?.items) ? draft.items as DraftLine[] : []
   const [lines, setLines] = useState(() => original.length ? original.map(line => ({ id: line.id, product: line.product_id, quantity: String(line.qty) }))
     : [{ id: "first", product: "", quantity: "1" }])
@@ -63,9 +79,10 @@ export function VendorOrderForm({ formId, draft, onSave }: {
       workspaceApi.all<Product>("/products?is_available=true", abort.signal),
       workspaceApi.all<Location>("/locations", abort.signal),
       workspaceApi.get<Business>("/business", abort.signal),
-    ]).then(([products, locations, business]) => {
+      workspaceApi.all<OrderMenu>("/orders/menus", abort.signal),
+    ]).then(([products, locations, business, menus]) => {
       if (abort.signal.aborted) return
-      setSources({ products, locations: locations.filter(location => location.is_active), business })
+      setSources({ products, locations: locations.filter(location => location.is_active), business, menus })
     }, () => { if (!abort.signal.aborted) setLoadFailed(true) })
     return () => abort.abort()
   }, [attempt])
@@ -78,7 +95,8 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   if (!sources.products.length || !sources.locations.length) {
     return <Empty><EmptyHeader><EmptyDescription>An order needs an available product and an assigned active location.</EmptyDescription></EmptyHeader></Empty>
   }
-  const { products, locations, business } = sources
+  const { products, locations, business, menus } = sources
+  const activeMenu = menus.find(menu => menu.uuid === menuChoice)
   const productOptions = products.map(product => ({ value: product.uuid, label: productLabel(product) }))
   const productFor = (id: string | number) => products.find(product => product.uuid === id || product.id === id)
   const currency = typeof draft?.currency_code === "string" ? draft.currency_code : business.currency_code
@@ -89,9 +107,10 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const selected = lines.flatMap(line => {
     const product = productFor(line.product)
     const quantity = Number(line.quantity)
-    return product && Number.isSafeInteger(quantity) && quantity > 0 ? [{
-      id: line.id, product_id: product.uuid, name: productLabel(product), qty: quantity, unit_price_minor: product.price_minor,
-    }] : []
+    if (!product || !Number.isSafeInteger(quantity) || quantity <= 0) return []
+    const offer = activeMenu?.items.find(item => item.product_id === product.uuid || item.product_id === product.id)
+    return [{ id: line.id, product_id: product.uuid, name: productLabel(product), qty: quantity,
+      unit_price_minor: offer?.price_minor ?? product.price_minor }]
   })
   function updateLine(id: string, change: { product?: string; quantity?: string }) {
     setLines(current => current.map(line => line.id === id ? { ...line, ...change } : line))
@@ -102,9 +121,11 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const locationValue = locationChoice ?? locationDefault
   const location = locations.find(item => item.uuid === locationValue)
   const items = selected.map(({ id, ...item }) => original.some(line => line.id === id) ? { ...item, id } : item)
+  const discount = discountValue ? { type: discountMode, value: Number(discountValue) } : null
   const payload = {
     order_type: orderType, location: location ? { id: location.uuid, name: location.name } : undefined,
-    currency_code: currency, currency_exponent: exponent, items,
+    currency_code: currency, currency_exponent: exponent, items, discount,
+    menu: activeMenu ? { id: activeMenu.uuid, name: activeMenu.name } : menuChoice === "regular" ? null : draftMenu,
   }
   const quoteBody = location && items.length === lines.length ? JSON.stringify({ ...payload, draft_id: draft?.uuid }) : null
 
@@ -113,10 +134,22 @@ export function VendorOrderForm({ formId, draft, onSave }: {
     const fields = new FormData(event.currentTarget)
     if (!location || items.length !== lines.length) return
     const name = String(fields.get("customer_name") ?? "").trim()
-    const values = { ...payload, customer_name: name || null }
+    if (!quote || quote.body !== quoteBody) {
+      onSave(async () => { throw new Error("Wait for the latest order totals before saving.") })
+      return
+    }
+    const values = { ...payload, customer_name: name || null, expected_totals: quote.totals }
     onSave(async () => {
-      if (typeof draft?.uuid === "string") await workspaceApi.update("/orders", draft.uuid, values)
-      else await workspaceApi.create("/orders", values)
+      try {
+        if (typeof draft?.uuid === "string" && confirmed) await workspaceApi.action(
+          `/orders/${encodeURIComponent(draft.uuid)}/revision`, "PATCH", { ...values, expected_version: draft.updated_time })
+        else if (typeof draft?.uuid === "string") await workspaceApi.update("/orders", draft.uuid, values)
+        else await workspaceApi.create("/orders", values)
+      } catch (error) {
+        setQuote(undefined)
+        setQuoteAttempt(current => current + 1)
+        throw error
+      }
     })
   }
 
@@ -127,10 +160,17 @@ export function VendorOrderForm({ formId, draft, onSave }: {
           options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
         <Field>
           <FieldLabel htmlFor="order-location">Location</FieldLabel>
-          <WorkspaceCombobox id="order-location" name="location" required value={locationValue} onValueChange={setLocationChoice} placeholder="Choose a location"
+          <WorkspaceCombobox id="order-location" name="location" required disabled={confirmed} value={locationValue} onValueChange={setLocationChoice} placeholder="Choose a location"
             options={locations.map(location => ({ value: location.uuid, label: location.name }))} />
         </Field>
       </div>
+      <Field>
+        <FieldLabel htmlFor="order-menu">Menu</FieldLabel>
+        <WorkspaceCombobox id="order-menu" value={menuChoice} onValueChange={value => setMenuChoice(value || "regular")}
+          options={[{ value: "regular", label: "Regular catalog" }, ...menus.map(menu => ({ value: menu.uuid, label: menu.name })),
+            ...(draftMenu && !menus.some(menu => menu.uuid === draftMenu.id)
+              ? [{ value: draftMenu.id, label: `${draftMenu.name} (unavailable)`, disabled: true }] : [])]} />
+      </Field>
       <Field>
         <FieldLabel htmlFor="order-customer">Customer name</FieldLabel>
         <Input id="order-customer" name="customer_name" maxLength={150} defaultValue={String(draft?.customer_name ?? "")} />
@@ -162,6 +202,17 @@ export function VendorOrderForm({ formId, draft, onSave }: {
           <Plus aria-hidden data-icon="inline-start" /> Add item
         </Button>
       </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <WorkspaceRadioField name="discount_mode" label="Order discount" value={discountMode}
+          onValueChange={value => setDiscountMode(value === "percent" ? "percent" : "fixed")}
+          options={[{ value: "fixed", label: "Fixed amount" }, { value: "percent", label: "Percentage" }]} />
+        <Field><FieldLabel htmlFor="order-discount">
+          {discountMode === "percent" ? "Discount in basis points (100 = 1%)" : "Discount in minor units"}
+        </FieldLabel>
+          <Input id="order-discount" type="number" min={0} step={1} max={discountMode === "percent" ? 10000 : undefined}
+            value={discountValue} onChange={event => setDiscountValue(event.target.value)} />
+        </Field>
+      </div>
       {selected.length > 0 && <section aria-labelledby="draft-summary" className="rounded-lg border bg-card p-4">
         <h3 id="draft-summary" className="font-semibold">Current draft items</h3>
         <ul className="mt-2 divide-y text-sm">
@@ -169,7 +220,7 @@ export function VendorOrderForm({ formId, draft, onSave }: {
             <span>{item.name} × {item.qty}</span><span>{formatAmount(item.unit_price_minor * item.qty)}</span>
           </li>)}
         </ul>
-        {quoteBody && <OrderTotalsPreview key={quoteBody} body={quoteBody} format={formatAmount} />}
+        {quoteBody && <OrderTotalsPreview key={quoteBody + quoteAttempt} body={quoteBody} format={formatAmount} onQuote={setQuote} />}
       </section>}
     </FieldGroup>
   </form>

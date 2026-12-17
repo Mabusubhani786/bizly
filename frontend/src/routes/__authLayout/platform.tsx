@@ -1,5 +1,8 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
+import { useState } from "react"
 import { SignInForm } from "@/components/auth/sign-in-form"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { readPlatformAccount, signInPlatform } from "@/lib/api"
 
 export const Route = createFileRoute("/__authLayout/platform")({
@@ -17,12 +20,20 @@ export const Route = createFileRoute("/__authLayout/platform")({
 function PlatformSignIn() {
   const navigate = useNavigate()
   const { checkFailed } = Route.useRouteContext()
+  const [setupCode, setSetupCode] = useState("")
   return (
     <div className="flex flex-col gap-6">
       <h1 className="font-display text-4xl leading-tight">Platform admin sign-in</h1>
       {checkFailed && <p role="status" className="text-sm text-muted-foreground">We couldn’t verify your session. You can try signing in again.</p>}
-      <SignInForm authenticate={async (identifier, password) => {
-        await signInPlatform(identifier, password)
+      <SignInForm extraFields={<details className="text-sm">
+        <summary className="cursor-pointer">Set up or recover a passkey</summary>
+        <Field className="mt-2"><FieldLabel htmlFor="platform-passkey-setup">Administrator setup code</FieldLabel>
+          <Input id="platform-passkey-setup" type="password" autoComplete="off" maxLength={72}
+            value={setupCode} onChange={event => setSetupCode(event.target.value)} />
+        </Field>
+      </details>} authenticate={async (identifier, password) => {
+        await signInPlatform(identifier, password, setupCode)
+        setSetupCode("")
         await navigate({ to: "/platform/overview", replace: true })
       }} />
     </div>
