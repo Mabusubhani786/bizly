@@ -265,12 +265,16 @@ export async function getPlatformOverview(db: ParentDb) {
   ]);
   const rows = metrics.status === "fulfilled" ? metrics.value : [];
   const updated = (key: string) => rows.find(row => row.key === key && Date.now() - row.measured_at.getTime() <= 180000);
+  const trading = updated("trading")?.metrics;
+  const { orderCount, heldReceipts } = trading ?? {};
   return {
     vendors: vendorStates.status === "fulfilled" ? vendorStates.value : null,
     plans: planCounts.status === "fulfilled" ? planCounts.value : null,
     jobs: jobStates.status === "fulfilled" ? jobStates.value : null,
     worker_available: Boolean(updated("worker")),
-    trading: updated("trading")?.metrics ?? null,
+    trading: typeof orderCount === "number" && Number.isSafeInteger(orderCount) && orderCount >= 0 &&
+      typeof heldReceipts === "number" && Number.isSafeInteger(heldReceipts) && heldReceipts >= 0
+      ? { orderCount, heldReceipts } : null,
     uptime_seconds: Math.floor(process.uptime()),
   };
 }

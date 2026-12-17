@@ -180,6 +180,12 @@ async function main() {
           });
         });
         await parent.db.update(vendorOwners).set({ user_name: ownerName }).where(eq(vendorOwners.uuid, owner.uuid));
+        const demo = connections.connect(result.database_name);
+        try {
+          await demo`alter database ${demo(result.database_name)} set bizly.local_demo to 'on'`;
+        } finally {
+          await demo.end({ timeout: 5 });
+        }
       }
       console.log(result.organization_code + ": " + result.database_name + " (" + result.runtime_role + ")");
     }

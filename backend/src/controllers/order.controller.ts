@@ -100,7 +100,7 @@ class OrderController extends RestController<typeof orders> {
         const account = tenantAccount(request);
         if (account?.role_code === "VENDOR_STAFF" && values.location &&
             !account.locations.some(location => String(location.id) === String(values.location!.id))) {
-          throw new RequestError("Order location is unavailable.", 403);
+          throw new RequestError("Order location not found.", 404);
         }
         if (values.location) {
           const [site] = await tx.select({ uuid: locations.uuid, name: locations.name }).from(locations)
@@ -118,11 +118,8 @@ class OrderController extends RestController<typeof orders> {
                 line.unit_price_minor < 0) throw new RequestError("Invalid order item");
             const lineId = line.id ?? randomUUID();
             if (!isUuid(lineId)) throw new RequestError("Invalid order item identifier");
-            if (line.total_minor !== undefined && (!Number.isSafeInteger(line.total_minor) || line.total_minor < 0)) {
-              throw new RequestError("Invalid order item total");
-            }
             return { id: lineId, product_id: line.product_id, name: line.name.trim(), qty: line.qty,
-              unit_price_minor: line.unit_price_minor, discount_minor: 0, tax_minor: 0, total_minor: line.total_minor ?? 0, returned_qty: 0 };
+              unit_price_minor: line.unit_price_minor, discount_minor: 0, tax_minor: 0, total_minor: 0, returned_qty: 0 };
           });
           if (new Set(values.items.map((line) => line.id)).size !== values.items.length) throw new RequestError("Duplicate order item identifier");
         }
@@ -133,18 +130,22 @@ class OrderController extends RestController<typeof orders> {
         ))) throw new RequestError("Invalid order rules");
         const menuRef = values.menu === undefined ? existing?.menu : values.menu;
         if (operation !== "delete" && (values.items || values.menu !== undefined)) {
+          const items = values.items ?? existing?.items;
+          const sameConfirmedMenu = existing?.status === "confirmed" && String(menuRef?.id) === String(existing.menu?.id);
           const [menu] = menuRef ? await tx.select().from(menus).where(and(
             recordIdentity(menus, String(menuRef.id)), eq(menus.is_active, true), eq(menus.is_deleted, false),
           )).for("share") : [];
+          let eligible = false;
           if (menuRef) {
             const [profile] = await tx.select({ timezone: business.timezone }).from(business).where(eq(business.business_key, "business"));
-            if (!menu || !profile || !menuAvailableAt(menu.schedule, profile.timezone)) {
+            eligible = !!menu && !!profile && menuAvailableAt(menu.schedule, profile.timezone);
+            if (!eligible && !sameConfirmedMenu) {
               throw new RequestError("The selected menu is unavailable at this time.", 409);
             }
-            values.menu = { id: menu.uuid, name: menu.name };
+            if (menu && !sameConfirmedMenu) values.menu = { id: menu.uuid, name: menu.name };
+            else if (sameConfirmedMenu) values.menu = existing?.menu;
           }
-          const items = values.items ?? existing?.items;
-          const priceItems = menu || values.menu === null || account?.role_code === "VENDOR_STAFF";
+          const priceItems = menuRef || values.menu === null || account?.role_code === "VENDOR_STAFF" || existing?.status === "confirmed";
           if (items?.length && priceItems) {
             const references = items.map(item => item.product_id);
             const records = await tx.select().from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true), or(
@@ -154,6 +155,10 @@ class OrderController extends RestController<typeof orders> {
             values.items = items.map(item => {
               const product = records.find(row => row.id === item.product_id || row.uuid === item.product_id);
               if (!product) throw new RequestError("A product in this order is unavailable.", 409);
+              const captured = sameConfirmedMenu ? existing?.items.find(line => line.id === item.id &&
+                (product.id === line.product_id || product.uuid === line.product_id)) : undefined;
+              if (captured) return { ...item, name: captured.name, unit_price_minor: captured.unit_price_minor };
+              if (menuRef && !eligible) throw new RequestError("Choose an available menu before adding a new item.", 409);
               return { ...item, name: sellableName(product), unit_price_minor: menuItemPrice(menu, product) };
             });
           }
@@ -188,10 +193,9 @@ class OrderController extends RestController<typeof orders> {
           const discount = values.discount === undefined ? existing?.discount ?? null : values.discount;
           if (discount || request.body.expected_totals !== undefined) {
             const order = { items: values.items ?? existing?.items ?? [], rules: values.rules ?? existing?.rules ?? [] };
-            checkQuotedTotals(request.body.expected_totals,
-              priceOrder(order, discount,
-                { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor }),
-              pricingVersion(order, discount));
+            const totals = priceOrder(order, discount,
+              { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor });
+            checkQuotedTotals(request.body.expected_totals, totals, pricingVersion(order, discount));
           }
         }
         return values;
@@ -203,7 +207,11 @@ class OrderController extends RestController<typeof orders> {
     const db = getTradingDatabase();
     const [profile] = await db.select({ timezone: business.timezone }).from(business).where(eq(business.business_key, "business"));
     const rows = await db.select({ uuid: menus.uuid, name: menus.name, items: menus.items, schedule: menus.schedule })
-      .from(menus).where(and(eq(menus.is_active, true), eq(menus.is_deleted, false))).orderBy(menus.name);
+      .from(menus).where(and(eq(menus.is_active, true), eq(menus.is_deleted, false), sql`exists (
+        select 1 from jsonb_array_elements(${menus.items}) as item
+        join ${products} on (${products.uuid}::text = item->>'product_id' or ${products.id}::text = item->>'product_id')
+        where ${products.is_available} and not ${products.is_deleted}
+      )`)).orderBy(menus.name, menus.uuid);
     const data = profile ? rows.filter(row => menuAvailableAt(row.schedule, profile.timezone)) : [];
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Eligible menus loaded.", data }));
   });
@@ -242,14 +250,15 @@ class OrderController extends RestController<typeof orders> {
     const input = this.parseValues(body);
     const data = await reviseConfirmedOrder({
       orderId: request.params.id, actor: actorFrom(request), expectedVersion: body.expected_version,
-      prepare: async (tx, existing) => {
-        if ((input.location && String(input.location.id) !== String(existing.location.id)) ||
+      prepare: async (tx, existing, site) => {
+        if ((input.location && input.location.id !== site.uuid && String(input.location.id) !== String(site.id)) ||
             (input.currency_code !== undefined && input.currency_code !== existing.currency_code) ||
             (input.currency_exponent !== undefined && input.currency_exponent !== existing.currency_exponent)) {
           throw new RequestError("A confirmed order keeps its location and currency.", 409);
         }
-        return this.prepareValues({ ...input, location: existing.location, currency_code: existing.currency_code,
+        const changes = await this.prepareValues({ ...input, location: { id: site.uuid, name: site.name }, currency_code: existing.currency_code,
           currency_exponent: existing.currency_exponent }, "update", { request, tx, existing });
+        return { ...changes, location: { id: site.uuid, name: existing.location.name } };
       },
     });
     return reply.send(formatSuccessResponse({ message: "Order updated.", data }));
@@ -257,12 +266,16 @@ class OrderController extends RestController<typeof orders> {
 
   readonly confirm = orderAction("Order confirmed", (orderId, actor, body) => {
     const key = body.idempotency_key;
+    if (body.expected_version !== undefined && typeof body.expected_version !== "string") {
+      throw new RequestError("Invalid order version");
+    }
     if (key !== undefined && (typeof key !== "string" || !key.trim() || key.trim().length > 128)) {
       throw new RequestError("Invalid confirmation reference");
     }
     return confirmOrder({
       orderId, actor,
       ...(typeof key === "string" ? { idempotencyKey: key.trim() } : {}),
+      ...(typeof body.expected_version === "string" ? { expectedVersion: body.expected_version } : {}),
       ...(Object.hasOwn(body, "discount") ? { discount: readDiscount(body.discount) } : {}),
     });
   }, { locationCheckedInTransaction: true });

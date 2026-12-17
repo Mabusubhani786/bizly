@@ -178,10 +178,10 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
     if (!binding) return
     void run(async () => {
       const snapshot = await getDeviceSnapshot(binding.device)
+      await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
       const grant = await getDeviceGrant(binding.device)
       const store = await openDeviceDatabase(grant.vendor_uuid, binding.device)
       try {
-        await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
         await store.storeSnapshot(snapshot)
         remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until, lifecycleGrant: grant.lifecycle_grant })
         toast.add({ title: "Device prepared for offline use.", type: "success" })

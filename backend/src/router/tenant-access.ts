@@ -25,9 +25,7 @@ export function tenantRouteAllowed(request: FastifyRequest, account: TenantAccou
   const read = request.method === "GET" || request.method === "HEAD";
   if (path === "/auth/me") return read;
   if (path === "/auth/change-password") return request.method === "POST";
-  if (path === "/users/:id") {
-    return read && (request.params as { id?: string }).id === account.uuid;
-  }
+  if (path === "/users/:id") return read;
   if (path === "/analytics") return read && account.revenue_visible;
   if (path === "/realtime/token") return request.method === "POST";
   if (path === "/receipts/:bill_code" || path === "/devices/:id/snapshot") return read;

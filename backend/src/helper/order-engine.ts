@@ -6,7 +6,7 @@ import { locations, realtimeOutbox, receiptOrders, reversals, stockBalances } fr
 import { recordConnectedStock } from "../db/sync-stock.ts";
 import { sellableName, soldStockUnits } from "../db/product-units.ts";
 import { queueTradingNotice } from "../db/workflow-delivery.ts";
-import { computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
+import { allocateSaleTotal, computeOrderTotals, type OrderDiscount } from "./order-totals.ts";
 import { databaseErrorCode, isSequentialId, isUuid, recordIdentity, RequestError } from "./rest.controller.ts";
 import { staffHas } from "../router/tenant-access.ts";
 
@@ -137,9 +137,12 @@ export function priceOrder(
   if (!Object.values(totals).every(Number.isSafeInteger)) {
     throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
   }
+  if (discount?.type === "fixed" && discount.value > totals.subtotal_minor) {
+    throw new OrderError("Discount cannot exceed the order subtotal", "DISCOUNT_LIMIT", 422);
+  }
   if (account.role === "VENDOR_STAFF") {
     const percentageCap = BigInt(totals.subtotal_minor) * BigInt(account.discountBps) / 10000n;
-    if (BigInt(totals.discount_minor) > percentageCap ||
+    if ((totals.grand_minor === 0 && totals.discount_minor > 0) || BigInt(totals.discount_minor) > percentageCap ||
         (account.discountMax !== null && totals.discount_minor > account.discountMax)) {
       throw new OrderError("Discount exceeds your allowed limit", "DISCOUNT_LIMIT", 403);
     }
@@ -147,9 +150,17 @@ export function priceOrder(
   return totals;
 }
 
+function allocateLineAmounts(items: Order["items"], totals: ReturnType<typeof priceOrder>) {
+  const grand = allocateSaleTotal(items, totals);
+  const discount = allocateSaleTotal(items, { ...totals, grand_minor: totals.discount_minor });
+  const tax = allocateSaleTotal(items, { ...totals, grand_minor: totals.tax_minor });
+  return items.map((line, index) => ({ ...line, total_minor: grand[index]!,
+    discount_minor: discount[index]!, tax_minor: tax[index]! }));
+}
+
 export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, prepare }: OrderContext & {
   expectedVersion: string;
-  prepare: (tx: Transaction, order: Order) => Promise<typeof orders.$inferInsert>;
+  prepare: (tx: Transaction, order: Order, site: Pick<typeof locations.$inferSelect, "id" | "uuid" | "name">) => Promise<typeof orders.$inferInsert>;
 }) {
   return getTradingDatabase().transaction(async tx => {
     const order = await lockOrder(tx, orderId);
@@ -159,7 +170,10 @@ export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, pr
         (account.role_code !== "VENDOR_STAFF" || !staffHas(account, "order.edit")))) {
       throw new OrderError("Order edit access denied", "ORDER_FORBIDDEN", 403);
     }
-    if (account.role_code === "VENDOR_STAFF" && !account.locations.some(site => String(site.id) === String(order.location.id))) {
+    const [site] = await tx.select({ id: locations.id, uuid: locations.uuid, name: locations.name }).from(locations)
+      .where(and(recordIdentity(locations, String(order.location.id)), eq(locations.is_active, true))).for("share");
+    if (account.role_code === "VENDOR_STAFF" && !account.locations.some(assigned =>
+      assigned.id === site?.uuid || String(assigned.id) === String(site?.id))) {
       throw new OrderError("Order not found", "ORDER_NOT_FOUND", 404);
     }
     if (order.status !== "confirmed" || order.payment_status !== "unpaid" || order.payments.length ||
@@ -169,16 +183,14 @@ export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, pr
     if (order.updated_time.toISOString() !== expectedVersion) {
       throw new OrderError("This order has changed. Reopen it before editing.", "ORDER_CHANGED", 409);
     }
-    const changes = await prepare(tx, order);
+    if (!site) throw new OrderError("Choose an active order location", "INACTIVE_LOCATION", 409);
+    const changes = await prepare(tx, order, site);
     const items = (changes.items ?? order.items).map(line => ({ ...line }));
     const rules = changes.rules ?? order.rules;
     const discount = changes.discount === undefined ? order.discount : changes.discount;
     const totals = priceOrder({ items, rules }, discount, {
       role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor,
     });
-    const [site] = await tx.select({ uuid: locations.uuid }).from(locations)
-      .where(and(recordIdentity(locations, String(order.location.id)), eq(locations.is_active, true))).for("share");
-    if (!site) throw new OrderError("Choose an active order location", "INACTIVE_LOCATION", 409);
     const locked = await lockProducts(tx, { items: [...order.items, ...items] });
     const deltas = new Map<string, { product: Product; location?: string; delta: number }>();
     const addDelta = (product: Product, inventory: NonNullable<Order["items"][number]["inventory"]>, qty: number) => {
@@ -220,7 +232,7 @@ export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, pr
       }
       await applyMovement(tx, product, delta, order.uuid, actor, "order_edited", location);
     }
-    const updated = await saveOrder(tx, order.id, actor, { ...changes, items, totals });
+    const updated = await saveOrder(tx, order.id, actor, { ...changes, items: allocateLineAmounts(items, totals), totals });
     const snapshot = (value: Order) => ({ items: value.items, totals: value.totals, discount: value.discount,
       order_type: value.order_type, menu: value.menu });
     await tx.insert(auditEvents).values({
@@ -232,8 +244,8 @@ export async function reviseConfirmedOrder({ orderId, actor, expectedVersion, pr
 }
 
 export async function confirmOrder({
-  orderId, actor, idempotencyKey, discount: requestedDiscount,
-}: OrderContext & { idempotencyKey?: string; discount?: OrderDiscount | null }) {
+  orderId, actor, idempotencyKey, expectedVersion, discount: requestedDiscount,
+}: OrderContext & { idempotencyKey?: string; expectedVersion?: string; discount?: OrderDiscount | null }) {
   try {
     return await getTradingDatabase().transaction(async (tx) => {
       const order = await lockOrder(tx, orderId);
@@ -255,6 +267,9 @@ export async function confirmOrder({
       }
       if (order.status !== "draft") {
         throw new OrderError("Only draft orders can be confirmed", "INVALID_STATUS", 409);
+      }
+      if (expectedVersion !== undefined && order.updated_time.toISOString() !== expectedVersion) {
+        throw new OrderError("This draft has changed. Reopen it before confirming.", "ORDER_CHANGED", 409);
       }
       if (!order.items.length) throw new OrderError("Cannot confirm an order with no items", "EMPTY_ORDER", 422);
 
@@ -299,7 +314,7 @@ export async function confirmOrder({
         created_by: String(actor.id),
       });
       return saveOrder(tx, order.id, actor, {
-        order_number: number, bill_code: number, status: "confirmed", totals, items: order.items, confirmed_at: at,
+        order_number: number, bill_code: number, status: "confirmed", totals, items: allocateLineAmounts(order.items, totals), confirmed_at: at,
         discount: discount ? { ...discount, rule_id: null, limit_bps: null } : null,
         idempotency_key: idempotencyKey ?? null,
       });

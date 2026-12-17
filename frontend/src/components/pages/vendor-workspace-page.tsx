@@ -615,7 +615,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
         {orderPage && (panel.mode === "create" || panel.mode === "edit") ? <VendorOrderForm
           key={String(row?.uuid ?? "new")} formId="vendor-record-form" draft={panel.mode === "edit" ? panel.row : undefined}
-          onSave={work => run(work, "Order draft saved.")} />
+          onSave={work => run(work, row?.status === "confirmed" ? "Order updated." : "Order draft saved.")} />
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
           </form>
@@ -757,7 +757,9 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                       ["inventory.adjust", "tenant.inventory.adjust"].includes(grant))) &&
                       <Button variant="outline" onClick={() => show({ mode: "adjust", row: panel.row, reference: crypto.randomUUID() })}>Adjust stock</Button>}
                     {orderPage && panel.row.status === "draft" && <Button disabled={busy} onClick={() =>
-                      runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", { idempotency_key: String(panel.row.uuid) })}>Confirm order</Button>}
+                      runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", {
+                        idempotency_key: String(panel.row.uuid), expected_version: panel.row.updated_time,
+                      })}>Confirm order</Button>}
                     {orderPage && ["confirmed", "completed"].includes(String(panel.row.status)) && panel.row.payment_status !== "paid" &&
                       <Button onClick={() => show({ mode: "payment", row: panel.row })}>Record payment</Button>}
                     {orderPage && panel.row.status === "confirmed" && <Button variant="outline" disabled={busy} onClick={() =>

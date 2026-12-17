@@ -53,26 +53,23 @@ export async function routeToOrganization<T>(request: FastifyRequest, reply: Fas
   const execute = async (trading: TradingDb, code?: string, staffLimit?: number, locationLimit?: number,
     vendor?: { vendor_id: string; vendor_name: string }) => {
     if (selection === "protected") {
-      if (!isUuid(claims?.sub)) return fail(401, "Invalid session.");
+      if (!isUuid(claims?.sub) || !isUuid(claims.sid)) return fail(401, "Invalid session. Sign in again.");
       const [account] = await trading.select({
         uuid: users.uuid, role_code: users.role_code, permissions: users.permissions, locations: users.locations,
         revenue_visible: users.revenue_visible, discount_limit_bps: users.discount_limit_bps,
         discount_max_minor: users.discount_max_minor, must_change_password: users.must_change_password,
       }).from(users).where(and(eq(users.uuid, claims.sub), eq(users.status, "active")));
       if (!account || !tenantRouteAllowed(request, account)) return fail(403, "Workspace access denied.");
-      if (claims.sid && account.must_change_password &&
+      if (account.must_change_password &&
           !["/api/v1/auth/me", "/api/v1/auth/change-password"].includes(request.routeOptions.url ?? "")) {
         return fail(403, "Change your password before using this workspace.");
       }
-      if (claims.sid !== undefined) {
-        if (!isUuid(claims.sid)) return fail(401, "Invalid session.");
-        const [session] = await trading.update(userAuthTokens).set({ last_activity_at: sql`now()` }).where(and(
-          eq(userAuthTokens.uuid, claims.sid), eq(userAuthTokens.user_id, claims.sub), eq(userAuthTokens.is_revoked, false),
-          gt(userAuthTokens.refresh_expires_at, sql`now()`),
-          sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
-        )).returning({ id: userAuthTokens.id });
-        if (!session) return fail(401, "Session revoked or expired.");
-      }
+      const [session] = await trading.update(userAuthTokens).set({ last_activity_at: sql`now()` }).where(and(
+        eq(userAuthTokens.uuid, claims.sid), eq(userAuthTokens.user_id, claims.sub), eq(userAuthTokens.is_revoked, false),
+        gt(userAuthTokens.refresh_expires_at, sql`now()`),
+        gt(userAuthTokens.last_activity_at, sql`now() - interval '30 minutes'`),
+      )).returning({ id: userAuthTokens.id });
+      if (!session) return fail(401, "Session revoked or expired.");
       setTenantAccount(request, account);
     }
     return code ? withTradingDatabase(trading, code, run, staffLimit, locationLimit, vendor) : run();

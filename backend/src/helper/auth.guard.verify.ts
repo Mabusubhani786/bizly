@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fastify from "fastify";
 import { client, db } from "../../drizzle/index.ts";
-import { orders, PAYMENT_METHODS, users } from "../../drizzle/schema.ts";
+import { orders, PAYMENT_METHODS, userAuthTokens, users } from "../../drizzle/schema.ts";
 import { generateAccessToken, generateRefreshToken } from "./jwtTokenGenerater.ts";
 import registerRoutes from "../router/index.ts";
 
@@ -27,13 +27,21 @@ try {
   })).statusCode, 401);
   assert.equal((await app.inject({
     url: path("/categories"), headers: { authorization: "Bearer " + access },
-  })).statusCode, 403);
+  })).statusCode, 401);
 
   const fixtureUrl = process.env.BIZLY_TEST_CLUSTER_URL;
   if (fixtureUrl && fixtureUrl === process.env.DATABASE_URL && new URL(fixtureUrl).hostname === "127.0.0.1") {
-    await db.insert(users).values({ uuid: identity.sub, email: identity.email, role_code: "VENDOR_OWNER", status: "active" });
+    await db.insert(users).values({ uuid: identity.sub, email: identity.email, role_code: "VENDOR_OWNER", status: "active",
+      must_change_password: false });
+    const sid = randomUUID();
+    await db.insert(userAuthTokens).values({ uuid: sid, user_id: identity.sub, refresh_token_hash: randomUUID(),
+      refresh_expires_at: new Date(Date.now() + 60_000), last_activity_at: new Date() });
     assert.equal((await app.inject({
       url: path("/categories"), headers: { authorization: "Bearer " + access },
+    })).statusCode, 401);
+    const currentAccess = generateAccessToken({ ...identity, sid }).token;
+    assert.equal((await app.inject({
+      url: path("/categories"), headers: { authorization: "Bearer " + currentAccess },
     })).statusCode, 200);
     const location = { id: randomUUID(), name: "Test counter" };
     for (const method of PAYMENT_METHODS) {
@@ -45,7 +53,7 @@ try {
       }).returning();
       const url = path(`/orders/${order!.uuid}/payments`);
       const record = (method: string) => app.inject({ method: "POST", url,
-        headers: { authorization: "Bearer " + access }, payload: { method } });
+        headers: { authorization: "Bearer " + currentAccess }, payload: { method } });
       assert.equal((await app.inject({ method: "POST", url, payload: { method } })).statusCode, 401);
       assert.equal((await record("Other")).statusCode, 422);
       const paid = await Promise.all([record(method), record(method)]);

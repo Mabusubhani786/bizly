@@ -1,99 +1,81 @@
 import "dotenv/config";
 import { parseArgs } from "node:util";
-import { hashPassword, verifyPassword } from "../helper/password.helper.ts";
-import { ClusterConnections, databaseErrorCode, DatabaseSetupError, PARENT_DATABASE, withClusterLock } from "./database-address.ts";
+import { hashPassword } from "../helper/password.helper.ts";
+import { ClusterConnections, databaseErrorCode, DatabaseSetupError, PARENT_DATABASE, validateVendorCode, withClusterLock } from "./database-address.ts";
 import { demoUserPassword } from "./demo-user-password.ts";
 
-type UserPassword = { uuid: string; password: string | null };
-type PasswordChange = { uuid: string; previousPassword: string | null; hash: string };
-type DatabaseReset = { name: string; client: ReturnType<ClusterConnections["connect"]>; changes: PasswordChange[] };
-
-async function resetPasswords(connections: ClusterConnections) {
+async function resetPasswords(connections: ClusterConnections, code: string) {
   await withClusterLock(connections, null, async (catalog) => {
     const parent = connections.connect(PARENT_DATABASE);
-    const clients = [parent];
-    let database = PARENT_DATABASE;
     try {
-      const [identity] = await parent<{ name: string }[]>`select current_database() as name`;
-      if (identity?.name !== PARENT_DATABASE) throw new DatabaseSetupError("Unexpected parent database identity.");
-
-      const vendors = await parent<{ name: string; code: string; ready: boolean }[]>`
-        select vendor_name as name, organization_code as code, database_status = 'ready' as ready
-        from public.vendor where status <> 'purged' order by vendor_name
+      const [target] = await parent<{ name: string }[]>`
+        select vendor_name as name from public.vendor
+        where organization_code = ${code} and status = 'active' and database_status = 'ready'
       `;
-      const targets = [{ name: PARENT_DATABASE, code: null, ready: true }, ...vendors];
-      const resets: DatabaseReset[] = [];
-
-      for (const { name, code, ready } of targets) {
-        database = name;
-        const [entry] = await catalog<{ marker: string | null }[]>`
-          select shobj_description(oid, 'pg_database') as marker from pg_database where datname = ${name}
+      if (!target) throw new DatabaseSetupError("Active demo organization not found.");
+      const [entry] = await catalog<{ marker: string | null; demo: boolean }[]>`
+        select shobj_description(d.oid, 'pg_database') as marker,
+          exists (select 1 from pg_db_role_setting s where s.setdatabase = d.oid
+            and s.setrole = 0 and 'bizly.local_demo=on' = any(s.setconfig)) as demo
+        from pg_database d where d.datname = ${target.name}
+      `;
+      if (entry?.marker !== "bizly-managed:" + target.name) throw new DatabaseSetupError("Database is missing its Bizly management marker.");
+      if (!entry.demo) throw new DatabaseSetupError("The target must be provisioned with --local-demo.");
+      const demo = connections.connect(target.name);
+      try {
+        const [identity] = await demo<{ name: string; code: string | null }[]>`
+          select current_database() as name,
+            (select organization_code from public.business where business_key = 'business') as code
         `;
-        if (!entry && !ready) continue;
-        if (entry?.marker !== "bizly-managed:" + name) throw new DatabaseSetupError("Database is missing its Bizly management marker.");
+        if (identity?.name !== target.name || identity.code !== code) {
+          throw new DatabaseSetupError("The target does not match the demo organization.");
+        }
 
-        const client = code ? connections.connect(name) : parent;
-        if (code) {
-          clients.push(client);
-          const [layout] = await client<{ name: string; hasUsers: boolean }[]>`
-            select current_database() as name, to_regclass('public."user"') is not null as "hasUsers"
+        const count = await demo.begin(async (tx) => {
+          await tx`set local lock_timeout = '5s'`;
+          const accounts = await tx<{ uuid: string }[]>`
+            select uuid from public."user" where status = 'active' and role_code in ('VENDOR_OWNER', 'VENDOR_STAFF')
+            order by id for update
           `;
-          if (layout?.name !== name) throw new DatabaseSetupError("Unexpected vendor database identity.");
-          if (!layout.hasUsers && !ready) continue;
-          const [profile] = await client<{ code: string | null }[]>`
-            select organization_code as code from public.business where business_key = 'business'
-          `;
-          if (profile?.code !== code) throw new DatabaseSetupError("Vendor database does not match its registry entry.");
-        }
-
-        const rows = await client<UserPassword[]>`select uuid, password from public."user" order by id`;
-        const changes: PasswordChange[] = [];
-        for (const row of rows) {
-          if (row.password && await verifyPassword(demoUserPassword, row.password)) continue;
-          changes.push({ uuid: row.uuid, previousPassword: row.password, hash: await hashPassword(demoUserPassword) });
-        }
-        resets.push({ name, client, changes });
-      }
-
-      for (const { name, client, changes } of resets) {
-        database = name;
-        if (changes.length) {
-          await client.begin(async (tx) => {
-            await tx`set local lock_timeout = '5s'`;
-            for (const { uuid, previousPassword, hash } of changes) {
-              const [updated] = await tx`update public."user" set password = ${hash}
-                where uuid = ${uuid} and password is not distinct from ${previousPassword} returning id`;
-              if (!updated) throw new DatabaseSetupError("A user changed during the reset. Rerun the command to finish.");
-            }
-          });
-        }
-        const stored = await client<UserPassword[]>`select uuid, password from public."user"`;
-        for (const row of stored) {
-          if (!row.password || !await verifyPassword(demoUserPassword, row.password)) {
-            throw new DatabaseSetupError("A stored password did not match. Rerun the command to finish.");
+          for (const { uuid } of accounts) {
+            const hash = await hashPassword(demoUserPassword);
+            await tx`update public."user" set password = ${hash}, one_time_token = null,
+              failed_login_count = 0, locked_until = null where uuid = ${uuid}`;
+            await tx`update public.user_auth_token set is_revoked = true, revoked_at = now()
+              where user_id = ${uuid} and not is_revoked`;
           }
-        }
-        console.log(`${name}: updated ${changes.length}, verified ${stored.length} user passwords.`);
+          return accounts.length;
+        });
+        console.log(`${code}: reset ${count} active demo accounts and revoked their sessions.`);
+      } finally {
+        await demo.end({ timeout: 5 });
       }
-    } catch (error) {
-      const detail = error instanceof DatabaseSetupError ? error.message : databaseErrorCode(error) ?? "database operation failed";
-      throw new DatabaseSetupError(`${database}: ${detail}`);
     } finally {
-      await Promise.allSettled(clients.map((client) => client.end({ timeout: 5 })));
+      await parent.end({ timeout: 5 });
     }
   });
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { help: { type: "boolean" } } });
+  const { values } = parseArgs({ options: {
+    help: { type: "boolean" }, organization: { type: "string" }, confirm: { type: "string" },
+  } });
   if (values.help) {
-    console.log("npm run db:passwords:demo resets Bizly application user passwords in the configured demo cluster.");
+    console.log("npm run db:passwords:demo -- --organization CODE --confirm CODE resets a marked local demo organization.");
     return;
   }
-  await resetPasswords(ClusterConnections.fromEnv(process.env));
+  if (!values.organization || values.confirm !== values.organization) {
+    throw new DatabaseSetupError("Supply --organization and an exact matching --confirm.");
+  }
+  const connections = ClusterConnections.fromEnv(process.env);
+  const url = new URL(connections.urlFor(PARENT_DATABASE));
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.searchParams.has("host")) {
+    throw new DatabaseSetupError("Demo password reset requires a loopback PostgreSQL host.");
+  }
+  await resetPasswords(connections, validateVendorCode(values.organization));
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof DatabaseSetupError ? error.message : "Demo password reset failed.");
+  console.error(error instanceof DatabaseSetupError ? error.message : databaseErrorCode(error) ?? "Demo password reset failed.");
   process.exitCode = 1;
 });

@@ -231,6 +231,7 @@ export async function flushDeviceQueue(db: Awaited<ReturnType<typeof openDeviceD
     const acknowledgement = await uploadDeviceReceipt(grant, record)
     await db.acknowledge(record.reference, acknowledgement.status)
   }
+  if (status !== "active" && status !== "read_only") return status
   for (const record of await db.waiting(2000)) {
     if (record.status !== "needs_attention") continue
     const outcome = await deviceReceiptStatus(grant, record.reference)

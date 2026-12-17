@@ -15,7 +15,7 @@ type Product = { id: number; uuid: string; name: string; variant_name?: string |
 type Location = { id: number; uuid: string; name: string; is_active: boolean; is_default: boolean }
 type Business = { currency_code: string; currency_exponent: number }
 type OrderMenu = { uuid: string; name: string; items: { product_id: string | number; price_minor: number | null }[] }
-type DraftLine = { id: string; product_id: string | number; qty: number }
+type DraftLine = { id: string; product_id: string | number; qty: number; unit_price_minor: number }
 const totalFields = {
   subtotal_minor: "Subtotal", discount_minor: "Discount", taxable_base_minor: "Taxable base",
   tax_minor: "Tax", charge_minor: "Charges", grand_minor: "Total",
@@ -109,8 +109,11 @@ export function VendorOrderForm({ formId, draft, onSave }: {
     const quantity = Number(line.quantity)
     if (!product || !Number.isSafeInteger(quantity) || quantity <= 0) return []
     const offer = activeMenu?.items.find(item => item.product_id === product.uuid || item.product_id === product.id)
+    const captured = confirmed && menuChoice === (draftMenu?.id ?? "regular")
+      ? original.find(item => item.id === line.id && (item.product_id === product.uuid || item.product_id === product.id))
+      : undefined
     return [{ id: line.id, product_id: product.uuid, name: productLabel(product), qty: quantity,
-      unit_price_minor: offer?.price_minor ?? product.price_minor }]
+      unit_price_minor: captured?.unit_price_minor ?? offer?.price_minor ?? product.price_minor }]
   })
   function updateLine(id: string, change: { product?: string; quantity?: string }) {
     setLines(current => current.map(line => line.id === id ? { ...line, ...change } : line))

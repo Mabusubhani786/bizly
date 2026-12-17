@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { menuAvailableAt } from "./menu-schedule.ts";
-import { computeOrderTotals, reconcileSaleTotals } from "./order-totals.ts";
+import { allocateSaleTotal, computeOrderTotals, reconcileSaleTotals } from "./order-totals.ts";
 
 const totals = computeOrderTotals(
   [{ unit_price_minor: 1250, qty: 2 }],
@@ -11,6 +11,16 @@ assert.equal(totals.subtotal_minor, 2500);
 assert.equal(totals.discount_minor, 250);
 assert.equal(totals.tax_minor, 225);
 assert.equal(totals.grand_minor, 2475);
+
+const splitLines = [{ unit_price_minor: 101, qty: 1 }, { unit_price_minor: 101, qty: 2 }];
+const splitTotals = computeOrderTotals(splitLines, [
+  { kind: "charge", value_type: "fixed", value: 8, is_inclusive: false, is_taxable: true },
+  { kind: "tax", value_type: "percent", value: 500, is_inclusive: false },
+], { type: "percent", value: 1000 });
+assert.equal(splitTotals.taxable_base_minor, 281);
+assert.equal(splitTotals.tax_minor, 14);
+assert.equal(splitTotals.grand_minor, 295);
+assert.deepEqual(allocateSaleTotal(splitLines, splitTotals), [98, 197]);
 
 // --- Receipt reconciliation ------------------------------------------------
 const line = { unit_price_minor: 100, qty: 2, discount_minor: 20, tax_minor: 9, total_minor: 189 };

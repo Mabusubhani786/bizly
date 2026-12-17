@@ -13,8 +13,8 @@ import cors from "@fastify/cors";
 import { and, eq, sql } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
-import { images, ownerActivations, plans, platformAdmins, platformJobs, platformSessions, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
-import { auditEvents, categories, menus, notifications, pricingRules, products, users } from "../../drizzle/schema.ts";
+import { images, ownerActivations, plans, platformAdmins, platformHealth, platformJobs, platformSessions, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
+import { auditEvents, categories, menus, notifications, orders, pricingRules, products, stockLedger, users } from "../../drizzle/schema.ts";
 import { cashSessions, importBatches, locations, stockBalances } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
 import { ClusterConnections, connectionUrlForLog } from "./database-address.ts";
@@ -384,6 +384,8 @@ try {
   assert.equal(overview.vendors.find((row: { status: string }) => row.status === "active").count, 1);
   assert.deepEqual(Object.keys(overview.trading ?? {}), []);
   await refreshPlatformHealth(worker);
+  await parent.db.update(platformHealth).set({ metrics: sql`${JSON.stringify({ orderCount: 0, heldReceipts: 0, privateSample: "Tenant-only data" })}::jsonb` })
+    .where(eq(platformHealth.key, "trading"));
   assert.equal((await check(200, "GET", vendorPath, undefined, admin.access_token)).organization_details.business_description, "Small-batch coffee profile");
   const healthy = await check(200, "GET", "/platform/overview", undefined, admin.access_token);
   assert.equal(healthy.worker_available, true);
@@ -416,14 +418,43 @@ try {
   await check(200, "PATCH", `/users/${createdContender.uuid}`, { status: "deactivated" }, owner.access_token);
   const staffSession = await check(200, "POST", "/auth/sign-in", staffLogin);
   await check(200, "GET", "/products", undefined, staffSession.access_token);
+  const staffBusiness = await check(200, "GET", "/business", undefined, staffSession.access_token);
+  assert.deepEqual(staffBusiness.locations.map(({ id }: { id: string }) => id), [site.uuid]);
   await check(200, "GET", "/locations", undefined, staffSession.access_token);
   await check(200, "GET", `/users/${staffRecord.uuid}`, undefined, staffSession.access_token);
+  await check(404, "GET", `/users/${ownerRecord!.uuid}`, undefined, staffSession.access_token);
   await check(403, "GET", "/users", undefined, staffSession.access_token);
   await check(403, "GET", "/pricing_rules", undefined, staffSession.access_token);
   await check(403, "GET", "/audit_events", undefined, staffSession.access_token);
   await check(403, "GET", "/analytics", undefined, staffSession.access_token);
   await check(403, "PATCH", "/business", { name: "Unauthorized" }, staffSession.access_token);
   await check(403, "POST", "/categories", { name: "Unauthorized" }, staffSession.access_token);
+  await check(404, "PATCH", `/users/${staffRecord.uuid}`, {
+    locations: [{ id: randomUUID(), name: "Foreign site" }],
+  }, owner.access_token);
+  const [localLedger, otherLedger] = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const sites = await trading.select().from(locations);
+    return Promise.all([site.uuid, sites.find(location => location.uuid !== site.uuid)!.uuid].map(async locationUuid => {
+      const actor = { id: ownerRecord!.uuid, name: "Fixture Owner" };
+      const [order] = await trading.insert(orders).values({
+        order_type: "take_away", location: { id: locationUuid, name: "Fixture site" }, creator: actor,
+        currency_code: "INR", currency_exponent: 2,
+      }).returning();
+      const [entry] = await trading.insert(stockLedger).values({
+        delta: 1, before: 0, after: 1, order_id: order!.uuid, actor,
+        reason: "access-scope-fixture", product: { id: randomUUID(), name: "Fixture product" },
+      }).returning();
+      return entry!;
+    }));
+  });
+  assert.ok(localLedger && otherLedger);
+  await check(403, "GET", `/stock_ledger/${localLedger.uuid}`, undefined, staffSession.access_token);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["tenant.inventory.adjust"] }, owner.access_token);
+  await check(200, "GET", `/stock_ledger/${localLedger.uuid}`, undefined, staffSession.access_token);
+  await check(404, "GET", `/stock_ledger/${otherLedger.uuid}`, undefined, staffSession.access_token);
+  await check(200, "GET", `/stock_ledger/${otherLedger.uuid}`, undefined, owner.access_token);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: [] }, owner.access_token);
+  await check(403, "GET", `/stock_ledger/${localLedger.uuid}`, undefined, staffSession.access_token);
   const previewPath = "/import_batches/preview";
   const categoryUpload = { entity: "categories", filename: "categories.csv",
     content: Buffer.from("name,description\nImported category,Imported description\n").toString("base64") };
@@ -767,6 +798,9 @@ try {
   assert.ok(eligibleMenus.json().data.some((menu: { uuid: string }) => menu.uuid === editMenu.uuid));
   const editQuote = await check(200, "POST", "/orders/preview", revisionSale, owner.access_token);
   assert.equal(editQuote.grand_minor, 750);
+  await check(422, "POST", "/orders/preview", { ...revisionSale, discount: { type: "fixed", value: 801 } }, owner.access_token);
+  const catalogQuote = await check(200, "POST", "/orders/preview", { ...revisionSale, menu: null }, owner.access_token);
+  assert.equal(catalogQuote.grand_minor, 950);
   await check(409, "POST", "/orders", { ...revisionSale, expected_totals: { ...editQuote, grand_minor: 1 } }, owner.access_token);
   const zeroRule = await check(201, "POST", "/pricing_rules", {
     name: "Quote version fixture", kind: "charge", value_type: "fixed", value: 0, is_auto_apply: true,
@@ -779,13 +813,44 @@ try {
   const editing = await check(201, "POST", "/orders", { ...revisionSale, expected_totals: editQuote }, owner.access_token);
   assert.equal(editing.menu.name, "Revision offer");
   const editingPath = `/orders/${editing.uuid}`;
-  const editConfirmed = await check(200, "POST", editingPath + "/confirm", {}, owner.access_token);
+  await check(409, "POST", editingPath + "/confirm", { expected_version: new Date(0).toISOString() }, owner.access_token);
+  const editConfirmed = await check(200, "POST", editingPath + "/confirm", { expected_version: editing.updated_time }, owner.access_token);
   assert.deepEqual({ ...editConfirmed.totals, pricing_version: editQuote.pricing_version }, editQuote);
+  assert.deepEqual(editConfirmed.items.map((item: { total_minor: number; discount_minor: number }) =>
+    [item.total_minor, item.discount_minor]), [[750, 50]]);
   const revision = { expected_version: editConfirmed.updated_time, items: [{ ...editConfirmed.items[0], qty: 2 }] };
   await check(403, "PATCH", editingPath + "/revision", revision, staffSession.access_token);
   await check(409, "PATCH", editingPath + "/revision", { ...revision, items: [{ ...revision.items[0], qty: 4 }] }, owner.access_token);
-  const edited = await check(200, "PATCH", editingPath + "/revision", revision, owner.access_token);
-  assert.equal(edited.totals.grand_minor, 1550);
+  assert.equal((await check(200, "GET", editingPath, undefined, owner.access_token)).updated_time, editConfirmed.updated_time);
+  await check(200, "PATCH", `/products/${editProduct.uuid}`, { price_minor: 1200 }, owner.access_token);
+  await check(200, "PATCH", `/menus/${editMenu.uuid}`, { items: [{ ...menuItem, price_minor: 900 }] }, owner.access_token);
+  assert.equal((await check(200, "GET", editingPath, undefined, owner.access_token)).items[0].unit_price_minor, 800);
+  await check(200, "PATCH", `/users/${staffRecord.uuid}`, { permissions: ["tenant.order.edit"] }, owner.access_token);
+  const outside = await check(201, "POST", "/orders", {
+    ...orderDraft, location: { id: patio, name: "Patio" }, currency_code: vendorInput.currency_code, currency_exponent: 2,
+  }, owner.access_token);
+  const outsidePath = `/orders/${outside.uuid}`;
+  const outsideConfirmed = await check(200, "POST", outsidePath + "/confirm", {}, owner.access_token);
+  await check(404, "PATCH", outsidePath + "/revision", { expected_version: outsideConfirmed.updated_time, customer_name: "Blocked" }, staffSession.access_token);
+  const legacyLocationOrder = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
+    const [originalSite] = await trading.select().from(locations).where(eq(locations.uuid, site.uuid));
+    assert.ok(originalSite);
+    const [legacy] = await trading.update(orders).set({ location: { id: originalSite.id, name: site.name } })
+      .where(eq(orders.uuid, editing.uuid)).returning({ version: orders.updated_time });
+    return legacy!;
+  });
+  const edited = await check(200, "PATCH", editingPath + "/revision", {
+    ...revision, expected_version: legacyLocationOrder.version.toISOString(), location: { id: site.uuid, name: site.name }, discount: null,
+  }, staffSession.access_token);
+  assert.equal(edited.location.id, site.uuid);
+  assert.equal(edited.totals.grand_minor, 1600);
+  assert.equal(edited.items[0].total_minor, 1600);
+  assert.equal(edited.items[0].unit_price_minor, 800);
+  const [editAudit] = await withVendorDatabase(parent.db, vendor.uuid, credentials, trading =>
+    trading.select().from(auditEvents).where(eq(auditEvents.action, "order.edited")));
+  assert.equal(editAudit?.actor.id, staffRecord.uuid);
+  assert.deepEqual([editAudit?.before, editAudit?.after].map(snapshot =>
+    (snapshot as { totals: { grand_minor: number } }).totals.grand_minor), [750, 1600]);
   await check(409, "PATCH", editingPath + "/revision", revision, owner.access_token);
   await check(200, "POST", editingPath + "/complete", {}, owner.access_token);
   await check(409, "PATCH", editingPath + "/revision", { ...revision, expected_version: edited.updated_time }, owner.access_token);
@@ -798,6 +863,20 @@ try {
   assert.deepEqual(firstAdjustment, { before: 1, after: 3 });
   assert.deepEqual(await check(200, "POST", "/stock_balances/adjust", adjustment, owner.access_token), firstAdjustment);
   await check(409, "POST", "/stock_balances/adjust", { ...adjustment, quantity: 3 }, owner.access_token);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: vendorInput.timezone, weekday: "short" }).format(new Date());
+  const tomorrow = (["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday) + 1) % 7;
+  await check(200, "PATCH", `/menus/${editMenu.uuid}`, { schedule: { days: [tomorrow], start: "10:00", end: "11:00" } }, owner.access_token);
+  const afterSchedule = await api.inject({ url: "/api/v1/orders/menus", headers: bearerHeaders(owner.access_token) });
+  assert.ok(!afterSchedule.json().data.some((menu: { uuid: string }) => menu.uuid === editMenu.uuid));
+  await check(409, "POST", "/orders/preview", revisionSale, owner.access_token);
+  await withVendorDatabase(parent.db, vendor.uuid, credentials, trading => trading.insert(products).values(
+    Array.from({ length: 101 }, (_, index) => ({ name: `Scale checkout fixture ${index}`, price_minor: 100 }))));
+  const beyondPage = await check(201, "POST", "/products", { name: "Scale checkout fixture latest", price_minor: 100 }, owner.access_token);
+  const pageTwo = await api.inject({
+    url: "/api/v1/products?q=Scale%20checkout%20fixture&page=2&limit=100", headers: bearerHeaders(owner.access_token),
+  });
+  assert.equal(pageTwo.json().pagination.total_record_count, 102);
+  assert.ok(pageTwo.json().data.some((product: { uuid: string }) => product.uuid === beyondPage.uuid));
 
   const grant = await check(200, "POST", "/vendor/device-grants", { device_uuid: deviceUuid }, owner.access_token);
   const lifecycle = `/platform/vendors/${vendor.uuid}/lifecycle`;

@@ -6,7 +6,7 @@ import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
 import { auditEvents, business, categories, menus, notifications, pricingRules, products, orders, userAuthTokens, users } from "../../drizzle/schema.ts";
-import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, dailySales, devices, deviceUsers, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, readDeviceSnapshot, refreshDeviceSnapshots, registerDevice } from "./device-setup.ts";
@@ -184,6 +184,24 @@ try {
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/refresh",
       payload: { refresh_token: usernameTokens.refresh_token },
     })).statusCode, 401);
+    const [legacy] = (await signInWithUsername(vendor.organization_code)).json().data;
+    await withVendorDatabase(db, vendor.uuid, credentials, trading => trading.update(userAuthTokens)
+      .set({ last_activity_at: null })
+      .where(eq(userAuthTokens.refresh_token_hash, hashToken(legacy.refresh_token))));
+    assert.equal((await api.inject({ url: "/api/v1/business", headers: bearerHeaders(legacy.access_token) })).statusCode, 401);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/refresh",
+      payload: { refresh_token: legacy.refresh_token },
+    })).statusCode, 401);
+    const [revoked] = (await signInWithUsername(vendor.organization_code)).json().data;
+    const revoke = (all_sessions = false) => api.inject({ method: "POST", url: "/api/v1/auth/revoke",
+      payload: { access_token: revoked.access_token, all_sessions },
+    });
+    assert.equal((await revoke()).statusCode, 200);
+    assert.equal((await revoke(true)).statusCode, 401);
+    assert.equal((await api.inject({ url: "/api/v1/business", headers: bearerHeaders(revoked.access_token) })).statusCode, 401);
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/refresh",
+      payload: { refresh_token: revoked.refresh_token },
+    })).statusCode, 401);
     assert.equal((await signInWithUsername(bravo.organization_code)).statusCode, 401);
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/auth/sign-in", payload: {
       customer_code: vendor.organization_code, organization_code: bravo.organization_code,
@@ -260,6 +278,9 @@ try {
     const downloaded = await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`, headers });
     assert.equal(downloaded.statusCode, 200, downloaded.body);
     const [snapshot] = downloaded.json().data;
+    const mintDeviceGrant = () => api.inject({ method: "POST", url: "/api/v1/vendor/device-grants", headers,
+      payload: { device_uuid: apiTill.uuid } });
+    assert.equal((await mintDeviceGrant()).statusCode, 403);
     const acknowledge = () => api.inject({ method: "POST", url: `/api/v1/devices/${apiTill.uuid}/snapshot/acknowledge`,
       headers, payload: { snapshot_uuid: snapshot.uuid } });
     assert.equal((await acknowledge()).statusCode, 200);
@@ -271,10 +292,12 @@ try {
     const deniedDevice = await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`,
       headers: bearerHeaders(bravoSession.access_token) });
     assert.equal(deniedDevice.statusCode, 404);
-    const grant = await api.inject({ method: "POST", url: "/api/v1/vendor/device-grants", headers,
-      payload: { device_uuid: apiTill.uuid } });
+    const grant = await mintDeviceGrant();
     assert.equal(grant.statusCode, 200, grant.body);
     const deviceHeaders = { "x-device-grant": grant.json().data[0].device_grant };
+    const lifecycleHeaders = { "x-device-grant": grant.json().data[0].lifecycle_grant };
+    assert.equal((await api.inject({ url: "/api/v1/device/lifecycle", headers: lifecycleHeaders })).json().data[0].status, "active");
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/device/receipts", headers: lifecycleHeaders, payload: {} })).statusCode, 401);
     const uploadAt = new Date().toISOString();
     const uploadReceipt = (reference: string, sequence: number, kind: string, payload: object) =>
       api.inject({ method: "POST", url: "/api/v1/device/receipts", headers: deviceHeaders,
@@ -286,6 +309,21 @@ try {
     const acknowledgement = await api.inject({ url: "/api/v1/device/receipts/api-float", headers: deviceHeaders });
     assert.equal(acknowledgement.statusCode, 200, acknowledgement.body);
     assert.equal(acknowledgement.json().data[0].status, "applied");
+    await withVendorDatabase(db, vendor.uuid, credentials, trading => trading.update(deviceUsers)
+      .set({ offline_until: new Date(Date.now() - 1000) }).where(eq(deviceUsers.device_id, apiTill.uuid)));
+    assert.equal((await api.inject({ url: "/api/v1/device/lifecycle", headers: lifecycleHeaders })).json().data[0].status, "read_only");
+    assert.equal((await api.inject({ url: `/api/v1/devices/${apiTill.uuid}/snapshot`, headers })).statusCode, 404);
+    const expiredUpload = await api.inject({
+      method: "POST", url: "/api/v1/device/receipts", headers: deviceHeaders,
+      payload: { reference: "expired-drawer", sequence: 3, kind: "cash_open", version: 1,
+        occurredAt: new Date().toISOString(), payload: { drawer: "Expired", openingMinor: 300 } },
+    });
+    assert.equal(expiredUpload.json().data[0].status, "needs_attention");
+    await withVendorDatabase(db, vendor.uuid, credentials, trading => trading.update(deviceUsers)
+      .set({ revoked_at: new Date() }).where(eq(deviceUsers.device_id, apiTill.uuid)));
+    assert.equal((await api.inject({ url: "/api/v1/device/lifecycle", headers: lifecycleHeaders })).json().data[0].status, "suspended");
+    assert.equal((await api.inject({ url: "/api/v1/device/receipts/api-float", headers: deviceHeaders })).statusCode, 404);
+    assert.equal((await mintDeviceGrant()).statusCode, 404);
     assert.equal((await api.inject({ method: "PATCH", url: `/api/v1/devices/${apiTill.uuid}/status`,
       headers, payload: { status: "suspended" } })).statusCode, 200);
     assert.equal((await api.inject({ url: "/api/v1/device/lifecycle", headers: deviceHeaders })).json().data[0].status, "suspended");

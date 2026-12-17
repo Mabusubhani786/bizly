@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import RestController, { RequestError } from "@/helper/rest.controller.ts";
 import { business, users } from "../../drizzle/schema.ts";
@@ -7,6 +7,7 @@ import { currentOrganizationCode } from "../../drizzle/index.ts";
 import { parseVendorProfile } from "../db/vendor-profile.ts";
 import type { AuthedRequest } from "../helper/auth.guard.ts";
 import type { TradingDb, TradingTransaction } from "../db/workflow-connections.ts";
+import { tenantAccount } from "../router/tenant-access.ts";
 
 export async function requireVendorOwner(db: Pick<TradingDb | TradingTransaction, "select">, request: FastifyRequest) {
   const actor = (request as AuthedRequest).auth?.sub;
@@ -22,6 +23,12 @@ export default new RestController(business, {
   resource: "business",
   singleton: { upsertOn: business.business_key },
   filter: () => eq(business.business_key, "business"),
+  readColumns(request): Record<string, SQL> {
+    const account = tenantAccount(request);
+    if (account?.role_code !== "VENDOR_STAFF") return {};
+    return { locations: sql`coalesce((select jsonb_agg(site) from jsonb_array_elements(${business.locations}) as site
+      where ${inArray(sql`site->>'id'`, account.locations.map(site => String(site.id)))}), '[]'::jsonb)` };
+  },
   writable: ["name", "business_description", "business_type", "business_type_label", "logo_url", "owner_image_url", "background_image_url",
     "address", "phone", "email", "country", "timezone", "currency_code",
     "currency_exponent", "tax_registration_number", "receipt_header", "receipt_footer",

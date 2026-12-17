@@ -37,7 +37,7 @@ export interface JwtUserRevokeRequestBody {
   access_token: string;
   /** Revoke just this device's session (default) or every session for the user. */
   all_sessions?: boolean;
-  /** Required for a single-session revoke: picks the exact session to kill. */
+  /** Accepted for compatibility with existing clients. */
   refresh_token?: string;
 }
 
@@ -167,6 +167,7 @@ class JwtUserController {
         // Hashed, never the token itself (stack §7.3).
         refresh_token_hash: hashToken(refreshToken.token),
         refresh_expires_at: refreshToken.expiresAt,
+        last_activity_at: sql`now()`,
         is_revoked: false,
         device_info: deviceInfo,
         ip_address: ipAddress,
@@ -230,7 +231,7 @@ class JwtUserController {
         eq(userAuthTokens.refresh_token_hash, oldHash),
         eq(userAuthTokens.user_id, claims.sub),
         eq(userAuthTokens.is_revoked, false),
-        sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
+        gt(userAuthTokens.last_activity_at, sql`now() - interval '30 minutes'`),
       )).limit(1);
 
       if (!tokenRecord) {
@@ -284,7 +285,7 @@ class JwtUserController {
         eq(userAuthTokens.id, tokenRecord.id),
         eq(userAuthTokens.is_revoked, false),
         eq(userAuthTokens.refresh_token_hash, oldHash),
-        sql`coalesce(${userAuthTokens.last_activity_at}, ${userAuthTokens.updated_time}) > now() - interval '30 minutes'`,
+        gt(userAuthTokens.last_activity_at, sql`now() - interval '30 minutes'`),
       )).returning({ id: userAuthTokens.id });
 
       if (!rotated.length) {
@@ -318,7 +319,7 @@ class JwtUserController {
     }
 
     const claims = verifyJwt(bearer, "access");
-    if (!claims || !isUuid(claims.sub)) {
+    if (!claims || !isUuid(claims.sub) || !isUuid(claims.sid)) {
       return reply.code(401).send(
         formatFailResponse({ message: "Invalid or expired access token" })
       );
@@ -328,6 +329,7 @@ class JwtUserController {
     // store still has to be consulted.
     const [active] = await getTradingDatabase().select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
       eq(userAuthTokens.user_id, claims.sub),
+      eq(userAuthTokens.uuid, claims.sid),
       eq(userAuthTokens.is_revoked, false),
       gt(userAuthTokens.refresh_expires_at, new Date()),
     )).limit(1);
@@ -380,26 +382,36 @@ class JwtUserController {
 
       // The user id comes from the signed token, never from the request body.
       const claims = verifyJwt(accessTokenValue, "access");
-      if (!claims || !isUuid(claims.sub)) {
+      if (!claims || !isUuid(claims.sub) || !isUuid(claims.sid)) {
         return reply.code(401).send(
           formatFailResponse({ message: "Invalid or expired access token" })
         );
       }
 
-      const refreshTokenValue = trimmed(request.body?.refresh_token);
-      const result = await getTradingDatabase().update(userAuthTokens).set({
-        is_revoked: true,
-        revoked_at: new Date(),
-        updated_by: claims.sub,
-      }).where(and(
-        eq(userAuthTokens.user_id, claims.sub),
-        eq(userAuthTokens.is_revoked, false),
-        !request.body?.all_sessions && refreshTokenValue
-          ? eq(userAuthTokens.refresh_token_hash, hashToken(refreshTokenValue)) : undefined,
-      )).returning({ id: userAuthTokens.id });
+      const db = getTradingDatabase();
+      const allSessions = request.body?.all_sessions === true;
+      const sid = claims.sid;
+      const actor = claims.sub;
+      const result = await db.transaction(async tx => {
+        await tx.select({ uuid: users.uuid }).from(users).where(eq(users.uuid, actor)).for("update");
+        const [current] = await tx.select({ id: userAuthTokens.id }).from(userAuthTokens).where(and(
+          eq(userAuthTokens.uuid, sid), eq(userAuthTokens.user_id, actor), eq(userAuthTokens.is_revoked, false),
+          gt(userAuthTokens.refresh_expires_at, sql`now()`),
+          gt(userAuthTokens.last_activity_at, sql`now() - interval '30 minutes'`),
+        )).for("update");
+        if (!current) return [];
+        return tx.update(userAuthTokens).set({
+          is_revoked: true,
+          revoked_at: new Date(),
+          updated_by: actor,
+        }).where(and(
+          eq(userAuthTokens.user_id, actor), eq(userAuthTokens.is_revoked, false),
+          allSessions ? undefined : eq(userAuthTokens.id, current.id),
+        )).returning({ id: userAuthTokens.id });
+      });
 
       if (!result.length) {
-        return reply.code(404).send(
+        return reply.code(401).send(
           formatFailResponse({ message: "Active token not found" })
         );
       }
@@ -411,7 +423,7 @@ class JwtUserController {
             user_id: claims.sub,
             revoked_sessions: result.length,
             is_revoked: true,
-            all_sessions: Boolean(request.body?.all_sessions),
+            all_sessions: allSessions,
           },
         })
       );

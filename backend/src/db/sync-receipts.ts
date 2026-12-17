@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { vendors } from "../../drizzle/parent/schema.ts";
 import { auditEvents, users } from "../../drizzle/schema.ts";
-import { cashSessions, devices, deviceUsers, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { cashSessions, devices, deviceUsers, locations, receiptKind, reconciliationExceptions, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { databaseErrorCode, DatabaseSetupError } from "./database-address.ts";
 import { lockCashSession, postCashMovement } from "./sync-cash.ts";
 import { int, text, uuid } from "./sync-input.ts";
@@ -35,14 +35,16 @@ function canonical(value: unknown, depth = 0): string {
   throw new DatabaseSetupError("Sync records must contain JSON values.");
 }
 
-function receiptGate(vendor: Vendor, device: Device, user: User, assignment: Assignment, occurredAt: Date, now: Date) {
+async function receiptGate(tx: TradingTransaction, vendor: Vendor, device: Device, user: User, assignment: Assignment, occurredAt: Date, now: Date) {
   if (vendor.status !== "active") return "vendor_unavailable";
   if (planIsReadOnly(vendor.plan_expires_at, now) && planIsReadOnly(vendor.plan_expires_at, occurredAt)) return "plan_expired";
   if (device.status !== "active" || !device.ready_at) return "device_unavailable";
   if (user.status !== "active" || !["VENDOR_OWNER", "VENDOR_STAFF"].includes(user.role_code) || assignment.revoked_at) {
     return "user_unavailable";
   }
-  if (user.role_code === "VENDOR_STAFF" && !user.locations.some((location) => location.id === device.location_id)) {
+  const [site] = await tx.select({ uuid: locations.uuid }).from(locations)
+    .where(and(eq(locations.uuid, device.location_id), eq(locations.is_active, true))).for("share");
+  if (!site || (user.role_code === "VENDOR_STAFF" && !user.locations.some((location) => location.id === device.location_id))) {
     return "location_unavailable";
   }
   if (occurredAt > assignment.offline_until || occurredAt < device.ready_at) return "offline_grant_invalid";
@@ -73,7 +75,7 @@ async function receive(tx: TradingTransaction, vendor: Vendor, binding: Binding,
   const { device, user, assignment } = await deviceAndUser(tx, binding);
   if (!device || !user || !assignment) throw new DatabaseSetupError("Device and user assignment could not be verified.");
   const now = new Date();
-  const reason = receiptGate(vendor, device, user, assignment, occurredAt, now);
+  const reason = await receiptGate(tx, vendor, device, user, assignment, occurredAt, now);
   const [inserted] = await tx.insert(syncReceipts).values({
     reference: event.reference, device_id: device.uuid, location_id: device.location_id, user_id: user.uuid,
     sequence: event.sequence, version: event.version, kind: event.kind, payload: event.payload,
@@ -181,7 +183,7 @@ async function processNext(db: TradingDb, vendor: Vendor, deviceUuid: string) {
       ));
       try {
         if (!user || !assignment) throw new ReceiptIssue("user_unavailable", "Device assignment is unavailable.");
-        const reason = receiptGate(vendor, device, user, assignment, receipt.occurred_at, new Date());
+        const reason = await receiptGate(tx, vendor, device, user, assignment, receipt.occurred_at, new Date());
         if (reason) throw new ReceiptIssue(reason, "Vendor, device or user status requires review.");
         if (receipt.version !== 1) throw new ReceiptIssue("unsupported_receipt_version", "Record version is not supported.");
         if (receipt.occurred_at.getTime() > Date.now() + 300000) {
@@ -253,7 +255,7 @@ export async function reviewHeldVendorReceipt(parent: ParentQueries, vendorUuid:
       if (receipt?.status === "applied") return { reference: receipt.reference, status: "applied" };
       if (!receipt || receipt.status !== "needs_attention" || !retryableReceiptFailures.includes(receipt.failure_reason ?? "") ||
           !device || !user || !assignment || receipt.sequence > device.last_resolved_sequence + 1 || receipt.version !== 1 ||
-          receiptGate(vendor, device, user, assignment, receipt.occurred_at, new Date()) || receipt.occurred_at.getTime() > Date.now() + 300000) {
+          await receiptGate(tx, vendor, device, user, assignment, receipt.occurred_at, new Date()) || receipt.occurred_at.getTime() > Date.now() + 300000) {
         throw new DatabaseSetupError("This upload still requires review or has an unresolved predecessor.");
       }
       await apply(tx, receipt, user);

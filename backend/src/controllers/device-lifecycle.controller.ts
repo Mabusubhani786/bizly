@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
 import { vendors } from "../../drizzle/parent/schema.ts";
 import { users } from "../../drizzle/schema.ts";
-import { deviceUsers, devices, receiptKind, syncReceipts } from "../../drizzle/workflow-schema.ts";
+import { deviceUsers, devices, locations, receiptKind, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { ClusterConnections, DatabaseSetupError } from "../db/database-address.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, readDeviceSnapshot, registerDevice } from "../db/device-setup.ts";
 import { processVendorReceipts, receiveVendorReceipt, retryableReceiptFailures, reviewHeldVendorReceipt } from "../db/sync-receipts.ts";
@@ -135,13 +135,18 @@ export const issueDeviceLifecycleGrant = handle(async request => {
   const userUuid = (request as AuthedRequest).auth?.sub;
   const deviceUuid = isObject(request.body) ? request.body.device_uuid : undefined;
   if (!parent || !code || !isUuid(userUuid) || !isUuid(deviceUuid)) throw new RequestError("A vendor session and device UUID are required.");
-  const [assignment] = await getTradingDatabase().select({ until: deviceUsers.offline_until, location: devices.location_id }).from(deviceUsers)
+  const [assignment] = await getTradingDatabase().select({
+    until: deviceUsers.offline_until, location: devices.location_id, ready: devices.ready_at,
+  }).from(deviceUsers)
     .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id))
+    .innerJoin(locations, and(eq(locations.uuid, devices.location_id), eq(locations.is_active, true)))
     .where(and(eq(deviceUsers.device_id, deviceUuid), eq(deviceUsers.user_id, userUuid), isNull(deviceUsers.revoked_at),
       eq(devices.status, "active")));
   const account = deviceAccount(request);
-  if (!assignment || assignment.until.getTime() + 35 * 86400000 <= Date.now() ||
-      (account.role_code === "VENDOR_STAFF" && !account.locations.some(({ id }) => id === assignment.location))) {
+  if (!assignment || (account.role_code === "VENDOR_STAFF" && !account.locations.some(({ id }) => id === assignment.location))) {
+    throw new RequestError("Approved device not found.", 404);
+  }
+  if (!assignment.ready || assignment.until.getTime() + 35 * 86400000 <= Date.now()) {
     throw new RequestError("The device has no live approval.", 403);
   }
   const [vendor] = await parent.select({ uuid: vendors.uuid }).from(vendors).where(eq(vendors.organization_code, code));
@@ -164,13 +169,16 @@ export const deviceLifecycleStatus = handle(async request => {
     const credentials = storedVendorConnection(db, ClusterConnections.fromEnv(process.env));
     const mayTrade = await withVendorDatabase(db, grant.vendorUuid, credentials, async trading => {
       const [approval] = await trading.select({ until: deviceUsers.offline_until, location: devices.location_id,
-        role: users.role_code, assignments: users.locations }).from(deviceUsers)
+        role: users.role_code, assignments: users.locations, ready: devices.ready_at }).from(deviceUsers)
         .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id)).innerJoin(users, eq(users.uuid, deviceUsers.user_id))
+        .innerJoin(locations, and(eq(locations.uuid, devices.location_id), eq(locations.is_active, true)))
         .where(and(eq(deviceUsers.device_id, grant.deviceUuid), eq(deviceUsers.user_id, grant.userUuid),
           isNull(deviceUsers.revoked_at), eq(devices.status, "active"), eq(users.status, "active")));
-      if (!approval || (approval.role !== "VENDOR_OWNER" && !approval.assignments.some(({ id }) => id === approval.location))) {
+      if (!approval || (approval.role !== "VENDOR_OWNER" &&
+          (approval.role !== "VENDOR_STAFF" || !approval.assignments.some(({ id }) => id === approval.location)))) {
         return "suspended";
       }
+      if (!approval.ready) return "pending";
       return approval.until > new Date() ? "active" : "read_only";
     });
     status = mayTrade === "active" && planIsReadOnly(vendor.expiresAt) ? "read_only" : mayTrade;
@@ -205,11 +213,19 @@ export const readDeviceReceiptStatus = handle(async request => {
   if (!reference || reference.length > 128) throw new RequestError("Upload not found.", 404);
   const credentials = storedVendorConnection(parent, ClusterConnections.fromEnv(process.env));
   return withVendorDatabase(parent, grant.vendorUuid, credentials, async (db, vendor) => {
-    if (vendor.status === "purged") throw new RequestError("Upload not found.", 404);
+    if (vendor.status !== "active") throw new RequestError("Upload not found.", 404);
     const [receipt] = await db.select({
       reference: syncReceipts.reference, status: syncReceipts.status, failure_reason: syncReceipts.failure_reason,
-    }).from(syncReceipts).where(and(eq(syncReceipts.reference, reference), eq(syncReceipts.device_id, grant.deviceUuid),
-      eq(syncReceipts.user_id, grant.userUuid)));
+    }).from(syncReceipts)
+      .innerJoin(deviceUsers, and(eq(deviceUsers.device_id, syncReceipts.device_id), eq(deviceUsers.user_id, syncReceipts.user_id)))
+      .innerJoin(devices, eq(devices.uuid, deviceUsers.device_id))
+      .innerJoin(locations, eq(locations.uuid, devices.location_id))
+      .innerJoin(users, eq(users.uuid, deviceUsers.user_id))
+      .where(and(eq(syncReceipts.reference, reference), eq(syncReceipts.device_id, grant.deviceUuid),
+        eq(syncReceipts.user_id, grant.userUuid), isNull(deviceUsers.revoked_at), eq(devices.status, "active"),
+        eq(locations.is_active, true), eq(users.status, "active"),
+        or(eq(users.role_code, "VENDOR_OWNER"), and(eq(users.role_code, "VENDOR_STAFF"),
+          sql`${users.locations} @> jsonb_build_array(jsonb_build_object('id', ${devices.location_id}::text))`))));
     if (!receipt) throw new RequestError("Upload not found.", 404);
     return receipt;
   });

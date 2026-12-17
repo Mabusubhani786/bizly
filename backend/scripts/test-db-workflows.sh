@@ -84,12 +84,17 @@ test "$(query "$parent" "select count(*) from vendor where vendor_name='duplicat
 echo 'Verified parent/tenant schema split, retry, global Owner uniqueness, database isolation and tenant role constraints.'
 
 BIZLY_TEST_CLUSTER_URL="$DATABASE_URL" node --import tsx src/db/workflow.integration.ts
-reset_output=$(npm run db:passwords:demo)
-printf '%s\n' "$reset_output" | grep -q 'bizly: updated 1, verified 1 user passwords'
-printf '%s\n' "$reset_output" | grep -Eq 'alpha_coffee: updated [1-9][0-9]*, verified [1-9][0-9]* user passwords'
-printf '%s\n' "$reset_output" | grep -Eq 'bravo_coffee: updated [1-9][0-9]*, verified [1-9][0-9]* user passwords'
-reset_output=$(npm run db:passwords:demo)
-test "$(printf '%s\n' "$reset_output" | grep -c 'updated 0, verified')" = 3
+if npm run db:passwords:demo; then exit 1; fi
+if npm run db:passwords:demo -- --organization "$bravo_code" --confirm "$bravo_code"; then exit 1; fi
+parent_before=$(query "$parent" 'select md5(string_agg(coalesce(password, chr(1)), chr(2) order by id)) from public."user"')
+bravo_before=$(query "$bravo" 'select md5(string_agg(coalesce(password, chr(1)), chr(2) order by id)) from public."user"')
+query "$parent" "alter database \"$alpha_db\" set bizly.local_demo to 'on'"
+query "$parent" "update vendor set status = 'active' where organization_code = '$alpha_code'"
+reset_output=$(npm run db:passwords:demo -- --organization "$alpha_code" --confirm "$alpha_code")
+printf '%s\n' "$reset_output" | grep -Eq "$alpha_code: reset [1-9][0-9]* active demo accounts and revoked their sessions"
+test "$(query "$alpha" 'select count(*) from user_auth_token where not is_revoked')" = 0
+test "$(query "$parent" 'select md5(string_agg(coalesce(password, chr(1)), chr(2) order by id)) from public."user"')" = "$parent_before"
+test "$(query "$bravo" 'select md5(string_agg(coalesce(password, chr(1)), chr(2) order by id)) from public."user"')" = "$bravo_before"
 connections=$(npm run db:connections:check)
 printf '%s\n' "$connections" | grep -q $'\talpha_coffee\tok\tready'
 printf '%s\n' "$connections" | grep -q $'\tbravo_coffee\tok\tready'
