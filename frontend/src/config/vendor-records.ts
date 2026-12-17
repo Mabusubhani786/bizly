@@ -113,7 +113,8 @@ export const vendorRecords: Record<string, VendorRecords> = {
       { key: "discount_minor", label: "Discounts", format: "money" },
       { key: "tax_minor", label: "Tax", format: "money" }, { key: "charge_minor", label: "Charges", format: "money" },
       { key: "paid_minor", label: "Paid sales", format: "money" }, { key: "refund_minor", label: "Refunds", format: "money" },
-      { key: "dine_in_count", label: "Dine-in" }, { key: "takeaway_count", label: "Takeaway" }],
+      { key: "dine_in_count", label: "Dine-in orders" }, { key: "dine_in_minor", label: "Dine-in value", format: "money" },
+      { key: "takeaway_count", label: "Takeaway orders" }, { key: "takeaway_minor", label: "Takeaway value", format: "money" }],
   },
   cash: {
     endpoint: "/cash_sessions", singular: "cash session", searchPlaceholder: "Drawer or reference",

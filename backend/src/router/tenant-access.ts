@@ -45,7 +45,7 @@ export function tenantRouteAllowed(request: FastifyRequest, account: TenantAccou
       Object.keys(request.body).every(key => key === "is_available");
   }
   if (!path?.startsWith("/orders")) return false;
-  if (read || ["/orders", "/orders/:id/confirm", "/orders/:id/complete", "/orders/:id/payments"].includes(path) && request.method === "POST") return true;
+  if (read || ["/orders", "/orders/preview", "/orders/:id/confirm", "/orders/:id/complete", "/orders/:id/payments"].includes(path) && request.method === "POST") return true;
   if (path === "/orders/:id/cancel") return staffHas(account, "order.cancel");
   if (path === "/orders/:id/returns") return staffHas(account, "order.return");
   return ["PUT", "PATCH"].includes(request.method) && staffHas(account, "order.edit");

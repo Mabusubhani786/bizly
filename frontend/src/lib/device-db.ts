@@ -115,6 +115,10 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
       return await result<WaitingEvent[]>(transaction.objectStore("outbox").index("sequence").getAll(undefined, limit))
     },
 
+    async lastUpload() {
+      return result<string | undefined>(db.transaction("meta").objectStore("meta").get("last-upload"))
+    },
+
     async projections<T>(prefix: string) {
       const transaction = db.transaction("projections")
       const values = await result<LocalProjection[]>(transaction.objectStore("projections")
@@ -132,7 +136,7 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
     },
 
     async acknowledge(reference: string, status: "received" | "needs_attention" | "applied", reason?: string) {
-      const transaction = db.transaction(["events", "outbox"], "readwrite", { durability: "strict" })
+      const transaction = db.transaction(["events", "outbox", "meta"], "readwrite", { durability: "strict" })
       const complete = completion(transaction)
       const events = transaction.objectStore("events")
       try {
@@ -149,6 +153,7 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
         events.put(current)
         if (status === "applied") transaction.objectStore("outbox").delete(reference)
         else transaction.objectStore("outbox").put(current)
+        transaction.objectStore("meta").put(new Date().toISOString(), "last-upload")
         await complete
       } catch (error) {
         try { transaction.abort() } catch { /* The browser may have already aborted. */ }

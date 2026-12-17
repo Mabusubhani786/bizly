@@ -1,9 +1,37 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect as playwrightExpect, test, type Page } from "@playwright/test"
 import { join } from "node:path"
 import { vendorRecords } from "../src/config/vendor-records"
 
 const chrome = process.env.BIZLY_CHROME_EXECUTABLE
 if (chrome) test.use({ launchOptions: { executablePath: chrome } })
+const expect = playwrightExpect.configure({ timeout: 12_000 })
+
+test("cash acknowledgements persist after reload", async ({ page }) => {
+  await page.goto("http://127.0.0.1:4178/about")
+  const identity = await page.evaluate(() => ({ vendor: crypto.randomUUID(), device: crypto.randomUUID() }))
+  const upload = await page.evaluate(async ({ vendor, device }) => {
+    const path = "/src/lib/device-db.ts"
+    const { openDeviceDatabase } = await import(path) as typeof import("../src/lib/device-db")
+    const db = await openDeviceDatabase(vendor, device)
+    const occurredAt = new Date().toISOString()
+    await db.save({ reference: "cash-fixture", kind: "cash_open", occurredAt, payload: { openingMinor: 100 } }, [])
+    await db.acknowledge("cash-fixture", "applied")
+    const lastUpload = await db.lastUpload()
+    db.close()
+    return lastUpload
+  }, identity)
+  expect(upload).toBeTruthy()
+  await page.reload()
+  const state = await page.evaluate(async ({ vendor, device }) => {
+    const path = "/src/lib/device-db.ts"
+    const { openDeviceDatabase } = await import(path) as typeof import("../src/lib/device-db")
+    const db = await openDeviceDatabase(vendor, device)
+    const state = { lastUpload: await db.lastUpload(), waiting: await db.waiting() }
+    db.close()
+    return state
+  }, identity)
+  expect(state).toEqual({ lastUpload: upload, waiting: [] })
+})
 
 async function checkWorkspaceScroll(page: Page) {
   const viewport = page.viewportSize()!
@@ -26,7 +54,7 @@ async function checkWorkspaceScroll(page: Page) {
 
 test("platform admin provisions a vendor and its owner activates the account", async ({ page, browser, request }) => {
   const captureDir = process.env.BIZLY_UI_CAPTURE_DIR
-  test.setTimeout(captureDir ? 300_000 : 180_000)
+  test.setTimeout(300_000)
   page.setDefaultTimeout(10_000)
   page.setDefaultNavigationTimeout(30_000)
   const frontend = "http://127.0.0.1:4178"
@@ -283,20 +311,31 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await expect(activity).toHaveAttribute("aria-pressed", "true")
     await expect(activity).toHaveText("Active")
     await expect(activity.locator("svg")).toHaveAttribute("fill", "currentColor")
-    const categoryPatch = /\/api\/v1\/categories\/[^/?]+$/
+    const categoryPatch = (url: URL) => /^\/api\/v1\/categories\/[^/]+$/.test(url.pathname)
     const releaseCategoryPatch = Promise.withResolvers<void>()
+    const categoryPatchContinued = Promise.withResolvers<void>()
+    let interceptedCategoryPatch = false
     await ownerPage.route(categoryPatch, async route => {
+      if (route.request().method() !== "PATCH") return route.fallback()
+      interceptedCategoryPatch = true
       await releaseCategoryPatch.promise
-      await route.continue()
-    }, { times: 1 })
+      try {
+        await route.continue()
+      } finally {
+        categoryPatchContinued.resolve()
+      }
+    })
     try {
       await activity.click()
+      await expect.poll(() => interceptedCategoryPatch).toBe(true)
       await expect(activity).toBeDisabled()
       const otherCategory = categoriesTable.getByRole("row").filter({ hasText: "Browser import category" })
       await expect(otherCategory.getByRole("button", { name: "Active status for Browser import category" })).toBeEnabled()
       await expect(otherCategory.getByRole("button", { name: "Delete Browser import category" })).toBeEnabled()
     } finally {
       releaseCategoryPatch.resolve()
+      if (interceptedCategoryPatch) await categoryPatchContinued.promise
+      await ownerPage.unroute(categoryPatch)
     }
     await expect(activity).toHaveAttribute("aria-pressed", "false")
     await expect(activity).toHaveText("Inactive")
@@ -438,7 +477,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     const pricingResponse = Promise.withResolvers<void>()
     const accountRequests: string[] = []
     const countAccountRequest = (request: { url(): string }) => {
-      if (/\/api\/v1\/users\/[^/?]+$/.test(request.url())) accountRequests.push(request.url())
+      if (/\/api\/v1\/users\/[^/]+$/.test(new URL(request.url()).pathname)) accountRequests.push(request.url())
     }
     ownerPage.on("request", countAccountRequest)
     await ownerPage.route(/\/api\/v1\/pricing_rules\?/, async route => {
@@ -513,6 +552,35 @@ test("platform admin provisions a vendor and its owner activates the account", a
     if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "menus-description-tooltip.png"), animations: "disabled" })
     await clippedText.press("Escape")
     await expect(descriptionTooltip).toBeHidden()
+    const morningMenu = menuTable.getByRole("row", { name: /Morning menu/ })
+    await morningMenu.getByRole("button", { name: "View", exact: true }).click()
+    await ownerPage.getByRole("button", { name: "Edit", exact: true }).click()
+    const editMenu = ownerPage.getByRole("dialog", { name: "Edit menu" })
+    await editMenu.getByRole("checkbox", { name: "Browser coffee", exact: true }).check()
+    await editMenu.getByRole("button", { name: "Update", exact: true }).click()
+    await expect(editMenu).toBeHidden()
+    const menuActive = morningMenu.getByRole("button", { name: "Active status for Morning menu" })
+    await menuActive.click()
+    await expect(menuActive).toHaveAttribute("aria-pressed", "true")
+    await morningMenu.getByRole("button", { name: "View", exact: true }).click()
+    await ownerPage.getByRole("button", { name: "Publish menu", exact: true }).click()
+    await expect(ownerPage.getByRole("link", { name: "Open public menu" })).toBeVisible()
+    const publicPath = (await ownerPage.getByRole("link", { name: "Open public menu" }).getAttribute("href"))!
+    const publicContext = await browser.newContext()
+    try {
+      const publicPage = await publicContext.newPage()
+      const publicRead = publicPage.waitForResponse(response => new URL(response.url()).pathname.startsWith("/api/v1/public/menus/"))
+      await publicPage.goto(frontend + publicPath)
+      expect((await publicRead).status()).toBe(200)
+      await expect(publicPage.getByRole("heading", { name: "Morning menu", exact: true })).toBeVisible()
+      await expect(publicPage.getByRole("heading", { name: "Browser coffee", exact: true })).toBeVisible()
+      await ownerPage.getByRole("button", { name: "Unpublish menu" }).click()
+      await expect(ownerPage.getByRole("dialog", { name: "Menu details" })).toBeHidden()
+      await publicPage.reload()
+      await expect(publicPage.getByRole("heading", { name: "Menu unavailable" })).toBeVisible()
+    } finally {
+      await publicContext.close()
+    }
     await ownerPage.getByRole("link", { name: "Operations", exact: true }).click()
     const inventoryView = ownerPage.getByRole("combobox", { name: "Inventory view" })
     const inventoryViewValue = inventoryView.locator('[data-slot="select-value"]')
@@ -536,6 +604,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await orderForm.getByRole("combobox", { name: "Product 1" }).click()
     await ownerPage.getByRole("option", { name: "Browser coffee", exact: true }).click()
     await expect(orderForm.getByRole("heading", { name: "Current draft items" })).toBeVisible()
+    await expect(orderForm.getByRole("definition").filter({ hasText: "25.00" })).toHaveCount(3)
     if (captureDir) await ownerPage.screenshot({ path: join(captureDir, "new-order-desktop.png"), animations: "disabled" })
     await orderForm.getByRole("button", { name: "Save draft" }).click()
     const draftSavedToast = ownerPage.locator('[data-slot="toast"]').filter({ hasText: "Order draft saved." })
@@ -685,7 +754,15 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByRole("link", { name: "Analytics", exact: true }).click()
     await expect(ownerPage.getByRole("heading", { name: "Analytics" })).toBeVisible()
     await expect.poll(() => ownerPage.getByRole("region", { name: "Workspace content" }).evaluate(element => element.scrollTop)).toBe(0)
-    await expect(ownerPage.getByRole("cell", { name: /25\.00/ })).toHaveCount(2)
+    const salesBreakdown = ownerPage.getByRole("table", { name: "Analytics", exact: true })
+    await expect(salesBreakdown.getByRole("cell", { name: /25\.00/ })).toHaveCount(3)
+    await expect(ownerPage.getByRole("table", { name: "Sales by staff" }).getByRole("cell", { name: /25\.00/ })).toBeVisible()
+    await ownerPage.getByRole("link", { name: "Management", exact: true }).click()
+    await ownerPage.getByRole("link", { name: "Audit log", exact: true }).click()
+    await ownerPage.getByLabel("Actor", { exact: true }).fill(email)
+    await ownerPage.getByLabel("Event type", { exact: true }).fill("order.confirmed")
+    await ownerPage.getByRole("button", { name: "Search", exact: true }).click()
+    await expect(ownerPage.getByRole("table", { name: "Audit log" }).getByText("order.confirmed", { exact: true })).toBeVisible()
     await ownerPage.getByRole("link", { name: "Settings", exact: true }).click()
     const settings = ownerPage.getByRole("navigation", { name: "Settings tabs" })
     await settings.getByRole("link", { name: "Color palette" }).click()

@@ -86,6 +86,8 @@ const workspaceRecordBodies: Record<string, { properties: Record<string, object>
     createRequired: ["name"] },
 };
 const bodySchemas: Record<string, object> = {
+  "/orders/preview": jsonObject({ ...workspaceRecordBodies.orders!.properties, draft_id: uuid, discount: confirmation.properties.discount! },
+    ["order_type", "location", "items"]),
   "/import_batches": importUpload,
   "/import_batches/preview": importUpload,
   "/auth/verify-customer-code": jsonObject({ customer_code: text }, ["customer_code"]),

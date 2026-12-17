@@ -152,12 +152,21 @@ type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
 
 type WorkspaceFilters = {
   page: number; q: string; status: string; view: "balances" | "ledger"; period: string; location: string
+  from: string; through: string; actor: string; action: string
 }
+
+const auditFields = [
+  { name: "from", label: "From (UTC)", type: "date" },
+  { name: "through", label: "Through (UTC)", type: "date" },
+  { name: "actor", label: "Actor", type: "text", placeholder: "Name or user ID" },
+  { name: "action", label: "Event type", type: "text", placeholder: "e.g. order.confirmed" },
+] as const
 
 export function VendorWorkspacePage({ workspace, account, filters: currentFilters, setFilters }: {
   workspace: WorkspacePage; account: User; filters: WorkspaceFilters; setFilters: (patch: Partial<WorkspaceFilters>) => void
 }) {
   const inventory = workspace.id === "inventory"
+  const audit = workspace.id === "audit"
   const { page, q: query, status, view, period, location } = currentFilters
   const showInventoryLedger = view === "ledger"
   const config = vendorRecords[inventory && showInventoryLedger ? "inventoryLedger" : workspace.id]
@@ -187,9 +196,13 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   filters.set("limit", "25")
   if (query && config.searchPlaceholder) filters.set("q", query)
   if (orderPage && status) filters.set("status", status)
+  if (audit) for (const { name } of auditFields) {
+    if (currentFilters[name]) filters.set(name, currentFilters[name])
+  }
   if (analytics) {
     filters.set("period", period)
     if (location) filters.set("location", location)
+    if (owner) filters.set("by_staff", "true")
   }
   const url = config.endpoint + (filters.size ? "?" + filters.toString() : "")
   const key = url + "#" + revision
@@ -438,7 +451,15 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
 
   const search = config.searchPlaceholder && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
     query={query} placeholder={config.searchPlaceholder}
-    actions={actionInSearch ? pageAction : undefined} onSearch={q => setFilters({ q, page: 1 })}>
+    actions={actionInSearch ? pageAction : undefined} onSearch={(q, fields) => {
+      if (!audit) return setFilters({ q, page: 1 })
+      setFilters({ q, page: 1, ...Object.fromEntries(auditFields.map(({ name }) => [name, String(fields.get(name) ?? "").trim()])) })
+    }}>
+    {audit && auditFields.map(({ name, label, type, ...props }) => <Field key={name} className="min-w-0">
+      <FieldLabel htmlFor={`audit-${name}`}>{label}</FieldLabel>
+      <Input key={currentFilters[name]} id={`audit-${name}`} name={name} type={type}
+        defaultValue={currentFilters[name]} maxLength={type === "text" ? 160 : undefined} {...props} />
+    </Field>)}
     {orderPage && <Field className="min-w-0 sm:w-44">
       <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
       <WorkspaceCombobox id="workspace-order-status" value={status}
@@ -559,6 +580,21 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         </div>
       )}
       <WorkspacePagination pagination={loaded?.pagination} onPageChange={page => setFilters({ page })} />
+      {analytics && owner && Array.isArray(loaded?.details?.staff_sales) && (
+        <section aria-labelledby="staff-sales-heading">
+          <h2 id="staff-sales-heading" className="mb-3 text-lg font-semibold">Sales by staff</h2>
+          <WorkspaceTable label="Sales by staff" rows={loaded.details.staff_sales as RecordRow[]}
+            refreshing={refreshing}
+            rowKey={row => `${row.creator_id}:${row.currency_code}:${row.currency_exponent}`}
+            columns={[
+              { key: "staff_name", label: "Staff member", cell: row => String(row.staff_name ?? "—") },
+              { key: "order_count", label: "Orders", className: "text-right", cell: row => Number(row.order_count) },
+              { key: "sales_minor", label: "Order value", className: "text-right",
+                cell: row => showValue(row, { key: "sales_minor", label: "Order value", format: "money" }, currency) },
+            ]}
+            emptyMessage="No staff or Owner sales in this period." />
+        </section>
+      )}
     </div>
     {panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
       closeLabel={panel.mode === "view" ? "Close" : undefined}

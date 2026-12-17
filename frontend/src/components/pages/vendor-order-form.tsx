@@ -15,6 +15,34 @@ type Product = { id: number; uuid: string; name: string; variant_name?: string |
 type Location = { id: number; uuid: string; name: string; is_active: boolean; is_default: boolean }
 type Business = { currency_code: string; currency_exponent: number }
 type DraftLine = { id: string; product_id: string | number; qty: number }
+const totalFields = {
+  subtotal_minor: "Subtotal", discount_minor: "Discount", taxable_base_minor: "Taxable base",
+  tax_minor: "Tax", charge_minor: "Charges", grand_minor: "Total",
+} as const
+type PricePreview = Record<keyof typeof totalFields, number>
+const totalKeys = Object.keys(totalFields) as (keyof typeof totalFields)[]
+
+function OrderTotalsPreview({ body, format }: { body: string; format: (minor: number) => string }) {
+  const [result, setResult] = useState<{ totals?: PricePreview; error?: string }>()
+  useEffect(() => {
+    const abort = new AbortController()
+    const timer = window.setTimeout(() => {
+      void workspaceApi.previewOrder<PricePreview>(body, abort.signal).then(
+        totals => { if (!abort.signal.aborted) setResult({ totals }) },
+        error => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : "Totals are unavailable." }) },
+      )
+    }, 180)
+    return () => { window.clearTimeout(timer); abort.abort() }
+  }, [body])
+  if (!result) return <p role="status" className="text-sm text-muted-foreground">Calculating totals…</p>
+  if (!result.totals) return <p role="status" className="text-sm text-destructive">{result.error}</p>
+  const totals = result.totals
+  return <dl aria-label="Order totals" className="grid gap-1 border-t pt-2 text-sm tabular-nums">
+    {totalKeys.map(key => <div key={key} className={key === "grand_minor" ? "flex justify-between gap-2 font-semibold" : "flex justify-between gap-2"}>
+      <dt>{totalFields[key]}</dt><dd>{format(totals[key])}</dd>
+    </div>)}
+  </dl>
+}
 
 export function VendorOrderForm({ formId, draft, onSave }: {
   formId: string
@@ -24,6 +52,8 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const [sources, setSources] = useState<{ products: Product[]; locations: Location[]; business: Business } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [orderType, setOrderType] = useState(String(draft?.order_type ?? "dine_in"))
+  const [locationChoice, setLocationChoice] = useState<string>()
   const original = Array.isArray(draft?.items) ? draft.items as DraftLine[] : []
   const [lines, setLines] = useState(() => original.length ? original.map(line => ({ id: line.id, product: line.product_id, quantity: String(line.qty) }))
     : [{ id: "first", product: "", quantity: "1" }])
@@ -51,13 +81,17 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const { products, locations, business } = sources
   const productOptions = products.map(product => ({ value: product.uuid, label: productLabel(product) }))
   const productFor = (id: string | number) => products.find(product => product.uuid === id || product.id === id)
-  const money = new Intl.NumberFormat(undefined, { style: "currency", currency: business.currency_code,
-    minimumFractionDigits: business.currency_exponent, maximumFractionDigits: business.currency_exponent })
-  const formatAmount = (minor: number) => money.format(minor / 10 ** business.currency_exponent)
+  const currency = typeof draft?.currency_code === "string" ? draft.currency_code : business.currency_code
+  const exponent = typeof draft?.currency_exponent === "number" ? draft.currency_exponent : business.currency_exponent
+  const money = new Intl.NumberFormat(undefined, { style: "currency", currency,
+    minimumFractionDigits: exponent, maximumFractionDigits: exponent })
+  const formatAmount = (minor: number) => money.format(minor / 10 ** exponent)
   const selected = lines.flatMap(line => {
     const product = productFor(line.product)
     const quantity = Number(line.quantity)
-    return product && Number.isSafeInteger(quantity) && quantity > 0 ? [{ ...line, name: productLabel(product), quantity, total: product.price_minor * quantity }] : []
+    return product && Number.isSafeInteger(quantity) && quantity > 0 ? [{
+      id: line.id, product_id: product.uuid, name: productLabel(product), qty: quantity, unit_price_minor: product.price_minor,
+    }] : []
   })
   function updateLine(id: string, change: { product?: string; quantity?: string }) {
     setLines(current => current.map(line => line.id === id ? { ...line, ...change } : line))
@@ -65,38 +99,35 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const draftLocation = draft?.location as { id?: string | number } | undefined
   const locationDefault = draft ? locations.find(item => item.uuid === draftLocation?.id || item.id === draftLocation?.id)?.uuid ?? ""
     : locations.find(item => item.is_default)?.uuid ?? locations[0].uuid
+  const locationValue = locationChoice ?? locationDefault
+  const location = locations.find(item => item.uuid === locationValue)
+  const items = selected.map(({ id, ...item }) => original.some(line => line.id === id) ? { ...item, id } : item)
+  const payload = {
+    order_type: orderType, location: location ? { id: location.uuid, name: location.name } : undefined,
+    currency_code: currency, currency_exponent: exponent, items,
+  }
+  const quoteBody = location && items.length === lines.length ? JSON.stringify({ ...payload, draft_id: draft?.uuid }) : null
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
-    const location = locations.find(item => item.uuid === fields.get("location"))
-    if (!location) return
-    const items = lines.flatMap(({ id }) => {
-      const product = products.find(item => item.uuid === fields.get("product-" + id))
-      return product ? [{ ...(original.some(item => item.id === id) ? { id } : {}), product_id: product.uuid,
-        name: productLabel(product), qty: Number(fields.get("qty-" + id)), unit_price_minor: product.price_minor }] : []
-    })
-    const payload: RecordRow = {
-      order_type: fields.get("order_type"), location: { id: location.uuid, name: location.name },
-      currency_code: draft?.currency_code ?? business.currency_code,
-      currency_exponent: draft?.currency_exponent ?? business.currency_exponent, items,
-    }
+    if (!location || items.length !== lines.length) return
     const name = String(fields.get("customer_name") ?? "").trim()
-    payload.customer_name = name || null
+    const values = { ...payload, customer_name: name || null }
     onSave(async () => {
-      if (typeof draft?.uuid === "string") await workspaceApi.update("/orders", draft.uuid, payload)
-      else await workspaceApi.create("/orders", payload)
+      if (typeof draft?.uuid === "string") await workspaceApi.update("/orders", draft.uuid, values)
+      else await workspaceApi.create("/orders", values)
     })
   }
 
   return <form id={formId} onSubmit={submit}>
     <FieldGroup>
       <div className="grid gap-4 sm:grid-cols-2">
-        <WorkspaceRadioField name="order_type" label="Order type" defaultValue={String(draft?.order_type ?? "dine_in")}
+        <WorkspaceRadioField name="order_type" label="Order type" value={orderType} onValueChange={setOrderType}
           options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
         <Field>
           <FieldLabel htmlFor="order-location">Location</FieldLabel>
-          <WorkspaceCombobox id="order-location" name="location" required defaultValue={locationDefault} placeholder="Choose a location"
+          <WorkspaceCombobox id="order-location" name="location" required value={locationValue} onValueChange={setLocationChoice} placeholder="Choose a location"
             options={locations.map(location => ({ value: location.uuid, label: location.name }))} />
         </Field>
       </div>
@@ -135,12 +166,10 @@ export function VendorOrderForm({ formId, draft, onSave }: {
         <h3 id="draft-summary" className="font-semibold">Current draft items</h3>
         <ul className="mt-2 divide-y text-sm">
           {selected.map(item => <li key={item.id} className="flex justify-between gap-3 py-2 tabular-nums">
-            <span>{item.name} × {item.quantity}</span><span>{formatAmount(item.total)}</span>
+            <span>{item.name} × {item.qty}</span><span>{formatAmount(item.unit_price_minor * item.qty)}</span>
           </li>)}
         </ul>
-        <p className="mt-1 flex justify-between gap-3 border-t pt-3 text-sm font-semibold tabular-nums">
-          <span>Subtotal</span><span>{formatAmount(selected.reduce((sum, item) => sum + item.total, 0))}</span>
-        </p>
+        {quoteBody && <OrderTotalsPreview key={quoteBody} body={quoteBody} format={formatAmount} />}
       </section>}
     </FieldGroup>
   </form>

@@ -217,85 +217,106 @@ export async function saveWorkspaceLocation(request: FastifyRequest, reply: Fast
 
 export async function workspaceAnalytics(request: FastifyRequest, reply: FastifyReply) {
   try {
-    const query = (request.query ?? {}) as { period?: string; location?: string };
-    const db = getTradingDatabase();
-    const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on })
-      .from(business).where(eq(business.business_key, "business"));
-    if (!profile) throw new RequestError("Business profile is unavailable.", 404);
-    const today = sql`(now() at time zone ${profile.zone})::date`;
-    const starts = {
-      today,
-      last_2_days: sql`${today} - 1`,
-      last_7_days: sql`${today} - 6`,
-      this_week: sql`${today} - ((extract(dow from ${today})::int - ${profile.weekStart} + 7) % 7)`,
-      this_month: sql`date_trunc('month', ${today}::timestamp)::date`,
-    };
-    const period = query.period ?? "today";
-    if (!Object.hasOwn(starts, period)) throw new RequestError("Invalid analytics period.");
-    const start = starts[period as keyof typeof starts];
-    if (query.location !== undefined && typeof query.location !== "string") throw new RequestError("Invalid location.");
-    const withinPeriod = (at: ReturnType<typeof sql>) =>
-      and(sql`${at} >= ((${start})::timestamp at time zone ${profile.zone})`, sql`${at} <= now()`);
-    const scope = and(staffOrderLocation(request),
-      query.location ? sql`${orders.location}->>'id' = ${query.location}` : undefined);
-    const sales = db.select({
-      currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
-      order_count: sql`count(*)`,
-      paid_minor: sql`coalesce(sum((${orders.totals}->>'grand_minor')::numeric)
-        filter (where ${orders.payment_status} = 'paid'), 0)`,
-      refund_minor: sql`0::numeric`,
-      gross_minor: sql`coalesce(sum((${orders.totals}->>'subtotal_minor')::numeric), 0)`,
-      discount_minor: sql`coalesce(sum((${orders.totals}->>'discount_minor')::numeric), 0)`,
-      tax_minor: sql`coalesce(sum((${orders.totals}->>'tax_minor')::numeric), 0)`,
-      charge_minor: sql`coalesce(sum((${orders.totals}->>'charge_minor')::numeric), 0)`,
-      dine_in_count: sql`count(*) filter (where ${orders.order_type} = 'dine_in')`,
-      takeaway_count: sql`count(*) filter (where ${orders.order_type} = 'take_away')`,
-      return_count: sql`0::bigint`,
-    }).from(orders).where(and(
-      scope, withinPeriod(sql`${orders.confirmed_at}`),
-      inArray(orders.status, ["confirmed", "completed", "partially_returned", "fully_returned"]),
-    )).groupBy(orders.currency_code, orders.currency_exponent);
-    const offlineRefunds = db.select({
-      currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
-      order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
-      refund_minor: sql`sum(${reversals.refund_due_minor})::numeric`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
-      tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
-      return_count: sql`count(*)`,
-    }).from(reversals).innerJoin(orders, eq(orders.uuid, reversals.order_id))
-      .innerJoin(syncReceipts, eq(syncReceipts.uuid, reversals.receipt_id))
-      .where(and(scope, eq(reversals.kind, "return"), withinPeriod(sql`${syncReceipts.occurred_at}`)))
-      .groupBy(orders.currency_code, orders.currency_exponent);
-    const legacyRefunds = db.select({
-      currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
-      order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
-      refund_minor: sql`sum((return_entry.value->>'refund_minor')::numeric)`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
-      tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
-      return_count: sql`count(*)`,
-    }).from(orders).crossJoin(sql`lateral jsonb_array_elements(${orders.returns}) as return_entry(value)`)
-      .where(and(scope, withinPeriod(sql`(return_entry.value->>'at')::timestamptz`)))
-      .groupBy(orders.currency_code, orders.currency_exponent);
-    const rows = await db.execute(sql`
-      select currency_code, currency_exponent, sum(order_count)::integer as order_count,
-        sum(paid_minor)::text as paid_minor, sum(refund_minor)::text as refund_minor,
-        sum(gross_minor)::text as gross_minor, sum(discount_minor)::text as discount_minor,
-        sum(tax_minor)::text as tax_minor, sum(charge_minor)::text as charge_minor,
-        sum(dine_in_count)::integer as dine_in_count, sum(takeaway_count)::integer as takeaway_count,
-        sum(return_count)::integer as return_count
-      from (${sales} union all ${offlineRefunds} union all ${legacyRefunds})
-        as report(currency_code, currency_exponent, order_count, paid_minor, refund_minor, gross_minor, discount_minor,
-          tax_minor, charge_minor, dine_in_count, takeaway_count, return_count)
-      group by currency_code, currency_exponent order by currency_code, currency_exponent
-    `);
+    const query = (request.query ?? {}) as { period?: string; location?: string; by_staff?: string };
     const actor = tenantAccount(request);
-    const [visibility] = await db.select({
-      last_applied_at: sql<string | null>`max(${syncReceipts.applied_at})::text`,
-      waiting_devices: sql<number>`count(distinct ${syncReceipts.device_id}) filter (where ${syncReceipts.status} = 'received')::integer`,
-    }).from(syncReceipts).where(and(
-      actor?.role_code === "VENDOR_STAFF" ? inArray(sql`${syncReceipts.location_id}::text`, actor.locations.map(({ id }) => String(id))) : undefined,
-      query.location ? sql`${syncReceipts.location_id}::text = ${query.location}` : undefined,
-    ));
-    return reply.send(formatSuccessResponse({ message: "Analytics fetched.", ...pageCollection(rows, query),
-      keyValue: { as_of: new Date().toISOString(), ...visibility } }));
+    if (query.by_staff === "true" && actor?.role_code !== "VENDOR_OWNER") {
+      throw new RequestError("Only Owners can view sales by staff.", 403);
+    }
+    const response = await getTradingDatabase().transaction(async db => {
+      const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on })
+        .from(business).where(eq(business.business_key, "business"));
+      if (!profile) throw new RequestError("Business profile is unavailable.", 404);
+      const today = sql`(now() at time zone ${profile.zone})::date`;
+      const starts = {
+        today,
+        last_2_days: sql`${today} - 1`,
+        last_7_days: sql`${today} - 6`,
+        this_week: sql`${today} - ((extract(dow from ${today})::int - ${profile.weekStart} + 7) % 7)`,
+        this_month: sql`date_trunc('month', ${today}::timestamp)::date`,
+      };
+      const period = query.period ?? "today";
+      if (!Object.hasOwn(starts, period)) throw new RequestError("Invalid analytics period.");
+      const start = starts[period as keyof typeof starts];
+      if (query.location !== undefined && typeof query.location !== "string") throw new RequestError("Invalid location.");
+      const withinPeriod = (at: ReturnType<typeof sql>) =>
+        and(sql`${at} >= ((${start})::timestamp at time zone ${profile.zone})`, sql`${at} <= now()`);
+      const scope = and(staffOrderLocation(request),
+        query.location ? sql`${orders.location}->>'id' = ${query.location}` : undefined);
+      const includedSales = and(scope, withinPeriod(sql`${orders.confirmed_at}`),
+        inArray(orders.status, ["confirmed", "completed", "partially_returned", "fully_returned"]));
+      const orderValue = sql`(${orders.totals}->>'grand_minor')::numeric`;
+      const sales = db.select({
+        currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
+        order_count: sql`count(*)`,
+        paid_minor: sql`coalesce(sum((${orders.totals}->>'grand_minor')::numeric)
+          filter (where ${orders.payment_status} = 'paid'), 0)`,
+        refund_minor: sql`0::numeric`,
+        gross_minor: sql`coalesce(sum((${orders.totals}->>'subtotal_minor')::numeric), 0)`,
+        discount_minor: sql`coalesce(sum((${orders.totals}->>'discount_minor')::numeric), 0)`,
+        tax_minor: sql`coalesce(sum((${orders.totals}->>'tax_minor')::numeric), 0)`,
+        charge_minor: sql`coalesce(sum((${orders.totals}->>'charge_minor')::numeric), 0)`,
+        dine_in_count: sql`count(*) filter (where ${orders.order_type} = 'dine_in')`,
+        takeaway_count: sql`count(*) filter (where ${orders.order_type} = 'take_away')`,
+        dine_in_minor: sql`coalesce(sum(${orderValue}) filter (where ${orders.order_type} = 'dine_in'), 0)`,
+        takeaway_minor: sql`coalesce(sum(${orderValue}) filter (where ${orders.order_type} = 'take_away'), 0)`,
+        return_count: sql`0::bigint`,
+      }).from(orders).where(includedSales).groupBy(orders.currency_code, orders.currency_exponent);
+      const offlineRefunds = db.select({
+        currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
+        order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
+        refund_minor: sql`sum(${reversals.refund_due_minor})::numeric`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
+        tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
+        dine_in_minor: sql`0::numeric`, takeaway_minor: sql`0::numeric`,
+        return_count: sql`count(*)`,
+      }).from(reversals).innerJoin(orders, eq(orders.uuid, reversals.order_id))
+        .innerJoin(syncReceipts, eq(syncReceipts.uuid, reversals.receipt_id))
+        .where(and(scope, eq(reversals.kind, "return"), withinPeriod(sql`${syncReceipts.occurred_at}`)))
+        .groupBy(orders.currency_code, orders.currency_exponent);
+      const legacyRefunds = db.select({
+        currency_code: orders.currency_code, currency_exponent: orders.currency_exponent,
+        order_count: sql`0::bigint`, paid_minor: sql`0::numeric`,
+        refund_minor: sql`sum((return_entry.value->>'refund_minor')::numeric)`, gross_minor: sql`0::numeric`, discount_minor: sql`0::numeric`,
+        tax_minor: sql`0::numeric`, charge_minor: sql`0::numeric`, dine_in_count: sql`0::bigint`, takeaway_count: sql`0::bigint`,
+        dine_in_minor: sql`0::numeric`, takeaway_minor: sql`0::numeric`,
+        return_count: sql`count(*)`,
+      }).from(orders).crossJoin(sql`lateral jsonb_array_elements(${orders.returns}) as return_entry(value)`)
+        .where(and(scope, withinPeriod(sql`(return_entry.value->>'at')::timestamptz`)))
+        .groupBy(orders.currency_code, orders.currency_exponent);
+      const rows = await db.execute(sql`
+        select currency_code, currency_exponent, sum(order_count)::integer as order_count,
+          sum(paid_minor)::text as paid_minor, sum(refund_minor)::text as refund_minor,
+          sum(gross_minor)::text as gross_minor, sum(discount_minor)::text as discount_minor,
+          sum(tax_minor)::text as tax_minor, sum(charge_minor)::text as charge_minor,
+          sum(dine_in_count)::integer as dine_in_count, sum(takeaway_count)::integer as takeaway_count,
+          sum(dine_in_minor)::text as dine_in_minor, sum(takeaway_minor)::text as takeaway_minor,
+          sum(return_count)::integer as return_count
+        from (${sales} union all ${offlineRefunds} union all ${legacyRefunds})
+          as report(currency_code, currency_exponent, order_count, paid_minor, refund_minor, gross_minor, discount_minor,
+            tax_minor, charge_minor, dine_in_count, takeaway_count, dine_in_minor, takeaway_minor, return_count)
+        group by currency_code, currency_exponent order by currency_code, currency_exponent
+      `);
+      const creatorId = sql<string>`${orders.creator}->>'id'`;
+      const staffSales = query.by_staff === "true" ? await db.select({
+        creator_id: creatorId,
+        staff_name: sql<string>`(array_agg(${orders.creator}->>'name' order by ${orders.confirmed_at} desc, ${orders.uuid}))[1]`,
+        currency_code: orders.currency_code,
+        currency_exponent: orders.currency_exponent,
+        order_count: sql<number>`count(*)::integer`,
+        sales_minor: sql<string>`coalesce(sum(${orderValue}), 0)::text`,
+      }).from(orders).where(includedSales)
+        .groupBy(creatorId, orders.currency_code, orders.currency_exponent)
+        .orderBy(orders.currency_code, sql`sum(${orderValue}) desc`, creatorId) : undefined;
+      const [visibility] = await db.select({
+        last_applied_at: sql<string | null>`max(${syncReceipts.applied_at})::text`,
+        waiting_devices: sql<number>`count(distinct ${syncReceipts.device_id}) filter (where ${syncReceipts.status} = 'received')::integer`,
+      }).from(syncReceipts).where(and(
+        actor?.role_code === "VENDOR_STAFF" ? inArray(sql`${syncReceipts.location_id}::text`, actor.locations.map(({ id }) => String(id))) : undefined,
+        query.location ? sql`${syncReceipts.location_id}::text = ${query.location}` : undefined,
+      ));
+      return formatSuccessResponse({ message: "Analytics fetched.", ...pageCollection(rows, query),
+        keyValue: { as_of: new Date().toISOString(), ...visibility, staff_sales: staffSales } });
+    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+    return reply.send(response);
   } catch (error) {
     return respondToError(reply, "analytics", error);
   }

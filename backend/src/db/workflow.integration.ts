@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { business, categories, notifications, pricingRules, products, orders, users } from "../../drizzle/schema.ts";
+import { auditEvents, business, categories, notifications, pricingRules, products, orders, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -216,10 +216,34 @@ try {
     const analytics = await api.inject({ url: "/api/v1/analytics", headers });
     assert.equal(analytics.statusCode, 200, analytics.body);
     assert.deepEqual(analytics.json().data, []);
+    await withVendorDatabase(db, vendor.uuid, credentials, async trading => {
+      const event = { actor: { id: owner.uuid, name: "Fixture Auditor", role: "VENDOR_OWNER" },
+        action: "fixture.audit", entity: { type: "test", id: randomUUID() } };
+      await trading.insert(auditEvents).values([
+        { ...event, created_time: new Date("2026-01-02T00:00:00Z") },
+        { ...event, created_time: new Date("2026-01-02T23:59:59Z") },
+        { ...event, created_time: new Date("2026-01-03T00:00:00Z") },
+        { ...event, action: "fixture.unrelated", created_time: new Date("2026-01-02T10:00:00Z") },
+      ]);
+    });
+    const auditUrl = "/api/v1/audit_events?from=2026-01-02&through=2026-01-02&actor=auditor&action=fixture.audit&limit=1";
+    const firstAuditPage = await api.inject({ url: auditUrl, headers });
+    const secondAuditPage = await api.inject({ url: auditUrl + "&page=2", headers });
+    assert.equal(firstAuditPage.statusCode, 200, firstAuditPage.body);
+    assert.equal(secondAuditPage.statusCode, 200, secondAuditPage.body);
+    assert.equal(firstAuditPage.json().data[0]?.created_time, "2026-01-02T23:59:59.000Z");
+    assert.equal(secondAuditPage.json().data[0]?.created_time, "2026-01-02T00:00:00.000Z");
+    const bravoAudit = await api.inject({ url: auditUrl, headers: bearerHeaders(bravoSession.access_token) });
+    assert.equal(bravoAudit.statusCode, 200, bravoAudit.body);
+    assert.deepEqual(bravoAudit.json().data, []);
+    assert.equal((await api.inject({ url: "/api/v1/audit_events?from=2026-02-30", headers })).statusCode, 400);
     const device = await api.inject({ method: "POST", url: "/api/v1/devices", headers,
       payload: { name: "API Test Till", location_uuid: existingSite.uuid } });
     assert.equal(device.statusCode, 200, device.body);
     const [apiTill] = device.json().data;
+    const tooLong = await api.inject({ method: "POST", url: `/api/v1/devices/${apiTill.uuid}/approve`, headers,
+      payload: { user_uuids: [owner.uuid], offline_until: new Date(Date.now() + 8 * 86400000).toISOString() } });
+    assert.equal(tooLong.statusCode, 409, tooLong.body);
     const approved = await api.inject({ method: "POST", url: `/api/v1/devices/${apiTill.uuid}/approve`, headers,
       payload: { user_uuids: [owner.uuid], offline_until: new Date(Date.now() + 86400000).toISOString() } });
     assert.equal(approved.statusCode, 200, approved.body);
@@ -286,6 +310,10 @@ try {
     assert.equal(menu.statusCode, 201, menu.body);
     const [menuRow] = menu.json().data;
     const menuPath = `/api/v1/menus/${menuRow.uuid}`;
+    assert.equal((await api.inject({ method: "POST", url: "/api/v1/menus", headers,
+      payload: { name: "Empty active menu", is_active: true, items: [] } })).statusCode, 409);
+    assert.equal((await api.inject({ method: "PATCH", url: menuPath, headers,
+      payload: { items: [] } })).statusCode, 409);
     assert.equal((await api.inject({ method: "PATCH", url: menuPath, headers,
       payload: { description: "Edited fixture" } })).statusCode, 200);
     assert.equal((await api.inject({ method: "POST", url: "/api/v1/products", headers,
@@ -309,6 +337,15 @@ try {
     assert.deepEqual(publicMenu.json().data, [{ name: "Public menu fixture", description: null, price_minor: 400, image_url: null }]);
     assert.equal((await api.inject({ method: "DELETE", url: menuPath + "/publication", headers })).statusCode, 200);
     assert.equal((await api.inject(publicLink.public_path)).statusCode, 404);
+    const replacement = await api.inject({ method: "POST", url: menuPath + "/publish", headers });
+    assert.equal(replacement.statusCode, 200, replacement.body);
+    const deactivate = await api.inject({ method: "PATCH", url: menuPath, headers, payload: { is_active: false } });
+    assert.equal(deactivate.statusCode, 200, deactivate.body);
+    assert.equal(deactivate.json().data[0].is_published, false);
+    assert.equal((await api.inject(replacement.json().data[0].public_path)).statusCode, 404);
+    const reactivate = await api.inject({ method: "PATCH", url: menuPath, headers, payload: { is_active: true } });
+    assert.equal(reactivate.statusCode, 200, reactivate.body);
+    assert.equal(reactivate.json().data[0].is_published, false);
     const submitFile = (filename: string, entity: string, file: Buffer) => api.inject({
       method: "POST", url: "/api/v1/import_batches", headers,
       payload: { filename, entity, content: file.toString("base64") },

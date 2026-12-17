@@ -13,7 +13,7 @@ import cors from "@fastify/cors";
 import { and, eq, sql } from "drizzle-orm";
 import postgres from "postgres";
 import nodemailer from "nodemailer";
-import { images, ownerActivations, plans, platformJobs, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
+import { images, ownerActivations, plans, platformAdmins, platformJobs, platformSessions, purgeReceipts, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
 import { auditEvents, categories, menus, notifications, pricingRules, products, users } from "../../drizzle/schema.ts";
 import { cashSessions, importBatches, locations, stockBalances } from "../../drizzle/workflow-schema.ts";
 import { approveDevice, confirmDeviceSnapshot, createWorkspaceSnapshot, registerDevice } from "./device-setup.ts";
@@ -202,7 +202,7 @@ async function runBrowser() {
 }
 
 try {
-  await api.register(cors, { origin: "http://127.0.0.1:4178", methods: ["GET", "HEAD", "POST", "PATCH"] });
+  await api.register(cors, { origin: "http://127.0.0.1:4178", methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] });
   if (browser) {
     api.get("/_fixture/platform-mail", async (request) => {
       const { email } = request.query as { email: string };
@@ -222,6 +222,18 @@ try {
   assert.ok(contract.paths["/api/v1/orders/{id}/payments"].post.requestBody);
   assert.ok(contract.paths["/api/v1/import_batches/preview"].post.requestBody);
   if (browser) await api.listen({ host: "127.0.0.1", port: 41097 });
+  const signin = "/platform/auth/sign-in";
+  const adminEmail = process.env.SUPER_ADMIN_EMAIL!;
+  const invalidPassword = "Wrong fixture password";
+  const failures = await Promise.all(Array.from({ length: 5 }, (_, attempt) => check(401, "POST", signin,
+    attempt % 2 ? { email: adminEmail, password: invalidPassword }
+      : { user_name: "super_admin", password: invalidPassword })));
+  assert.equal(failures.length, 5);
+  const [lockedAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
+  assert.equal(lockedAdmin?.failed_login_count, 5);
+  assert.ok(lockedAdmin?.locked_until && lockedAdmin.locked_until > new Date());
+  await check(401, "POST", signin, { email: adminEmail, password: adminPassword });
+  await parent.db.update(platformAdmins).set({ locked_until: new Date(Date.now() - 1000) }).where(eq(platformAdmins.email, adminEmail));
   const admin = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
   const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
   const refreshed = await check(200, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
@@ -231,6 +243,11 @@ try {
   await check(200, "GET", "/platform/auth/me", undefined, refreshed.access_token);
   await check(200, "POST", "/platform/auth/sign-out", undefined, refreshed.access_token);
   await check(401, "POST", "/platform/auth/refresh", { refresh_token: refreshed.refresh_token });
+  const idle = await check(200, "POST", signin, { email: adminEmail, password: adminPassword });
+  await parent.db.update(platformSessions).set({ updated_time: new Date(Date.now() - 31 * 60_000) })
+    .where(eq(platformSessions.token_hash, hashToken(idle.access_token)));
+  await check(401, "GET", "/platform/auth/me", undefined, idle.access_token);
+  await check(401, "POST", "/platform/auth/refresh", { refresh_token: idle.refresh_token });
   await check(401, "GET", "/platform/vendors");
   await check(401, "GET", "/platform/countries");
   const directory = await check(200, "GET", "/platform/countries?page=1&limit=100", undefined, admin.access_token);
@@ -611,14 +628,24 @@ try {
     permissions: ["tenant.order.cancel"], discount_limit_bps: 1000, discount_max_minor: 50,
   }, owner.access_token);
   const noticeProduct = await check(201, "POST", "/products", {
-    name: "Order notice fixture", price_minor: 1000, track_inventory: false,
+    name: "Order notice fixture", price_minor: 950, track_inventory: false,
   }, owner.access_token);
-  const online = await check(201, "POST", "/orders", {
+  await check(200, "PATCH", `/products/${noticeProduct.uuid}`, { price_minor: 1000 }, owner.access_token);
+  const priceAudit = await check(200, "GET", "/audit_events?action=product.price_updated", undefined, owner.access_token);
+  assert.deepEqual([priceAudit.before, priceAudit.after], [{ price_minor: 950 }, { price_minor: 1000 }]);
+  const grantAudit = await check(200, "GET", "/audit_events?action=user.access_updated", undefined, owner.access_token);
+  assert.deepEqual(grantAudit.after.permissions, ["tenant.order.cancel"]);
+  assert.equal(Object.hasOwn(grantAudit.after, "password"), false);
+  const orderDraft = {
     order_type: "take_away", location: { id: site.uuid, name: site.name },
     items: [{ product_id: noticeProduct.uuid, name: noticeProduct.name, qty: 1, unit_price_minor: 1000 }],
-  }, staffSession.access_token);
+  };
+  const online = await check(201, "POST", "/orders", orderDraft, staffSession.access_token);
   const onlinePath = `/orders/${online.uuid}`;
   const confirmation = { idempotency_key: "catalog-notice-confirm", discount: { type: "fixed", value: 50 } };
+  const quoteInput = { ...orderDraft, draft_id: online.uuid, discount: confirmation.discount };
+  const quote = await check(200, "POST", "/orders/preview", quoteInput, staffSession.access_token);
+  await check(403, "POST", "/orders/preview", { ...quoteInput, discount: { type: "fixed", value: 51 } }, staffSession.access_token);
   await check(403, "POST", onlinePath + "/confirm", {
     ...confirmation, discount: { type: "fixed", value: 51 },
   }, staffSession.access_token);
@@ -626,10 +653,27 @@ try {
   for (let replay = 0; replay < 2; replay++) {
     const confirmed = await check(200, "POST", onlinePath + "/confirm", confirmation, staffSession.access_token);
     assert.equal(confirmed.totals.grand_minor, 950);
+    assert.deepEqual(confirmed.totals, quote);
     await check(200, "POST", onlinePath + "/payments", { method: "Cash" }, staffSession.access_token);
   }
   await check(409, "POST", onlinePath + "/confirm", { ...confirmation, discount: null }, staffSession.access_token);
+  const analyticsUrl = "/api/v1/analytics?period=today&by_staff=true&location=" + site.uuid;
+  const readOwnerAnalytics = async () => {
+    const response = await api.inject({ url: analyticsUrl, headers: bearerHeaders(owner.access_token) });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  const beforeCancellation = await readOwnerAnalytics();
+  await check(403, "GET", "/analytics?by_staff=true", undefined, staffSession.access_token);
   await check(200, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
+  const afterCancellation = await readOwnerAnalytics();
+  const takeawayValue = (report: typeof beforeCancellation) =>
+    Number(report.data.find((row: { currency_code: string }) => row.currency_code === "INR")?.takeaway_minor ?? 0);
+  const staffValue = (report: typeof beforeCancellation) =>
+    Number(report.key_value.staff_sales.find((row: { creator_id: string; currency_code: string }) =>
+      row.creator_id === staffRecord.uuid && row.currency_code === "INR")?.sales_minor ?? 0);
+  assert.equal(takeawayValue(beforeCancellation) - takeawayValue(afterCancellation), 950);
+  assert.equal(staffValue(beforeCancellation) - staffValue(afterCancellation), 950);
   await check(409, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
   await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
     const now = new Date();
@@ -639,6 +683,15 @@ try {
     ));
     assert.equal(audit.length, 1);
     assert.equal(audit[0]?.actor.id, staffRecord.uuid);
+    assert.deepEqual(audit[0]?.before, { status: "draft", discount: null, totals: null });
+    assert.deepEqual((audit[0]?.after as { discount: unknown }).discount, confirmation.discount);
+    assert.equal((audit[0]?.after as { totals: { grand_minor: number } }).totals.grand_minor, 950);
+    const [cancellationEvent] = await trading.select().from(auditEvents).where(and(
+      eq(auditEvents.action, "order.cancelled"), sql`${auditEvents.entity}->>'id' = ${online.uuid}`,
+    ));
+    assert.ok(cancellationEvent);
+    assert.equal(cancellationEvent.actor.id, staffRecord.uuid);
+    assert.match(JSON.stringify(cancellationEvent.after), /Fixture cancellation/);
     const events = new Set<string>();
     await publishReceiptUpdates(trading, vendor.uuid, async event => {
       assert.equal(event.resource, "orders");

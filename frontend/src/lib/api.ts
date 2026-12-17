@@ -380,6 +380,8 @@ export const workspaceApi = {
     mutateRecord<T>(recordPath(collection, id), "PATCH", values),
   remove: <T = RecordValues>(collection: string, id: string | number) => mutateRecord<T>(recordPath(collection, id), "DELETE"),
   action: mutateRecord,
+  previewOrder: <T>(body: string, signal: AbortSignal) =>
+    request<T>("/orders/preview", { method: "POST", body, signal }),
 }
 
 type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null }

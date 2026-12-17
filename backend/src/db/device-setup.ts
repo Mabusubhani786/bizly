@@ -4,6 +4,8 @@ import { devices, deviceUsers, locations, stockBalances, workspaceSnapshots } fr
 import { DatabaseSetupError } from "./database-address.ts";
 import type { TradingDb, TradingTransaction } from "./workflow-connections.ts";
 
+const MAX_OFFLINE_APPROVAL_MS = 7 * 86_400_000;
+
 async function requireOwner(tx: TradingTransaction, ownerUuid: string) {
   const [owner] = await tx.select({ id: users.id }).from(users).where(and(
     eq(users.uuid, ownerUuid), eq(users.role_code, "VENDOR_OWNER"), eq(users.status, "active"),
@@ -35,6 +37,9 @@ export async function approveDevice(db: TradingDb, ownerUuid: string, deviceUuid
   const uniqueUsers = [...new Set(userUuids)];
   if (!uniqueUsers.length || !Number.isFinite(offlineUntil.getTime()) || offlineUntil <= now) {
     throw new DatabaseSetupError("An approved device needs assigned users and a future offline expiry.");
+  }
+  if (offlineUntil.getTime() - now.getTime() > MAX_OFFLINE_APPROVAL_MS) {
+    throw new DatabaseSetupError("Device approval cannot exceed seven days.");
   }
   return db.transaction(async (tx) => {
     await requireOwner(tx, ownerUuid);

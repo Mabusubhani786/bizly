@@ -35,6 +35,8 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
   const [outbox, setOutbox] = useState({ waiting: 0, held: 0 })
   const [drawers, setDrawers] = useState<DrawerSession[]>([])
   const [mode, setMode] = useState("Checking device")
+  const [upload, setUpload] = useState<{ at?: string; error?: string }>({})
+  const [syncing, setSyncing] = useState(false)
   const db = useRef<DeviceDb | undefined>(undefined)
 
   async function run(work: () => Promise<void>) {
@@ -61,64 +63,97 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
 
   useEffect(() => {
     if (!binding?.vendor || !binding.deadline) return
+    const { vendor, device, deadline } = binding
     let stopped = false
+    let purged = false
     let syncing = false
     let store: DeviceDb | undefined
     let grant: string | undefined
     let acknowledgedSnapshot: string | undefined
-    const local = openDeviceDatabase(binding.vendor, binding.device)
     let previousCount: number | undefined
     async function sync() {
-      if (stopped || syncing) return
+      if (stopped || purged || syncing) return
       syncing = true
+      setSyncing(true)
+      let uploadError: string | undefined
       try {
-        store = await local
-        if (stopped) return
+        store ??= await openDeviceDatabase(vendor, device)
+        if (stopped) {
+          store.close()
+          return
+        }
         db.current = store
         if (navigator.onLine) {
-          grant ??= (await getDeviceGrant(binding!.device)).device_grant
+          grant ??= (await getDeviceGrant(device)).device_grant
           const state = await flushDeviceQueue(store, grant)
           if (!stopped) setMode(state === "active" ? "Online" : state === "read_only" ? "Read-only" : "Device unavailable")
-          if (state === "purged") return
+          if (state === "purged") {
+            purged = true
+            if (!stopped) {
+              db.current = undefined
+              setUpload({})
+              setOutbox({ waiting: 0, held: 0 })
+              setDrawers([])
+            }
+            store = undefined
+            return
+          }
           if (state === "active" && !stopped) {
-            const snapshot = await getDeviceSnapshot(binding!.device)
+            const snapshot = await getDeviceSnapshot(device)
             if (!stopped && snapshot.uuid !== acknowledgedSnapshot) {
               await store.storeSnapshot(snapshot)
-              await acknowledgeDeviceSnapshot(binding!.device, snapshot.uuid)
+              await acknowledgeDeviceSnapshot(device, snapshot.uuid)
               acknowledgedSnapshot = snapshot.uuid
             }
           }
-        } else if (!stopped) setMode(Date.parse(binding!.deadline!) > Date.now() ? "Offline" : "Approval expired")
+        } else if (!stopped) setMode(Date.parse(deadline) > Date.now() ? "Offline" : "Approval expired")
       } catch (error) {
         grant = undefined
-        if (!stopped) setMode(navigator.onLine && error instanceof Error && "status" in error ? "Needs attention" : "Offline")
+        if (!store) uploadError = "Could not open device storage."
+        else if (navigator.onLine) uploadError = "Sync failed. Waiting records are saved on this device."
+        if (!stopped) setMode(!store ? "Storage unavailable"
+          : navigator.onLine && error instanceof Error && "status" in error ? "Needs attention" : "Offline")
       } finally {
-        syncing = false
         if (!stopped && store) {
           try {
-            const [pending, sessions] = await Promise.all([store.waiting(2000), store.projections<DrawerSession>("cash:")])
+            const [pending, sessions, at] = await Promise.all([
+              store.waiting(2000), store.projections<DrawerSession>("cash:"), store.lastUpload(),
+            ])
             if (!stopped) {
               const held = pending.filter(record => record.status === "needs_attention").length
               if (previousCount !== undefined && previousCount !== pending.length) refresh(current => current + 1)
               previousCount = pending.length
               setOutbox({ waiting: pending.length - held, held })
               setDrawers(sessions)
+              setUpload({ at, error: uploadError })
             }
-          } catch { /* The local database may have been cleared after purge. */ }
+          } catch {
+            if (!stopped) {
+              setUpload({ error: "Could not read waiting records from this device." })
+              setMode("Storage unavailable")
+            }
+          }
+        }
+        syncing = false
+        if (!stopped) {
+          if (!store && uploadError) setUpload({ error: uploadError })
+          setSyncing(false)
         }
       }
     }
     void sync()
     window.addEventListener("online", sync)
+    window.addEventListener("offline", sync)
     window.addEventListener("bizly-cash-saved", sync)
     const timer = window.setInterval(sync, 15000)
     return () => {
       stopped = true
       window.removeEventListener("online", sync)
+      window.removeEventListener("offline", sync)
       window.removeEventListener("bizly-cash-saved", sync)
       window.clearInterval(timer)
       db.current = undefined
-      void local.then(store => store.close()).catch(() => {})
+      store?.close()
     }
   }, [binding, refresh])
 
@@ -195,6 +230,8 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         {!!binding?.deadline && <span className="text-sm">{outbox.waiting} waiting · {outbox.held} need attention</span>}
+        {!!binding?.deadline && (outbox.waiting > 0 || upload.error) && <Button size="sm" variant="outline" disabled={syncing}
+          onClick={() => window.dispatchEvent(new Event("bizly-cash-saved"))}>Retry sync</Button>}
         {!binding && <Button size="sm" variant="outline" onClick={() => { setProblem(""); setPanel("register") }}>Register this browser</Button>}
         {binding && !ready && <Button size="sm" variant="outline" disabled={busy} onClick={prepare}>Prepare approved device</Button>}
         {ready && <>
@@ -203,6 +240,8 @@ export function CashDeviceWorkflow({ refresh }: { refresh: (update: (revision: n
           <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("close") }}>Close drawer</Button>
         </>}
       </div>
+      {upload.at && <p className="text-xs text-muted-foreground">Last upload <time dateTime={upload.at}>{new Date(upload.at).toLocaleString()}</time></p>}
+      {upload.error && <p className="text-sm text-destructive" role="status">{upload.error}</p>}
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
     </CardContent></Card>
     {panel && <WorkspaceSheet title={label} description="Use this device and assigned location." busy={busy}

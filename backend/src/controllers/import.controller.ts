@@ -5,6 +5,7 @@ import { getTradingDatabase } from "../../drizzle/index.ts";
 import { business, categories, menus, pricingRules, products } from "../../drizzle/schema.ts";
 import { devices, importBatches, importRows, locations, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { importContracts, maxImportBytes, readImportFile, type ImportEntity as Entity, type ImportRow as Row } from "../db/catalog-import-file.ts";
+import { requireAvailableMenuItem, unpublishMenu } from "../db/menu-catalog.ts";
 import { maxUnitsPerSale, sellableName, stockUnits, validateSellableSize } from "../db/product-units.ts";
 import { applyStock, ReceiptIssue } from "../db/sync-stock.ts";
 import type { TradingTransaction } from "../db/workflow-connections.ts";
@@ -177,7 +178,9 @@ async function applyRow(tx: TradingTransaction, entity: Entity, row: Row, key: s
       ...(row.active ? { is_active: bool(row.active, "active") } : {}) };
     const [result] = await tx.insert(menus).values({ ...values, created_by: actor.uuid })
       .onConflictDoUpdate({ target: menus.name, targetWhere: sql`not ${menus.is_deleted}`, set: values })
-      .returning({ uuid: menus.uuid });
+      .returning({ uuid: menus.uuid, is_active: menus.is_active, items: menus.items });
+    if (result!.is_active) await requireAvailableMenuItem(tx, result!.items);
+    else await unpublishMenu(tx, result!.uuid, actor.uuid);
     return result!.uuid;
   }
   if (entity === "pricing_rules") {

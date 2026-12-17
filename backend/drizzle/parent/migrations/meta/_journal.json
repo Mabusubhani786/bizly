@@ -99,6 +99,13 @@
       "when": 1797329751273,
       "tag": "0013_role_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797498442551,
+      "tag": "0014_platform_login_throttle",
+      "breakpoints": true
     }
   ]
 }

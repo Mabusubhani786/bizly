@@ -25,6 +25,9 @@ export const platformAdmins = pgTable("user", {
   ...roleFields(),
   site_id: integer().notNull().references(() => platformSite.id),
   ...auditFields(),
+  failed_login_count: integer().default(0).notNull(),
+  first_login_failure_at: timestamp({ withTimezone: true }),
+  locked_until: timestamp({ withTimezone: true }),
 }, (t) => [
   check("platform_admins_role_check", sql`${t.role_code} = 'SUPER_ADMIN'`),
   check("platform_admins_normalized_email", sql`${t.email} = lower(trim(${t.email}))`),

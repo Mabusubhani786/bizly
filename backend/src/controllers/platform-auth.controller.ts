@@ -12,6 +12,9 @@ import { isObject, isUuid } from "../helper/rest.controller.ts";
 import { hashToken } from "../helper/token.helper.ts";
 
 const audience = "bizly-platform";
+const LOGIN_FAILURE_LIMIT = 5;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const sessionIdleBoundary = sql`now() - interval '30 minutes'`;
 const identity = {
   id: platformAdmins.id,
   uuid: platformAdmins.uuid,
@@ -58,19 +61,39 @@ export async function platformSignIn(request: FastifyRequest, reply: FastifyRepl
     const matchingAdmin = identifier.field === "user_name"
       ? eq(sql`lower(${platformAdmins.user_name})`, identifier.value)
       : eq(platformAdmins.email, identifier.value);
-    const [admin] = await parent.select({ ...identity, password: platformAdmins.password })
-      .from(platformAdmins).where(matchingAdmin).limit(1);
-    if (!admin || !await verifyPassword(password, admin.password)) {
-      return reply.code(401).send(formatFailResponse({ message: "Invalid credentials" }));
-    }
-    const { password: _password, ...user } = admin;
-    const { access, refresh, body } = platformTokens(user);
-    await parent.insert(platformSessions).values({
-      admin_uuid: user.uuid, token_hash: hashToken(access.token), expires_at: access.expiresAt, created_by: user.uuid,
-      created_time: access.issuedAt,
-      refresh_token_hash: hashToken(refresh.token), refresh_expires_at: refresh.expiresAt,
+    const tokens = await parent.transaction(async tx => {
+      const [admin] = await tx.select({ user: identity, password: platformAdmins.password,
+        failed: platformAdmins.failed_login_count, firstFailure: platformAdmins.first_login_failure_at,
+        lockedUntil: platformAdmins.locked_until,
+      }).from(platformAdmins).where(matchingAdmin).limit(1).for("update");
+      const now = new Date();
+      if (!admin || (admin.lockedUntil && admin.lockedUntil > now)) return;
+      const match = eq(platformAdmins.uuid, admin.user.uuid);
+      if (!await verifyPassword(password, admin.password)) {
+        const inWindow = !admin.lockedUntil && admin.firstFailure &&
+          now.getTime() - admin.firstFailure.getTime() < LOGIN_WINDOW_MS;
+        const failures = inWindow ? admin.failed + 1 : 1;
+        const lockedUntil = failures >= LOGIN_FAILURE_LIMIT ? new Date(now.getTime() + LOGIN_WINDOW_MS) : null;
+        await tx.update(platformAdmins).set({ failed_login_count: failures,
+          first_login_failure_at: inWindow ? admin.firstFailure : now, locked_until: lockedUntil }).where(match);
+        if (lockedUntil) request.log.warn({ adminId: admin.user.uuid }, "Platform sign-in temporarily locked");
+        return;
+      }
+      if (admin.failed || admin.lockedUntil) {
+        await tx.update(platformAdmins).set({
+          failed_login_count: 0, first_login_failure_at: null, locked_until: null,
+        }).where(match);
+      }
+      const { access, refresh, body } = platformTokens(admin.user);
+      await tx.insert(platformSessions).values({
+        admin_uuid: admin.user.uuid, token_hash: hashToken(access.token), expires_at: access.expiresAt, created_by: admin.user.uuid,
+        created_time: access.issuedAt,
+        refresh_token_hash: hashToken(refresh.token), refresh_expires_at: refresh.expiresAt,
+      });
+      return body;
     });
-    return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Token generated successfully", data: body }));
+    if (!tokens) return reply.code(401).send(formatFailResponse({ message: "Invalid credentials" }));
+    return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Token generated successfully", data: tokens }));
   } catch (error) {
     request.log.error({ databaseCode: databaseErrorCode(error) }, "Platform sign-in failed");
     return unavailable(reply);
@@ -90,7 +113,8 @@ export async function platformRefresh(request: FastifyRequest, reply: FastifyRep
       const [session] = await tx.select({ session: platformSessions.id, loggedInAt: platformSessions.created_time, user: identity })
         .from(platformSessions).innerJoin(platformAdmins, eq(platformAdmins.uuid, platformSessions.admin_uuid))
         .where(and(eq(platformSessions.admin_uuid, claims.sub), eq(platformSessions.refresh_token_hash, hashToken(token)),
-          isNull(platformSessions.revoked_at), gt(platformSessions.refresh_expires_at, new Date())))
+          isNull(platformSessions.revoked_at), gt(platformSessions.refresh_expires_at, sql`now()`),
+          gt(platformSessions.updated_time, sessionIdleBoundary)))
         .for("update", { of: platformSessions });
       if (!session) return undefined;
       const { access, refresh, body } = platformTokens(session.user, session.loggedInAt);
@@ -115,10 +139,10 @@ export async function requirePlatformAdmin(request: FastifyRequest, reply: Fasti
   if (!token || !claims || !isUuid(claims.sub)) return unauthorized();
 
   try {
-    const [session] = await parent.select({ id: platformSessions.id }).from(platformSessions)
-      .innerJoin(platformAdmins, eq(platformSessions.admin_uuid, platformAdmins.uuid))
-      .where(and(eq(platformAdmins.uuid, claims.sub), eq(platformSessions.token_hash, hashToken(token)),
-        isNull(platformSessions.revoked_at), gt(platformSessions.expires_at, new Date()))).limit(1);
+    const [session] = await parent.update(platformSessions).set({ updated_time: sql`now()` })
+      .where(and(eq(platformSessions.admin_uuid, claims.sub), eq(platformSessions.token_hash, hashToken(token)),
+        isNull(platformSessions.revoked_at), gt(platformSessions.expires_at, sql`now()`),
+        gt(platformSessions.updated_time, sessionIdleBoundary))).returning({ id: platformSessions.id });
     if (!session) return unauthorized();
     const authenticated = request as PlatformRequest;
     authenticated.platformActor = claims.sub;

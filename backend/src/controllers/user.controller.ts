@@ -1,9 +1,17 @@
 import RestController, { isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
 import { getRoleDefinition, isRoleCode, STAFF_PERMISSIONS } from "@/modules/role.definitions.ts";
 import { hashPassword } from "@/helper/password.helper.ts";
-import { users } from "../../drizzle/schema.ts";
+import type { AuthedRequest } from "@/helper/auth.guard.ts";
+import { auditEvents, users } from "../../drizzle/schema.ts";
 import { and, eq, ne } from "drizzle-orm";
 import { currentStaffLimit } from "../../drizzle/index.ts";
+import { tenantAccount } from "../router/tenant-access.ts";
+
+function accessSnapshot(user: typeof users.$inferSelect) {
+  return { role_code: user.role_code, status: user.status, permissions: [...user.permissions].sort(),
+    locations: user.locations.map(({ id }) => String(id)).sort(), revenue_visible: user.revenue_visible,
+    discount_limit_bps: user.discount_limit_bps, discount_max_minor: user.discount_max_minor };
+}
 
 export function publicUser(row: typeof users.$inferSelect) {
   const { password, one_time_token, ...user } = row;
@@ -58,5 +66,18 @@ export default new RestController(users, {
       values.password = await hashPassword(values.password);
     }
     return values;
+  },
+  async postSave(user, operation, { request, tx, existing }) {
+    if (operation !== "update" || !existing) return;
+    const account = tenantAccount(request);
+    if (!account) return;
+    const before = accessSnapshot(existing);
+    const after = accessSnapshot(user);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    await tx.insert(auditEvents).values({
+      actor: { id: account.uuid, role: account.role_code, name: (request as AuthedRequest).auth?.email ?? "" },
+      action: "user.access_updated", entity: { type: "user", id: user.uuid },
+      before, after, created_by: account.uuid,
+    });
   },
 });

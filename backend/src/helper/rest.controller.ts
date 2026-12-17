@@ -70,6 +70,7 @@ interface ResourceOptions<T extends DbTable> {
   softDelete?: PgColumn;
   writeFilter?: SQL;
   filter?: (request: FastifyRequest) => SQL | undefined;
+  listFilter?: (filters: Record<string, unknown>) => SQL | undefined;
   singleton?: { upsertOn: PgColumn };
   preSave?: (values: T["$inferInsert"], operation: Mutation, context: SaveContext<T>) =>
     T["$inferInsert"] | void | Promise<T["$inferInsert"] | void>;
@@ -118,7 +119,7 @@ export default class RestController<T extends DbTable> {
     }
   }
 
-  private parseValues(body: unknown) {
+  protected parseValues(body: unknown) {
     if (!this.options.writable) throw new RequestError("This resource is read-only", 405);
     if (!isObject(body)) throw new RequestError("Expected an object body");
     const entries = this.options.writable.flatMap((key) => {
@@ -141,6 +142,10 @@ export default class RestController<T extends DbTable> {
     return Object.fromEntries(entries) as T["$inferInsert"];
   }
 
+  protected async prepareValues(values: T["$inferInsert"], operation: Mutation, context: SaveContext<T>) {
+    return await this.options.preSave?.(values, operation, context) ?? values;
+  }
+
   private readResult(reply: FastifyReply, row: T["$inferSelect"] | undefined, action: "created" | "updated" | "fetched") {
     if (!row) throw new RequestError(this.options.singleton ? errorMessage(this.options.resource, "NOT_FOUND") : "Record not found", 404);
     return reply.code(action === "created" ? 201 : 200).send(formatSuccessResponse({
@@ -156,6 +161,7 @@ export default class RestController<T extends DbTable> {
     const filters = omitPageParams(query);
     const search = typeof filters.q === "string" ? filters.q.trim() : "";
     delete filters.q;
+    const listFilter = this.options.listFilter?.(filters);
     const conditions = Object.entries(filters).map(([key, raw]) => {
       const column = this.columns[key];
       if (!column || !["string", "number", "boolean"].includes(column.dataType) ||
@@ -175,7 +181,7 @@ export default class RestController<T extends DbTable> {
     const terms = search ? this.options.searchable?.map((key) =>
       sql`strpos(lower((${readColumns?.[key] ?? this.columns[key]})::text), lower(${search})) > 0`,
     ) : undefined;
-    const where = and(this.filter(request), ...conditions, terms?.length ? or(...terms) : undefined);
+    const where = and(this.filter(request), listFilter, ...conditions, terms?.length ? or(...terms) : undefined);
     const ordering = (this.options.order ?? ["id"]).map((key) => {
       const column = this.columns[key.replace(/^-/, "")]!;
       return key.startsWith("-") ? sql`${desc(column)} nulls last` : asc(column);
@@ -217,7 +223,7 @@ export default class RestController<T extends DbTable> {
         }
       }
 
-      const values = await this.options.preSave?.(input, operation, context) ?? input;
+      const values = await this.prepareValues(input, operation, context);
       const updates = { ...values, updated_by: actor };
       let row: T["$inferSelect"] | undefined;
       if (operation === "create") {

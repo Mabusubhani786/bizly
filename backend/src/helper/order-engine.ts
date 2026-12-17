@@ -126,6 +126,26 @@ async function saveOrder(tx: Transaction, orderId: number, actor: NamedRef, chan
   return updated!;
 }
 
+export function priceOrder(
+  order: Pick<Order, "items" | "rules">,
+  discount: OrderDiscount | null,
+  account: { role: string; discountBps: number; discountMax: number | null },
+) {
+  if (!order.items.length) throw new OrderError("Add an item to price the order", "EMPTY_ORDER", 422);
+  const totals = computeOrderTotals(order.items, order.rules, discount);
+  if (!Object.values(totals).every(Number.isSafeInteger)) {
+    throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
+  }
+  if (account.role === "VENDOR_STAFF") {
+    const percentageCap = BigInt(totals.subtotal_minor) * BigInt(account.discountBps) / 10000n;
+    if (BigInt(totals.discount_minor) > percentageCap ||
+        (account.discountMax !== null && totals.discount_minor > account.discountMax)) {
+      throw new OrderError("Discount exceeds your allowed limit", "DISCOUNT_LIMIT", 403);
+    }
+  }
+  return totals;
+}
+
 export async function confirmOrder({
   orderId, actor, idempotencyKey, discount,
 }: OrderContext & { idempotencyKey?: string; discount: OrderDiscount | null }) {
@@ -155,17 +175,7 @@ export async function confirmOrder({
       const [site] = await tx.select({ uuid: locations.uuid }).from(locations)
         .where(and(recordIdentity(locations, String(order.location.id)), eq(locations.is_active, true))).for("share");
       if (!site) throw new OrderError("Choose an active order location", "INACTIVE_LOCATION", 409);
-      const totals = computeOrderTotals(order.items, order.rules, discount);
-      if (!Object.values(totals).every(Number.isSafeInteger)) {
-        throw new OrderError("Order totals exceed the supported range", "TOTAL_RANGE", 422);
-      }
-      if (account.role === "VENDOR_STAFF") {
-        const percentageCap = BigInt(totals.subtotal_minor) * BigInt(account.discountBps) / 10000n;
-        if (BigInt(totals.discount_minor) > percentageCap ||
-            (account.discountMax !== null && totals.discount_minor > account.discountMax)) {
-          throw new OrderError("Discount exceeds your allowed limit", "DISCOUNT_LIMIT", 403);
-        }
-      }
+      const totals = priceOrder(order, discount, account);
 
       const at = new Date();
       const day = at.toISOString().slice(0, 10).replaceAll("-", "");
@@ -198,7 +208,9 @@ export async function confirmOrder({
       await tx.insert(auditEvents).values({
         actor: { id: actor.id, name: account.role === "VENDOR_OWNER" ? "Vendor Owner" : "Vendor Staff", role: account.role },
         action: "order.confirmed", entity: { type: "order", id: order.uuid },
-        before: { status: order.status }, after: { status: "confirmed", order_number: number }, created_by: String(actor.id),
+        before: { status: order.status, discount: order.discount, totals: order.totals },
+        after: { status: "confirmed", order_number: number, discount, totals },
+        created_by: String(actor.id),
       });
       return saveOrder(tx, order.id, actor, {
         order_number: number, bill_code: number, status: "confirmed", totals, items: order.items, confirmed_at: at,
@@ -233,12 +245,11 @@ export async function cancelOrder({
 
     const amount = amountReceived(order);
     const reference = { kind: "order", id: order.uuid };
-    if (isUuid(actor.id)) {
-      const [account] = await tx.select({ role: users.role_code }).from(users).where(eq(users.uuid, actor.id));
-      if (account?.role === "VENDOR_STAFF") await queueTradingNotice(tx, "staff_cancellation", order.uuid, reference);
-    }
+    const [account] = await tx.select({ role: users.role_code }).from(users).where(eq(users.uuid, String(actor.id)));
+    if (!account) throw new OrderError("An active vendor account is required", "ORDER_FORBIDDEN", 403);
+    if (account.role === "VENDOR_STAFF") await queueTradingNotice(tx, "staff_cancellation", order.uuid, reference);
     if (amount > 0) await queueTradingNotice(tx, "refund_due", `${order.uuid}:cancellation`, reference);
-    return saveOrder(tx, order.id, actor, {
+    const saved = await saveOrder(tx, order.id, actor, {
       status: "cancelled",
       cancellation: {
         reason_code: reasonCode, ...(reasonNote ? { reason_note: reasonNote } : {}),
@@ -246,6 +257,13 @@ export async function cancelOrder({
       },
       refund_pending: amount > 0,
     });
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: account.role }, action: "order.cancelled", entity: { type: "order", id: order.uuid },
+      before: { status: order.status, refund_pending: order.refund_pending },
+      after: { status: saved.status, reason_code: reasonCode, refund_due_minor: amount },
+      created_by: String(actor.id),
+    });
+    return saved;
   });
 }
 
@@ -354,7 +372,7 @@ export async function returnOrderItems({
     const amount = returned.reduce((sum, item) => sum + item.refund_minor, 0);
     const returnId = randomUUID();
     if (amount > 0) await queueTradingNotice(tx, "refund_due", returnId, { kind: "order", id: order.uuid });
-    return saveOrder(tx, order.id, actor, {
+    const saved = await saveOrder(tx, order.id, actor, {
       items: order.items,
       returns: [...order.returns, {
         id: returnId, at: new Date().toISOString(), by: actor,
@@ -363,5 +381,15 @@ export async function returnOrderItems({
       status: order.items.every((line) => line.returned_qty === line.qty) ? "fully_returned" : "partially_returned",
       refund_pending: order.refund_pending || amount > 0,
     });
+    const [account] = await tx.select({ role: users.role_code }).from(users).where(eq(users.uuid, String(actor.id)));
+    if (!account) throw new OrderError("An active vendor account is required", "ORDER_FORBIDDEN", 403);
+    await tx.insert(auditEvents).values({
+      actor: { ...actor, role: account.role }, action: "order.returned", entity: { type: "order", id: order.uuid },
+      before: { status: order.status, refund_pending: order.refund_pending },
+      after: { status: saved.status, return_id: returnId, refund_due_minor: amount,
+        items: returned.map(({ item_id, qty, restock, refund_minor }) => ({ item_id, qty, restock, refund_minor })) },
+      created_by: String(actor.id),
+    });
+    return saved;
   });
 }

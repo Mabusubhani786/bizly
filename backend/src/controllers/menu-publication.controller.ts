@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
-import { business, menus, products } from "../../drizzle/schema.ts";
+import { business, menus } from "../../drizzle/schema.ts";
 import { menuPublications } from "../../drizzle/workflow-schema.ts";
 import { DatabaseSetupError } from "../db/database-address.ts";
+import { availableMenuProducts, revokeMenuPublications } from "../db/menu-catalog.ts";
 import { sellableName } from "../db/product-units.ts";
 import { formatSuccessResponse, pageCollection } from "../helper/response-formatter.ts";
-import { isSequentialId, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
+import { recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { hashToken } from "../helper/token.helper.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
@@ -32,18 +33,11 @@ export async function saveMenuPublication(request: FastifyRequest, reply: Fastif
         .for("update");
       if (!menu) throw new RequestError("Menu not found.", 404);
       if (publishing && !menu.is_active) throw new RequestError("Activate the menu before publishing.", 409);
-      await tx.update(menuPublications).set({ revoked_at: new Date(), updated_by: actor.uuid })
-        .where(and(eq(menuPublications.menu_id, menu.uuid), isNull(menuPublications.revoked_at)));
+      await revokeMenuPublications(tx, menu.uuid, actor.uuid);
       await tx.update(menus).set({ is_published: publishing, public_token: null, updated_by: actor.uuid, updated_time: new Date() })
         .where(eq(menus.id, menu.id));
       if (!publishing) return { published: false };
-      const references = menu.items.map(item => item.product_id);
-      const catalog = await tx.select({
-        id: products.id, uuid: products.uuid, name: products.name, description: products.description, variant_name: products.variant_name,
-        price: products.price_minor, image: products.image_url,
-      }).from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true),
-        or(inArray(products.id, references.filter(isSequentialId)), inArray(products.uuid, references.filter(isUuid)))));
-      const byId = new Map(catalog.flatMap(product => [[String(product.id), product], [product.uuid, product]] as const));
+      const byId = await availableMenuProducts(tx, menu.items);
       const items = [...menu.items].sort((a, b) => a.display_order - b.display_order).flatMap(item => {
         const product = byId.get(String(item.product_id));
         return product ? [{ name: sellableName(product), description: product.description,

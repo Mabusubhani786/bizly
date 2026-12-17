@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import RestController, { isObject, isRecordReference, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
-import { cancelOrder, completeOrder, confirmOrder, recordOrderPayment, returnOrderItems, settleOrderRefund } from "@/helper/order-engine.ts";
+import { cancelOrder, completeOrder, confirmOrder, priceOrder, recordOrderPayment, returnOrderItems, settleOrderRefund } from "@/helper/order-engine.ts";
 import { parsePaymentMethod } from "@/helper/payment-method.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { formatSuccessResponse } from "@/helper/response-formatter.ts";
@@ -23,6 +23,16 @@ function namedRef(value: unknown): NamedRef {
     throw new RequestError("Invalid order reference");
   }
   return { id: value.id, name: value.name.trim() };
+}
+
+function readDiscount(input: unknown): OrderDiscount | null {
+  if (input == null) return null;
+  if (!isObject(input) || (input.type !== "percent" && input.type !== "fixed") ||
+      typeof input.value !== "number" || !Number.isSafeInteger(input.value) ||
+      input.value < 0 || (input.type === "percent" && input.value > 10000)) {
+    throw new RequestError("Invalid discount");
+  }
+  return { type: input.type, value: input.value };
 }
 
 type OrderRequest = FastifyRequest<{ Params: { id: string } }>;
@@ -142,25 +152,37 @@ class OrderController extends RestController<typeof orders> {
     });
   }
 
+  readonly preview = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {
+    const account = tenantAccount(request);
+    if (!account) throw new RequestError("Workspace access denied", 403);
+    const body = request.body;
+    if (!isObject(body)) throw new RequestError("Expected an object body");
+    if (!["dine_in", "take_away"].includes(String(body.order_type))) throw new RequestError("Invalid order type");
+    if (!body.location) throw new RequestError("An order location is required");
+    const draftId = body.draft_id;
+    if (draftId !== undefined && !isUuid(draftId)) throw new RequestError("Invalid draft identifier");
+    const values = this.parseValues(body);
+    const discount = readDiscount(body.discount);
+    const data = await getTradingDatabase().transaction(async tx => {
+      const [existing] = draftId ? await tx.select().from(orders).where(and(eq(orders.uuid, draftId),
+        eq(orders.status, "draft"), staffOrderLocation(request))) : [];
+      if (draftId && !existing) throw new RequestError("Draft order not found", 404);
+      const draft = await this.prepareValues(values, existing ? "update" : "create", { request, tx, ...(existing ? { existing } : {}) });
+      return priceOrder({ items: draft.items ?? existing?.items ?? [], rules: draft.rules ?? existing?.rules ?? [] }, discount,
+        { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor });
+    });
+    return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Order totals calculated.", data }));
+  });
+
   readonly confirm = orderAction("Order confirmed", (orderId, actor, body) => {
     const key = body.idempotency_key;
     if (key !== undefined && (typeof key !== "string" || !key.trim() || key.trim().length > 128)) {
       throw new RequestError("Invalid confirmation reference");
     }
-    let discount: OrderDiscount | null = null;
-    const input = body.discount;
-    if (input != null) {
-      if (!isObject(input) || (input.type !== "percent" && input.type !== "fixed") ||
-          typeof input.value !== "number" || !Number.isSafeInteger(input.value) ||
-          input.value < 0 || (input.type === "percent" && input.value > 10000)) {
-        throw new RequestError("Invalid discount");
-      }
-      discount = { type: input.type, value: input.value };
-    }
     return confirmOrder({
       orderId, actor,
       ...(typeof key === "string" ? { idempotencyKey: key.trim() } : {}),
-      discount,
+      discount: readDiscount(body.discount),
     });
   }, { locationCheckedInTransaction: true });
 

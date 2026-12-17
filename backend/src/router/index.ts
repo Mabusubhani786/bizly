@@ -223,6 +223,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     // the PostgreSQL transaction engine. These are declared after `mountRest` on
     // purpose so `/orders/:id` (the CRUD wildcard) cannot shadow them.
     api.post(route("/orders/:id/confirm"), orderController.confirm);
+    api.post(route("/orders/preview"), orderController.preview);
     api.post(route("/orders/:id/complete"), orderController.complete);
     api.post(route("/orders/:id/payments"), orderController.recordPayment);
     api.post(route("/orders/:id/cancel"), orderController.cancel);

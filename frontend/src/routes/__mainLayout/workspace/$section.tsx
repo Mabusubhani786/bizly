@@ -7,17 +7,22 @@ import { WorkspaceTabs } from "@/components/workspace-tabs"
 import { vendorPages, vendorTabs } from "@/config/menu"
 import { vendorRecords } from "@/config/vendor-records"
 
-const defaults = { page: 1, q: "", status: "", view: "balances", period: "today", location: "" } as const
+const defaults = { page: 1, q: "", status: "", view: "balances", period: "today", location: "",
+  from: "", through: "", actor: "", action: "" } as const
 
 export const Route = createFileRoute("/__mainLayout/workspace/$section")({
   search: { middlewares: [stripSearchParams(defaults)] },
-  validateSearch: (search: { page?: unknown; q?: unknown; status?: unknown; view?: unknown; period?: unknown; location?: unknown } & SearchSchemaInput) => ({
+  validateSearch: (search: Partial<Record<keyof typeof defaults, unknown>> & SearchSchemaInput) => ({
     page: typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 0 ? search.page : defaults.page,
     q: typeof search.q === "string" ? search.q : defaults.q,
     status: typeof search.status === "string" ? search.status : defaults.status,
     view: search.view === "ledger" ? "ledger" as const : defaults.view,
     period: typeof search.period === "string" ? search.period : defaults.period,
     location: typeof search.location === "string" ? search.location : defaults.location,
+    from: typeof search.from === "string" ? search.from : defaults.from,
+    through: typeof search.through === "string" ? search.through : defaults.through,
+    actor: typeof search.actor === "string" ? search.actor : defaults.actor,
+    action: typeof search.action === "string" ? search.action : defaults.action,
   }),
   beforeLoad: ({ params }) => {
     const workspace = vendorPages.find(page => page.id === params.section)

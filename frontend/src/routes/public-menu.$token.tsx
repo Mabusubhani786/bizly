@@ -1,4 +1,5 @@
 import { createFileRoute, type SearchSchemaInput } from "@tanstack/react-router"
+import { useEffect, useState } from "react"
 import { getPublicMenu } from "@/lib/api"
 import { Utensils } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -9,16 +10,29 @@ export const Route = createFileRoute("/public-menu/$token")({
   validateSearch: (search: { page?: unknown } & SearchSchemaInput) => ({
     page: typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 0 ? search.page : 1,
   }),
-  loaderDeps: ({ search }) => search,
-  loader: ({ params, deps, abortController }) => getPublicMenu(params.token, deps.page, abortController.signal),
-  pendingComponent: () => <main className="mx-auto max-w-3xl p-6"><Skeleton className="h-48" /></main>,
-  errorComponent: () => <main className="mx-auto max-w-3xl p-6"><h1 className="text-xl font-semibold">Menu unavailable</h1></main>,
   component: PublicMenu,
 })
 
 function PublicMenu() {
-  const menu = Route.useLoaderData()
+  const { token } = Route.useParams()
+  const { page } = Route.useSearch()
   const navigate = Route.useNavigate()
+  return <PublicMenuPage key={`${token}/${page}`} token={token} page={page}
+    onPageChange={next => void navigate({ search: { page: next } })} />
+}
+
+function PublicMenuPage({ token, page, onPageChange }: { token: string; page: number; onPageChange: (page: number) => void }) {
+  const [menu, setMenu] = useState<Awaited<ReturnType<typeof getPublicMenu>> | null>()
+  useEffect(() => {
+    const abort = new AbortController()
+    void getPublicMenu(token, page, abort.signal).then(
+      result => { if (!abort.signal.aborted) setMenu(result) },
+      () => { if (!abort.signal.aborted) setMenu(null) },
+    )
+    return () => abort.abort()
+  }, [token, page])
+  if (menu === undefined) return <main aria-busy="true" aria-label="Loading menu" className="mx-auto max-w-3xl p-6"><Skeleton className="h-48" /></main>
+  if (!menu) return <main className="mx-auto max-w-3xl p-6"><h1 className="text-xl font-semibold">Menu unavailable</h1></main>
   const currency = /^[A-Z]{3}$/.test(menu.currency) ? new Intl.NumberFormat(undefined, { style: "currency", currency: menu.currency }) : null
   return <main className="mx-auto flex max-w-2xl flex-col gap-5 p-4 sm:p-8">
     <header className="flex flex-col gap-2 rounded-xl border bg-card p-5 sm:p-6">
@@ -41,6 +55,6 @@ function PublicMenu() {
       </li>)}
     </ul>}
     {!menu.items.length && <Empty><EmptyHeader><EmptyDescription>No items on this page.</EmptyDescription></EmptyHeader></Empty>}
-    <WorkspacePagination pagination={menu.pagination} onPageChange={page => void navigate({ search: { page } })} />
+    <WorkspacePagination pagination={menu.pagination} onPageChange={onPageChange} />
   </main>
 }
