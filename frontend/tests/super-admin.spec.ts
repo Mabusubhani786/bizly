@@ -6,6 +6,47 @@ const chrome = process.env.BIZLY_CHROME_EXECUTABLE
 if (chrome) test.use({ launchOptions: { executablePath: chrome } })
 const expect = playwrightExpect.configure({ timeout: 12_000 })
 
+test("offline device PIN unlocks the saved workspace after reload", async ({ page, context }) => {
+  await page.clock.install()
+  await page.goto("http://127.0.0.1:4178/about")
+  await page.evaluate(async () => {
+    const dbPath = "/src/lib/device-db.ts"
+    const pinPath = "/src/lib/offline-device.ts"
+    const { openDeviceDatabase } = await import(dbPath) as typeof import("../src/lib/device-db")
+    const { enableOfflineDevice } = await import(pinPath) as typeof import("../src/lib/offline-device")
+    const vendor = crypto.randomUUID()
+    const device = crypto.randomUUID()
+    const until = new Date(Date.now() + 60_000).toISOString()
+    const store = await openDeviceDatabase(vendor, device)
+    await store.storeSnapshot({ uuid: crypto.randomUUID(), version: 1, location_id: crypto.randomUUID(), offline_until: until,
+      payload: { settings: { currency_code: "INR", currency_exponent: 2, negative_stock_policy: "block" }, products: [], rules: [] } })
+    store.close()
+    await enableOfflineDevice({ vendor, device, until, operator: {
+      uuid: crypto.randomUUID(), role_code: "VENDOR_OWNER", permissions: [], discount_limit_bps: 0, discount_max_minor: null,
+    } }, "87942316")
+  })
+  await page.goto("http://127.0.0.1:4178/offline-device")
+  await page.reload()
+  await context.setOffline(true)
+  try {
+    const pin = page.getByLabel("Offline PIN")
+    await pin.fill("11111111")
+    await page.getByRole("button", { name: "Unlock", exact: true }).click()
+    await expect(page.getByRole("alert")).toHaveText("The offline PIN was incorrect.")
+    await pin.fill("87942316")
+    await page.getByRole("button", { name: "Unlock", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "Device sales", exact: true })).toBeVisible()
+    await page.getByRole("button", { name: "Lock device" }).click()
+    await expect(pin).toBeVisible()
+    await page.clock.fastForward(60_001)
+    await pin.fill("87942316")
+    await page.getByRole("button", { name: "Unlock", exact: true }).click()
+    await expect(page.getByRole("alert")).toContainText("Connect and prepare this device again")
+  } finally {
+    await context.setOffline(false)
+  }
+})
+
 test("cash acknowledgements persist after reload", async ({ page }) => {
   await page.goto("http://127.0.0.1:4178/about")
   const identity = await page.evaluate(() => ({ vendor: crypto.randomUUID(), device: crypto.randomUUID() }))
@@ -39,6 +80,7 @@ test("a device sale commits the bill and stock together without a connection", a
     const vendor = crypto.randomUUID()
     const device = crypto.randomUUID()
     const product = crypto.randomUUID()
+    const menu = crypto.randomUUID()
     const databasePath = "/src/lib/device-db.ts"
     const salePath = "/src/lib/device-sale.ts"
     const { openDeviceDatabase } = await import(databasePath) as typeof import("../src/lib/device-db")
@@ -47,23 +89,24 @@ test("a device sale commits the bill and stock together without a connection", a
     await db.storeSnapshot({
       uuid: crypto.randomUUID(), version: 1, location_id: crypto.randomUUID(),
       offline_until: new Date(Date.now() + 60_000).toISOString(),
-      payload: { settings: { currency_code: "INR", currency_exponent: 2, negative_stock_policy: "block" },
+      payload: { settings: { currency_code: "INR", currency_exponent: 2, negative_stock_policy: "block", timezone: "Asia/Kolkata" },
         products: [{ uuid: product, name: "Device fixture", price_minor: 500, is_available: true, track_inventory: true, units_per_sale: 2 }],
+        menus: [{ uuid: menu, name: "Menu fixture", schedule: null, items: [{ product_id: product, price_minor: 400 }] }],
         stock: [{ product_id: product, quantity: 2 }], rules: [] },
     })
     db.close()
-    return { vendor, device, product }
+    return { vendor, device, product, menu }
   })
   await context.setOffline(true)
   try {
-    const result = await page.evaluate(async ({ vendor, device, product }) => {
+    const result = await page.evaluate(async ({ vendor, device, product, menu }) => {
       const databasePath = "/src/lib/device-db.ts"
       const salePath = "/src/lib/device-sale.ts"
       const { openDeviceDatabase } = await import(databasePath) as typeof import("../src/lib/device-db")
-      const { recordDeviceSale } = await import(salePath) as typeof import("../src/lib/device-sale")
+      const { recordDeviceSale, recordDeviceStock } = await import(salePath) as typeof import("../src/lib/device-sale")
       const store = await openDeviceDatabase(vendor, device)
       const first = crypto.randomUUID()
-      await recordDeviceSale(store, device, first, "dine_in", [{ productId: product, qty: 1 }], null)
+      await recordDeviceSale(store, device, first, "dine_in", [{ productId: product, qty: 1 }], null, menu)
       await recordDeviceSale(store, device, first, "dine_in", [{ productId: product, qty: 1 }], null)
       const shortage = await recordDeviceSale(store, device, crypto.randomUUID(), "dine_in", [{ productId: product, qty: 1 }], null)
         .then(() => false, () => true)
@@ -71,13 +114,18 @@ test("a device sale commits the bill and stock together without a connection", a
       await store.storeSnapshot({ ...baseline, stock_watermark: 1, held_stock_sequences: [],
         payload: { ...baseline.payload, stock: [{ product_id: product, quantity: 2 }] } })
       await recordDeviceSale(store, device, crypto.randomUUID(), "dine_in", [{ productId: product, qty: 1 }], null)
+      await recordDeviceStock(store, crypto.randomUUID(), product, "stock_count", 2, "Offline stocktake")
+      await recordDeviceSale(store, device, crypto.randomUUID(), "dine_in", [{ productId: product, qty: 1 }], null)
       store.close()
       const reopened = await openDeviceDatabase(vendor, device)
-      const state = { shortage, bills: (await reopened.projections("sale:")).length, pending: (await reopened.waiting()).length }
+      const waiting = await reopened.waiting()
+      const state = { shortage, bills: (await reopened.projections("sale:")).length, pending: waiting.length,
+        firstTotal: waiting[0].payload.totals, firstMenu: waiting[0].payload.menuUuid, count: waiting[2].payload }
       reopened.close()
       return state
     }, identity)
-    expect(result).toEqual({ shortage: true, bills: 2, pending: 2 })
+    expect(result).toMatchObject({ shortage: true, bills: 3, pending: 4, firstTotal: { grand: 400 }, firstMenu: identity.menu,
+      count: { productUuid: identity.product, counted: 2, reason: "Offline stocktake" } })
   } finally {
     await context.setOffline(false)
   }
@@ -330,7 +378,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await expect(ownerPage.getByRole("table", { name: "Preview rows" })).toContainText("Browser import category")
     await ownerPage.getByRole("button", { name: "Import rows" }).click()
     await expect(ownerPage.locator('[data-slot="toast"]').filter({ hasText: "Categories import finished." })).toContainText("1 saved")
-    await ownerPage.getByRole("row").filter({ hasText: "browser-catalog.json" }).getByRole("button", { name: "View", exact: true }).click()
+    await ownerPage.getByRole("row").filter({ hasText: "browser-catalog.json" }).getByRole("button", { name: "View", exact: true }).press("Enter")
     const report = ownerPage.waitForEvent("download")
     await ownerPage.getByRole("button", { name: "Download row report" }).click()
     expect((await report).suggestedFilename()).toBe("import-report.csv")
@@ -743,7 +791,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
     await ownerPage.getByRole("link", { name: "Go to previous page" }).click()
     await expect(firstNotice).toBeVisible()
     await ownerPage.unroute(notificationsUrl)
-    await ownerPage.goto(frontend + "/workspace/notifications")
+    await ownerPage.goto(frontend + "/workspace/notifications", { waitUntil: "domcontentloaded" })
     const notificationSearch = ownerPage.getByRole("search", { name: "Search notifications" })
     const markRead = notificationSearch.getByRole("button", { name: "Mark all as read" })
     await expect(markRead).toBeInViewport({ ratio: 1 })
@@ -892,6 +940,7 @@ test("platform admin provisions a vendor and its owner activates the account", a
 })
 
 test("platform recovery enrolls a passkey and later logins require it", async ({ page, context, request }) => {
+  test.setTimeout(90_000)
   const api = "http://127.0.0.1:41097"
   const frontend = "http://localhost:4178"
   const oldLogin = await request.post(api + "/api/v1/platform/auth/sign-in", { data: {

@@ -1,8 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
-import { business, orders, pricingRules, products, type OrderItem, users } from "../../drizzle/schema.ts";
+import { business, menus, orders, pricingRules, products, type OrderItem, users } from "../../drizzle/schema.ts";
 import { dailySales, locations, paymentRecords, receiptOrders, reversals, syncReceipts, workspaceSnapshots } from "../../drizzle/workflow-schema.ts";
 import { parsePaymentMethod } from "../helper/payment-method.ts";
-import { reconcileSaleTotals } from "../helper/order-totals.ts";
+import { allocateSaleTotal, computeOrderTotals, reconcileSaleTotals } from "../helper/order-totals.ts";
+import { menuAvailableAt, menuItemPrice, type SaleMenu } from "../helper/menu-schedule.ts";
 import { postCashMovement } from "./sync-cash.ts";
 import { boolean, int, list, object, text, uuid } from "./sync-input.ts";
 import { applyStock, flagReceipt, ReceiptIssue, type Receipt } from "./sync-stock.ts";
@@ -80,11 +81,21 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     throw new ReceiptIssue("snapshot_unavailable", "The sale requires a snapshot for this device's location and sale time.");
   }
   const snapshotProducts = Array.isArray(snapshot?.payload.products) ? snapshot.payload.products as {
-    uuid: string; price_minor: number; is_available: boolean; units_per_sale: number; track_inventory: boolean;
+    id?: number; uuid: string; price_minor: number; is_available: boolean; units_per_sale: number; track_inventory: boolean;
   }[] : [];
-  const snapshotSettings = snapshot?.payload.settings as { currency_code?: string; currency_exponent?: number } | undefined;
-  if (snapshotSettings && (snapshotSettings.currency_code !== currency || snapshotSettings.currency_exponent !== currencyExponent)) {
-    await flagReceipt(tx, receipt, "snapshot_currency", { currency, currencyExponent, snapshotId });
+  const snapshotSettings = snapshot?.payload.settings as { currency_code?: string; currency_exponent?: number; timezone?: string } | undefined;
+  const menuId = data.menuUuid === undefined ? undefined : uuid(data.menuUuid, "menu UUID");
+  const menu = menuId && Array.isArray(snapshot?.payload.menus)
+    ? (snapshot.payload.menus as SaleMenu[]).find(candidate => candidate.uuid === menuId && "schedule" in candidate) : undefined;
+  if (menuId && (!menu || !snapshotSettings?.timezone || !menuAvailableAt(menu.schedule, snapshotSettings.timezone, receipt.occurred_at))) {
+    throw new ReceiptIssue("snapshot_menu", "The menu was unavailable at the recorded sale time.");
+  }
+  const [currentMenu] = menuId ? await tx.select().from(menus).where(eq(menus.uuid, menuId)) : [];
+  if (menuId && (!currentMenu?.is_active || currentMenu.is_deleted)) {
+    await flagReceipt(tx, receipt, "outdated_menu", { menuId });
+  }
+  if (snapshot && (!snapshotSettings || snapshotSettings.currency_code !== currency || snapshotSettings.currency_exponent !== currencyExponent)) {
+    throw new ReceiptIssue("snapshot_currency", "The recorded currency disagrees with the device snapshot.");
   }
   if (currency !== settings.currency_code || currencyExponent !== settings.currency_exponent) {
     await flagReceipt(tx, receipt, "outdated_currency", { currency });
@@ -138,12 +149,14 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     const unit = money(line.unitPriceMinor, "unit price");
     const [product] = await tx.select().from(products).where(eq(products.uuid, productId));
     const captured = snapshotProducts.find(product => product.uuid === productId);
-    if (snapshot && (!captured?.is_available || captured.price_minor !== unit)) {
-      await flagReceipt(tx, receipt, "snapshot_product", { productUuid: productId, snapshotId },
-        "snapshot_product:" + receipt.reference + ":" + productId);
+    if (menu && (!captured?.is_available || menuItemPrice(menu, captured) !== unit)) {
+      throw new ReceiptIssue("snapshot_menu_price", "The recorded price disagrees with the menu snapshot.");
+    }
+    if (!menu && snapshot && (!captured?.is_available || captured.price_minor !== unit)) {
+      throw new ReceiptIssue("snapshot_product", "The recorded product or price disagrees with the device snapshot.");
     }
     // Retain a legitimate historic sale, even when the current catalog no longer matches it.
-    if (!product || product.price_minor !== unit || product.is_deleted || !product.is_available) {
+    if (!product || menuItemPrice(menu ? currentMenu : undefined, product) !== unit || product.is_deleted || !product.is_available) {
       await flagReceipt(tx, receipt, "outdated_product", { productUuid: productId }, "outdated_product:" + receipt.reference + ":" + productId);
     }
     const stock = (captured ?? product)?.track_inventory && product?.track_inventory;
@@ -160,9 +173,28 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
   if (new Set(items.map((item) => item.id)).size !== items.length) throw new ReceiptIssue("duplicate_line", "Order lines must be unique.");
   const grand = items.reduce((sum, line) => sum + BigInt(line.total_minor), 0n);
   if (grand !== BigInt(totals.grand_minor)) throw new ReceiptIssue("invalid_totals", "Line totals do not add up to the recorded sale total.");
+  if (snapshot) {
+    if (!Array.isArray(snapshot.payload.rules)) throw new ReceiptIssue("snapshot_rules", "The device snapshot has no pricing rules.");
+    const eligible = (snapshot.payload.rules as (typeof pricingRules.$inferSelect)[]).filter(rule =>
+      rule.is_auto_apply && rule.applies_to === "all" && rule.scope === "order" && rule.order_types.includes(type));
+    if (eligible.length !== rules.length || eligible.some((expected, index) => {
+      const applied = rules[index];
+      return !applied || expected.uuid !== applied.rule_id || expected.version !== applied.rule_version || expected.kind !== applied.kind ||
+        expected.value_type !== applied.value_type || expected.value !== applied.value ||
+        expected.is_inclusive !== applied.is_inclusive || expected.is_taxable !== (applied.is_taxable ?? false);
+    })) throw new ReceiptIssue("snapshot_rules", "The recorded rules disagree with the device snapshot.");
+    const expected = computeOrderTotals(items, eligible, null);
+    if ((Object.keys(expected) as (keyof typeof expected)[]).some(key => expected[key] !== totals[key])) {
+      throw new ReceiptIssue("snapshot_totals", "The recorded totals disagree with the device snapshot.");
+    }
+    if (allocateSaleTotal(items, expected).some((amount, index) => amount !== items[index]?.total_minor)) {
+      throw new ReceiptIssue("snapshot_line_totals", "The recorded line totals disagree with the device snapshot.");
+    }
+  }
   if (user.role_code === "VENDOR_STAFF" &&
-      (totals.discount_minor > amountShare(totals.subtotal_minor, user.discount_limit_bps, 10000) ||
+      (BigInt(totals.discount_minor) * 10000n > BigInt(totals.subtotal_minor) * BigInt(user.discount_limit_bps) ||
        (user.discount_max_minor !== null && totals.discount_minor > user.discount_max_minor))) {
+    if (snapshot) throw new ReceiptIssue("discount_limit", "The recorded discount exceeds this user's allowed limit.");
     await flagReceipt(tx, receipt, "discount_limit", { discountMinor: totals.discount_minor });
   }
   // The sale is kept even when a component disagrees; the Owner reviews the exception.
@@ -172,7 +204,7 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     rules.map((rule) => ({ kind: rule.kind, value_type: rule.value_type, value: rule.value, is_inclusive: rule.is_inclusive })),
     totals,
   );
-  if (mismatched.length) {
+  if (!snapshot && mismatched.length) {
     await flagReceipt(tx, receipt, "totals_mismatch", { fields: mismatched }, "totals_mismatch:" + receipt.reference);
   }
   const [order] = await tx.insert(orders).values({
@@ -180,6 +212,7 @@ async function applySale(tx: TradingTransaction, receipt: Receipt, user: User) {
     order_type: type, status: "confirmed", confirmed_at: receipt.occurred_at,
     currency_code: currency, currency_exponent: currencyExponent, location: { id: location.uuid, name: location.name },
     creator: { id: user.uuid, name: user.name ?? "Staff" }, items, totals, rules, created_by: user.uuid,
+    ...(menu && { menu: { id: menu.uuid, name: menu.name } }),
   }).onConflictDoNothing().returning();
   if (!order) throw new ReceiptIssue("duplicate_bill", "Bill number or order identity belongs to an earlier receipt.");
   await tx.insert(receiptOrders).values({ receipt_id: receipt.uuid, order_id: orderUuid, created_by: user.uuid });

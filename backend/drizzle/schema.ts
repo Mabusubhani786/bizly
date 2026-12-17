@@ -36,6 +36,7 @@ type AppliedRule = {
   value_type: OrderDiscount["type"];
   value: number;
   is_inclusive: boolean;
+  is_taxable?: boolean;
   amount_minor: number;
   rule_version: number;
 };

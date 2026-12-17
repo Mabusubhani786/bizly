@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import RestController, { isObject, isRecordReference, isUuid, recordIdentity, RequestError, respondToError } from "@/helper/rest.controller.ts";
@@ -10,7 +10,7 @@ import { business, menus, orders, pricingRules, products, type NamedRef, type Or
 import { locations } from "../../drizzle/workflow-schema.ts";
 import { getTradingDatabase } from "../../drizzle/index.ts";
 import { sellableName } from "../db/product-units.ts";
-import { menuAvailableAt } from "../db/menu-catalog.ts";
+import { menuAvailableAt, menuItemPrice } from "../helper/menu-schedule.ts";
 import { staffHas, staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
@@ -36,9 +36,19 @@ function readDiscount(input: unknown): OrderDiscount | null {
   return { type: input.type, value: input.value };
 }
 
-function checkQuotedTotals(quote: unknown, totals: ReturnType<typeof priceOrder>) {
+function pricingVersion(order: Pick<typeof orders.$inferSelect, "items" | "rules">, discount: OrderDiscount | null) {
+  return createHash("sha256").update(JSON.stringify([
+    order.items.map(line => [line.product_id, line.qty, line.unit_price_minor]),
+    order.rules.map(rule => [rule.rule_id, rule.rule_version, rule.kind, rule.value_type, rule.value,
+      rule.is_inclusive, rule.is_taxable ?? false]),
+    discount && [discount.type, discount.value],
+  ])).digest("hex");
+}
+
+function checkQuotedTotals(quote: unknown, totals: ReturnType<typeof priceOrder>, version: string) {
   if (quote === undefined) return;
-  if (!isObject(quote) || Object.entries(totals).some(([key, value]) => quote[key] !== value)) {
+  if (!isObject(quote) || (quote.pricing_version !== undefined && quote.pricing_version !== version) ||
+      Object.entries(totals).some(([key, value]) => quote[key] !== value)) {
     throw new RequestError("Order totals have changed. Review the latest totals and try again.", 409);
   }
 }
@@ -144,8 +154,7 @@ class OrderController extends RestController<typeof orders> {
             values.items = items.map(item => {
               const product = records.find(row => row.id === item.product_id || row.uuid === item.product_id);
               if (!product) throw new RequestError("A product in this order is unavailable.", 409);
-              const offer = menu?.items.find(line => line.product_id === product.uuid || line.product_id === product.id);
-              return { ...item, name: sellableName(product), unit_price_minor: offer?.price_minor ?? product.price_minor };
+              return { ...item, name: sellableName(product), unit_price_minor: menuItemPrice(menu, product) };
             });
           }
         }
@@ -159,12 +168,13 @@ class OrderController extends RestController<typeof orders> {
           }
         }
         if (values.order_type && values.rules === undefined &&
-            (operation === "create" || values.order_type !== existing?.order_type)) {
+            (operation === "create" || values.order_type !== existing?.order_type ||
+              (existing?.status === "draft" && values.menu !== undefined))) {
           const rules = await tx.select().from(pricingRules).where(and(
             eq(pricingRules.is_active, true), eq(pricingRules.is_deleted, false), eq(pricingRules.is_auto_apply, true),
             eq(pricingRules.applies_to, "all"), eq(pricingRules.scope, "order"),
             sql`${values.order_type}::order_type = any(${pricingRules.order_types})`,
-          ));
+          )).orderBy(pricingRules.uuid);
           values.rules = rules.map(rule => ({
             rule_id: rule.uuid, rule_version: rule.version, name: rule.name, kind: rule.kind, value_type: rule.value_type,
             value: rule.value, is_inclusive: rule.is_inclusive, is_taxable: rule.is_taxable, amount_minor: 0,
@@ -177,9 +187,11 @@ class OrderController extends RestController<typeof orders> {
         if (operation !== "delete" && account && isObject(request.body)) {
           const discount = values.discount === undefined ? existing?.discount ?? null : values.discount;
           if (discount || request.body.expected_totals !== undefined) {
+            const order = { items: values.items ?? existing?.items ?? [], rules: values.rules ?? existing?.rules ?? [] };
             checkQuotedTotals(request.body.expected_totals,
-              priceOrder({ items: values.items ?? existing?.items ?? [], rules: values.rules ?? existing?.rules ?? [] }, discount,
-                { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor }));
+              priceOrder(order, discount,
+                { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor }),
+              pricingVersion(order, discount));
           }
         }
         return values;
@@ -216,8 +228,10 @@ class OrderController extends RestController<typeof orders> {
         throw new RequestError("Order is unavailable for editing.", 409);
       }
       const draft = await this.prepareValues(values, existing ? "update" : "create", { request, tx, ...(existing ? { existing } : {}) });
-      return priceOrder({ items: draft.items ?? existing?.items ?? [], rules: draft.rules ?? existing?.rules ?? [] }, discount,
+      const order = { items: draft.items ?? existing?.items ?? [], rules: draft.rules ?? existing?.rules ?? [] };
+      const totals = priceOrder(order, discount,
         { role: account.role_code, discountBps: account.discount_limit_bps, discountMax: account.discount_max_minor });
+      return { ...totals, pricing_version: pricingVersion(order, discount) };
     });
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({ message: "Order totals calculated.", data }));
   });

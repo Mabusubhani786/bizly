@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { menuAvailableAt } from "../db/menu-catalog.ts";
+import { menuAvailableAt } from "./menu-schedule.ts";
 import { computeOrderTotals, reconcileSaleTotals } from "./order-totals.ts";
 
 const totals = computeOrderTotals(

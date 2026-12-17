@@ -1,4 +1,5 @@
 import path from "path"
+import { createHash } from "node:crypto"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite"
@@ -45,14 +46,50 @@ const malformedPathFallback = (): Plugin => ({
   },
 })
 
+const offlineDeviceWorker = (): Plugin => ({
+  name: "bizly:offline-device-worker",
+  apply: "build",
+  generateBundle(_options, bundle) {
+    const assets = ["/index.html", ...Object.keys(bundle)
+      .filter(name => /\.(?:js|css|woff2)$/.test(name)).sort().map(name => "/" + name)]
+    const cache = "bizly-device-" + createHash("sha256").update(JSON.stringify(assets)).digest("hex").slice(0, 20)
+    this.emitFile({ type: "asset", fileName: "offline-worker.js", source: `
+const cacheName = ${JSON.stringify(cache)};
+const assets = new Set(${JSON.stringify(assets)});
+self.addEventListener("install", event => {
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll([...assets])));
+});
+self.addEventListener("activate", event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith("bizly-device-") && key !== cacheName)
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", event => {
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  const fromCache = path => caches.open(cacheName).then(cache => cache.match(path));
+  if (event.request.mode === "navigate" && url.pathname === "/offline-device") {
+    event.respondWith(fetch(event.request).catch(() => fromCache("/index.html")));
+  } else if (assets.has(url.pathname)) {
+    event.respondWith(fromCache(url.pathname).then(response => response || fetch(event.request)));
+  }
+});
+` })
+  },
+})
+
 // https://vite.dev/config/
 export default defineConfig({
-  server: { fs: { allow: [searchForWorkspaceRoot(__dirname), path.resolve(__dirname, "../backend/src/helper/order-totals.ts")] } },
+  server: { fs: { allow: [searchForWorkspaceRoot(__dirname), ...["order-totals", "menu-schedule"]
+    .map(helper => path.resolve(__dirname, `../backend/src/helper/${helper}.ts`))] } },
   plugins: [
     malformedPathFallback(),
+    offlineDeviceWorker(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
+      codeSplittingOptions: { splitBehavior: ({ routeId }) => routeId === "/offline-device" ? [] : undefined },
       extraHOCs: ["Route"],
     }),
     react(),

@@ -48,6 +48,20 @@ export interface OrderTotals {
   grand_minor: number;
 }
 
+export function allocateSaleTotal(lines: readonly TotalLine[], totals: Pick<OrderTotals, "grand_minor" | "subtotal_minor">) {
+  let weight = 0n;
+  let allocated = 0;
+  return lines.map((line, index) => {
+    weight += BigInt(line.unit_price_minor) * BigInt(line.qty);
+    const cumulative = totals.subtotal_minor > 0
+      ? Number(BigInt(totals.grand_minor) * weight / BigInt(totals.subtotal_minor))
+      : index === lines.length - 1 ? totals.grand_minor : 0;
+    const amount = cumulative - allocated;
+    allocated = cumulative;
+    return amount;
+  });
+}
+
 /** `Math.round` on a non-negative half-up boundary; `rate` is basis points. */
 const applyBps = (amountMinor: number, bps: number) =>
   Math.round((amountMinor * bps) / 10000);

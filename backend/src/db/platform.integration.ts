@@ -171,7 +171,7 @@ function bearerHeaders(token: string) {
   };
 }
 
-async function check(status: number, method: "GET" | "POST" | "PATCH", url: string, payload?: Record<string, unknown>, bearer?: string, grant?: string) {
+async function check(status: number, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: Record<string, unknown>, bearer?: string, grant?: string) {
   const response = await api.inject({ method, url: "/api/v1" + url,
     ...(payload ? { payload } : {}),
     headers: { ...(bearer ? bearerHeaders(bearer) : {}), ...(grant ? { "x-device-grant": grant } : {}) },
@@ -652,7 +652,8 @@ try {
   const onlinePath = `/orders/${online.uuid}`;
   const confirmation = { idempotency_key: "catalog-notice-confirm", discount: { type: "fixed", value: 50 } };
   const quoteInput = { ...orderDraft, draft_id: online.uuid, discount: confirmation.discount };
-  const quote = await check(200, "POST", "/orders/preview", quoteInput, staffSession.access_token);
+  const { pricing_version: staffPricingVersion, ...quote } = await check(200, "POST", "/orders/preview", quoteInput, staffSession.access_token);
+  assert.match(staffPricingVersion, /^[a-f0-9]{64}$/);
   await check(403, "POST", "/orders/preview", { ...quoteInput, discount: { type: "fixed", value: 51 } }, staffSession.access_token);
   await check(403, "POST", onlinePath + "/confirm", {
     ...confirmation, discount: { type: "fixed", value: 51 },
@@ -767,11 +768,19 @@ try {
   const editQuote = await check(200, "POST", "/orders/preview", revisionSale, owner.access_token);
   assert.equal(editQuote.grand_minor, 750);
   await check(409, "POST", "/orders", { ...revisionSale, expected_totals: { ...editQuote, grand_minor: 1 } }, owner.access_token);
+  const zeroRule = await check(201, "POST", "/pricing_rules", {
+    name: "Quote version fixture", kind: "charge", value_type: "fixed", value: 0, is_auto_apply: true,
+  }, owner.access_token);
+  const changedQuote = await check(200, "POST", "/orders/preview", revisionSale, owner.access_token);
+  assert.equal(changedQuote.grand_minor, editQuote.grand_minor);
+  assert.notEqual(changedQuote.pricing_version, editQuote.pricing_version);
+  await check(409, "POST", "/orders", { ...revisionSale, expected_totals: editQuote }, owner.access_token);
+  await check(200, "DELETE", `/pricing_rules/${zeroRule.uuid}`, undefined, owner.access_token);
   const editing = await check(201, "POST", "/orders", { ...revisionSale, expected_totals: editQuote }, owner.access_token);
   assert.equal(editing.menu.name, "Revision offer");
   const editingPath = `/orders/${editing.uuid}`;
   const editConfirmed = await check(200, "POST", editingPath + "/confirm", {}, owner.access_token);
-  assert.deepEqual(editConfirmed.totals, editQuote);
+  assert.deepEqual({ ...editConfirmed.totals, pricing_version: editQuote.pricing_version }, editQuote);
   const revision = { expected_version: editConfirmed.updated_time, items: [{ ...editConfirmed.items[0], qty: 2 }] };
   await check(403, "PATCH", editingPath + "/revision", revision, staffSession.access_token);
   await check(409, "PATCH", editingPath + "/revision", { ...revision, items: [{ ...revision.items[0], qty: 4 }] }, owner.access_token);

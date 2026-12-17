@@ -1,18 +1,19 @@
-import { computeOrderTotals, type OrderTotals, type TotalRule } from "../../../backend/src/helper/order-totals.ts"
+import { allocateSaleTotal, computeOrderTotals, type OrderTotals, type TotalRule } from "../../../backend/src/helper/order-totals.ts"
+import { menuAvailableAt, menuItemPrice, type SaleMenu } from "../../../backend/src/helper/menu-schedule.ts"
 import type { openDeviceDatabase } from "./device-db"
 
 export type DeviceStore = Awaited<ReturnType<typeof openDeviceDatabase>>
 type OrderType = "dine_in" | "take_away"
 type Snapshot = NonNullable<Awaited<ReturnType<DeviceStore["snapshot"]>>>
 type DeviceProduct = {
-  uuid: string; name: string; variant_name?: string; is_available: boolean; price_minor: number
+  id?: number; uuid: string; name: string; variant_name?: string; is_available: boolean; price_minor: number
   track_inventory: boolean; units_per_sale: number
 }
 type DeviceRule = TotalRule & {
   uuid: string; name: string; version: number; is_auto_apply: boolean
   applies_to: string; scope: string; order_types: OrderType[]
 }
-type Settings = { currency_code: string; currency_exponent: number; receipt_header?: string; receipt_footer?: string }
+type Settings = { currency_code: string; currency_exponent: number; receipt_header?: string; receipt_footer?: string; timezone?: string }
 export type DeviceBill = {
   id: string; number: string; occurredAt: string; settings: Settings; totals: OrderTotals
   items: { uuid: string; name: string; productUuid: string; quantity: number; unitPriceMinor: number; totalMinor: number;
@@ -24,13 +25,37 @@ export function deviceProducts(snapshot: Snapshot) {
   return (snapshot.payload.products as DeviceProduct[]).filter(product => product.is_available)
 }
 
+export function deviceMenus(snapshot: Snapshot, at = new Date()) {
+  const timezone = (snapshot.payload.settings as Settings).timezone
+  if (!timezone || !Array.isArray(snapshot.payload.menus)) return []
+  return (snapshot.payload.menus as SaleMenu[]).filter(menu => "schedule" in menu && menuAvailableAt(menu.schedule, timezone, at))
+}
+
+export function recordDeviceStock(db: DeviceStore, reference: string, productId: string, kind: "stock_movement" | "stock_count",
+  quantity: number, reason: string) {
+  reason = reason.trim()
+  if (!Number.isInteger(quantity) || Math.abs(quantity) > 2147483647 || (kind === "stock_count" ? quantity < 0 : quantity === 0) ||
+      !reason || reason.length > 200) throw new Error("Enter a valid stock quantity and reason.")
+  return db.savePrepared(reference, (_sequence, snapshot) => {
+    if (!(snapshot.payload.products as DeviceProduct[]).some(product => product.uuid === productId && product.track_inventory)) {
+      throw new Error("This product does not track inventory in the device snapshot.")
+    }
+    const change = kind === "stock_count" ? { counted: quantity } : { delta: quantity }
+    return { event: { kind, occurredAt: new Date().toISOString(), payload: { productUuid: productId, reason, ...change } },
+      projections: [], stock: [{ productId, ...change }] }
+  })
+}
+
 export async function recordDeviceSale(db: DeviceStore, device: string, reference: string, orderType: OrderType,
-  selections: { productId: string; qty: number }[], discountCap: { bps: number; max: number | null } | null) {
+  selections: { productId: string; qty: number }[], discountCap: { bps: number; max: number | null } | null, menuId?: string) {
   if (!selections.length || selections.length > 250 ||
       selections.some(line => !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 1_000_000)) {
     throw new Error("Choose a product and a valid quantity for every line.")
   }
   const queued = await db.savePrepared(reference, (sequence, snapshot) => {
+    const now = new Date()
+    const menu = menuId ? deviceMenus(snapshot, now).find(candidate => candidate.uuid === menuId) : undefined
+    if (menuId && !menu) throw new Error("The selected menu is unavailable at this time.")
     const settings = snapshot.payload.settings as Settings
     const catalog = deviceProducts(snapshot)
     const rules = (snapshot.payload.rules as DeviceRule[]).filter(rule =>
@@ -38,7 +63,7 @@ export async function recordDeviceSale(db: DeviceStore, device: string, referenc
     const products = selections.map(({ productId, qty }) => {
       const product = catalog.find(row => row.uuid === productId)
       if (!product) throw new Error("This product is unavailable in the current device snapshot.")
-      return { product, qty, unit_price_minor: product.price_minor }
+      return { product, qty, unit_price_minor: menuItemPrice(menu, product) }
     })
     const totals = computeOrderTotals(products, rules, null)
     if (!Object.values(totals).every(Number.isSafeInteger)) throw new Error("Order value exceeds the supported range.")
@@ -52,17 +77,11 @@ export async function recordDeviceSale(db: DeviceStore, device: string, referenc
       movements.set(product.uuid, units)
     }
     const number = `D-${device.replaceAll("-", "")}-${sequence}`
-    const occurredAt = new Date().toISOString()
-    let weight = 0n
-    let allocated = 0
-    const items = products.map(({ product, qty }, index) => {
-      weight += BigInt(product.price_minor) * BigInt(qty)
-      const cumulative = totals.subtotal_minor ? Number(BigInt(totals.grand_minor) * weight / BigInt(totals.subtotal_minor))
-        : index === products.length - 1 ? totals.grand_minor : 0
-      const totalMinor = cumulative - allocated
-      allocated = cumulative
+    const occurredAt = now.toISOString()
+    const amounts = allocateSaleTotal(products, totals)
+    const items = products.map(({ product, qty, unit_price_minor }, index) => {
       return {
-        uuid: crypto.randomUUID(), productUuid: product.uuid, quantity: qty, unitPriceMinor: product.price_minor, totalMinor,
+        uuid: crypto.randomUUID(), productUuid: product.uuid, quantity: qty, unitPriceMinor: unit_price_minor, totalMinor: amounts[index],
         returned: 0, stockUnits: product.track_inventory ? product.units_per_sale : 0,
         name: product.variant_name ? `${product.name} (${product.variant_name})` : product.name,
       }
@@ -71,7 +90,7 @@ export async function recordDeviceSale(db: DeviceStore, device: string, referenc
     return {
       event: { kind: "sale", occurredAt, payload: {
         orderUuid: reference, number, orderType, snapshotUuid: snapshot.uuid, currencyCode: settings.currency_code,
-        currencyExponent: settings.currency_exponent, items,
+        currencyExponent: settings.currency_exponent, items, ...(menu && { menuUuid: menu.uuid }),
         totals: { subtotal: totals.subtotal_minor, discount: totals.discount_minor, taxableBase: totals.taxable_base_minor,
           tax: totals.tax_minor, charges: totals.charge_minor, rounding: totals.rounding_minor, grand: totals.grand_minor },
         rules: rules.map(rule => ({ uuid: rule.uuid, name: rule.name, version: rule.version, kind: rule.kind, valueType: rule.value_type,

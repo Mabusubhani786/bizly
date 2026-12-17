@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import { platformAdmins, vendorOwners, vendors, vendorLifecycleEvents } from "../../drizzle/parent/schema.ts";
-import { auditEvents, business, categories, notifications, pricingRules, products, orders, userAuthTokens, users } from "../../drizzle/schema.ts";
+import { auditEvents, business, categories, menus, notifications, pricingRules, products, orders, userAuthTokens, users } from "../../drizzle/schema.ts";
 import { cashSessions, dailySales, devices, locations, notificationOutbox, paymentRecords, realtimeOutbox, reconciliationExceptions, reversals, stockBalances, stockMovements, syncReceipts } from "../../drizzle/workflow-schema.ts";
 import { hashPassword } from "../helper/password.helper.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -742,9 +742,33 @@ try {
     assert.ok((await tenant.select().from(stockMovements)).length >= 6);
   });
 
+  const fixture = await withVendorDatabase(db, vendor.uuid, credentials, async tenant => {
+    const [menu] = await tenant.insert(menus).values({ name: "Device menu", is_active: true,
+      items: [{ product_id: product.id, name: product.name, price_minor: 80, display_order: 1 }],
+    }).returning();
+    assert.ok(menu);
+    return { menu, snapshot: await createWorkspaceSnapshot(tenant, owner.uuid, location.uuid) };
+  });
+  const menuSale = sale("TILL-A-MENU", 1);
+  const menuQuote = { ...menuSale, menuUuid: fixture.menu.uuid, snapshotUuid: fixture.snapshot.uuid,
+    items: menuSale.items.map(item => ({ ...item, unitPriceMinor: 80, totalMinor: 80 })),
+    totals: { ...menuSale.totals, subtotal: 80, taxableBase: 80, grand: 80 } };
+  const atMenuTime = new Date().toISOString();
+  await upload(ownerTill, { ...event("device-menu-sale", 24, 27, "sale", menuQuote), occurredAt: atMenuTime });
+  const wrongPrice = { ...sale("TILL-A-MENU-MISMATCH", 1), menuUuid: fixture.menu.uuid, snapshotUuid: fixture.snapshot.uuid };
+  const mismatched = { ...event("device-menu-mismatch", 25, 28, "sale", wrongPrice), occurredAt: atMenuTime };
+  assert.equal((await receive(ownerTill, mismatched)).status, "received");
+  assert.equal((await processReceipt(ownerTill))?.status, "needs_attention");
+  await withVendorDatabase(db, vendor.uuid, credentials, async tenant => {
+    const [order] = await tenant.select().from(orders).where(eq(orders.uuid, menuSale.orderUuid));
+    assert.equal(order?.menu?.id, fixture.menu.uuid);
+    assert.equal(order?.totals?.grand_minor, 80);
+    assert.equal(await tenant.$count(orders, eq(orders.uuid, wrongPrice.orderUuid)), 0);
+  });
+
   const stockBeforeSuspension = await stock();
   await changeVendorStatus(db, vendor.uuid, admin.uuid, "suspend", "Pilot test");
-  const held = event("held-after-suspension", 24, 27, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
+  const held = event("held-after-suspension", 26, 29, "stock_movement", { productUuid: product.uuid, delta: 20, reason: "Waiting movement" });
   assert.equal((await receive(ownerTill, held)).status, "needs_attention");
   await processReceipt(ownerTill);
   assert.equal(await stock(), stockBeforeSuspension);

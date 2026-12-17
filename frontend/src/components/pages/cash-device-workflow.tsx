@@ -1,5 +1,6 @@
 import { toast } from "@/components/ui/toast"
 import { useEffect, useRef, useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,6 +13,7 @@ import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspace
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
 import { readSession } from "@/lib/session"
 import { DeviceSales } from "./device-sales"
+import { enableOfflineDevice } from "@/lib/offline-device"
 import type { User } from "@/lib/types"
 
 type Binding = { device: string; vendor?: string; deadline?: string; lifecycleGrant?: string }
@@ -114,11 +116,11 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
           if (state === "active" && !stopped) {
             const snapshot = await getDeviceSnapshot(device)
             if (!stopped) {
-              await store.storeSnapshot(snapshot)
               if (snapshot.uuid !== acknowledgedSnapshot) {
                 await acknowledgeDeviceSnapshot(device, snapshot.uuid)
                 acknowledgedSnapshot = snapshot.uuid
               }
+              await store.storeSnapshot(snapshot)
             }
           }
         } else if (!stopped) setMode(Date.parse(deadline) > Date.now() ? "Offline" : "Approval expired")
@@ -179,8 +181,8 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
       const grant = await getDeviceGrant(binding.device)
       const store = await openDeviceDatabase(grant.vendor_uuid, binding.device)
       try {
-        await store.storeSnapshot(snapshot)
         await acknowledgeDeviceSnapshot(binding.device, snapshot.uuid)
+        await store.storeSnapshot(snapshot)
         remember({ device: binding.device, vendor: grant.vendor_uuid, deadline: snapshot.offline_until, lifecycleGrant: grant.lifecycle_grant })
         toast.add({ title: "Device prepared for offline use.", type: "success" })
       } finally { store.close() }
@@ -260,6 +262,31 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
       {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
     </CardContent></Card>
     {ready && binding && salesStore && <DeviceSales store={salesStore} device={binding.device} account={account} />}
+    {ready && binding?.vendor && binding.deadline && <Card><CardContent className="space-y-3">
+      <h2 className="text-lg font-semibold">Offline access</h2>
+      <p className="text-sm text-muted-foreground">Set a PIN to unlock sales after this browser reloads without a connection.</p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+        event.preventDefault()
+        const form = new FormData(event.currentTarget)
+        const vendor = binding.vendor
+        const until = binding.deadline
+        if (!vendor || !until) return
+        void run(async () => {
+          await enableOfflineDevice({
+            vendor, until, device: binding.device, ...(binding.lifecycleGrant ? { lifecycleGrant: binding.lifecycleGrant } : {}),
+            operator: { uuid: account.uuid, role_code: account.role_code, permissions: account.permissions,
+              discount_limit_bps: account.discount_limit_bps, discount_max_minor: account.discount_max_minor },
+          }, String(form.get("pin") ?? ""))
+          toast.add({ title: "Offline access is ready.", type: "success" })
+        })
+      }}>
+        <Field className="max-w-48"><FieldLabel htmlFor="offline-device-pin">Eight-digit PIN</FieldLabel>
+          <Input id="offline-device-pin" name="pin" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{8}" required />
+        </Field>
+        <Button type="submit" disabled={busy}>Save offline access</Button>
+        <Link to="/offline-device" className="self-center text-sm underline">Open offline sales</Link>
+      </form>
+    </CardContent></Card>}
     {panel && <WorkspaceSheet title={label} description="Use this device and assigned location." busy={busy}
       actions={<Button type="submit" form="cash-device-form" disabled={busy}>Save</Button>}>
       <form id="cash-device-form" onSubmit={submit} className="space-y-3">

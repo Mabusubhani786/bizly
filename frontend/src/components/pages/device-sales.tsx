@@ -6,16 +6,17 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ShareQr } from "@/components/ui/share-qr"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
-import { deviceProducts, recordDeviceSale, updateDeviceSale, type DeviceBill, type DeviceStore } from "@/lib/device-sale"
-import type { User } from "@/lib/types"
+import { deviceMenus, deviceProducts, recordDeviceSale, recordDeviceStock, updateDeviceSale, type DeviceBill, type DeviceStore } from "@/lib/device-sale"
+import type { DeviceOperator } from "@/lib/offline-device"
 
-export function DeviceSales({ store, device, account }: { store: DeviceStore; device: string; account: User }) {
+export function DeviceSales({ store, device, account }: { store: DeviceStore; device: string; account: DeviceOperator }) {
   const [snapshot, setSnapshot] = useState<Awaited<ReturnType<DeviceStore["snapshot"]>>>()
   const [bills, setBills] = useState<DeviceBill[]>([])
   const [activeId, setActiveId] = useState("")
   const [lines, setLines] = useState([{ id: "first", product: "", qty: "1" }])
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [stockSaved, setStockSaved] = useState(false)
   const active = bills.find(bill => bill.id === activeId)
   const canReturn = account.role_code === "VENDOR_OWNER" || account.permissions.includes("tenant.order.return")
   const discountCap = account.role_code === "VENDOR_OWNER" ? null
@@ -30,6 +31,8 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
     return () => { active = false }
   }, [store])
   const products = snapshot ? deviceProducts(snapshot) : []
+  const menus = snapshot ? deviceMenus(snapshot) : []
+  const tracked = products.filter(product => product.track_inventory)
   async function run(work: () => Promise<void>) {
     setBusy(true)
     setError("")
@@ -53,9 +56,10 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
       event.preventDefault()
       const form = new FormData(event.currentTarget)
       const orderType = form.get("order_type") === "take_away" ? "take_away" : "dine_in"
+      const menuId = String(form.get("menu") ?? "")
       void run(async () => {
         const id = await recordDeviceSale(store, device, crypto.randomUUID(), orderType,
-          lines.map(line => ({ productId: line.product, qty: Number(line.qty) })), discountCap)
+          lines.map(line => ({ productId: line.product, qty: Number(line.qty) })), discountCap, menuId || undefined)
         setActiveId(id)
         setLines([{ id: "first", product: "", qty: "1" }])
       })
@@ -64,6 +68,10 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         <WorkspaceCombobox id="device-sale-type" name="order_type" defaultValue="dine_in"
           options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} required />
       </Field>
+      {!!menus.length && <Field><FieldLabel htmlFor="device-sale-menu">Menu</FieldLabel>
+        <WorkspaceCombobox id="device-sale-menu" name="menu" placeholder="Standard catalog pricing"
+          options={menus.map(menu => ({ value: menu.uuid, label: menu.name }))} />
+      </Field>}
       {lines.map((line, index) => <div key={line.id} className="grid items-end gap-2 sm:grid-cols-[2fr_1fr_auto]">
         <Field><FieldLabel htmlFor={"device-product-" + line.id}>Product {index + 1}</FieldLabel>
           <WorkspaceCombobox id={"device-product-" + line.id} value={line.product} required
@@ -82,6 +90,38 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         <Button type="submit" disabled={busy || !snapshot || !products.length || lines.some(line => !line.product)}>Save sale on device</Button>
       </div>
     </form>
+    {(account.role_code === "VENDOR_OWNER" || account.permissions.includes("tenant.inventory.adjust")) && !!tracked.length &&
+      <details className="border-t pt-3">
+        <summary className="cursor-pointer text-sm font-medium">Record a stock change</summary>
+        <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={event => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const kind = form.get("kind") === "count" ? "stock_count" : "stock_movement"
+          setStockSaved(false)
+          void run(async () => {
+            await recordDeviceStock(store, crypto.randomUUID(), String(form.get("product") ?? ""), kind,
+              Number(form.get("quantity")), String(form.get("reason") ?? ""))
+            setStockSaved(true)
+          })
+        }}>
+          <Field><FieldLabel htmlFor="device-stock-product">Tracked product</FieldLabel>
+            <WorkspaceCombobox id="device-stock-product" name="product" required
+              options={tracked.map(product => ({ value: product.uuid, label: [product.name, product.variant_name].filter(Boolean).join(" · ") }))} />
+          </Field>
+          <Field><FieldLabel htmlFor="device-stock-kind">Adjustment type</FieldLabel>
+            <WorkspaceCombobox id="device-stock-kind" name="kind" defaultValue="count" required
+              options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Units added or removed" }]} />
+          </Field>
+          <Field><FieldLabel htmlFor="device-stock-quantity">Quantity</FieldLabel>
+            <Input id="device-stock-quantity" name="quantity" type="number" required />
+          </Field>
+          <Field><FieldLabel htmlFor="device-stock-reason">Reason</FieldLabel>
+            <Input id="device-stock-reason" name="reason" maxLength={200} placeholder="Delivery, damage, or stocktake" required />
+          </Field>
+          <Button type="submit" disabled={busy} className="justify-self-start">Save stock change</Button>
+          {stockSaved && <p role="status" className="self-center text-sm text-muted-foreground">Stock change saved on this device.</p>}
+        </form>
+      </details>}
     {!!bills.length && <Field><FieldLabel htmlFor="device-sale-history">Saved device bills</FieldLabel>
       <WorkspaceCombobox id="device-sale-history" value={activeId} onValueChange={setActiveId}
         options={bills.map(bill => ({ value: bill.id, label: bill.number }))} />
@@ -124,7 +164,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
           <WorkspaceCombobox id="device-sale-payment" name="method" required
             options={["Cash", "UPI", "Card"].map(method => ({ value: method, label: method }))} />
         </Field>
-        <Button disabled={busy}>Record payment</Button>
+        <Button type="submit" disabled={busy}>Record payment</Button>
       </form>}
       {canReturn && active.completedAt && active.items.some(item => item.quantity > item.returned) &&
         <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
@@ -145,7 +185,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
           <Field><FieldLabel htmlFor="device-return-reason">Return reason</FieldLabel>
             <Input id="device-return-reason" name="reason" maxLength={500} required /></Field>
           <label className="flex items-center gap-2"><input name="restock" type="checkbox" />Restock returned items</label>
-          <Button disabled={busy}>Save return on device</Button>
+          <Button type="submit" disabled={busy}>Save return on device</Button>
         </form>}
     </>}
   </CardContent></Card>

@@ -23,7 +23,8 @@ export type LocalProjection = {
 }
 
 type DeviceSnapshot = Awaited<ReturnType<typeof import("./api").getDeviceSnapshot>>
-type LocalStockLine = { productId: string; delta: number }
+type LocalStockChange = { delta: number } | { counted: number }
+type LocalStockLine = { productId: string } & LocalStockChange
 type PreparedEvent = (sequence: number, snapshot: DeviceSnapshot) => {
   event: Omit<DeviceEvent, "reference">
   projections: LocalProjection[]
@@ -92,14 +93,16 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
         const baseline = (snapshot.payload.stock as { product_id: string; quantity: number }[] | undefined)
           ?.find(row => row.product_id === adjustment.productId)?.quantity ?? 0
         const outstanding = Array.isArray(prior?.value)
-          ? (prior.value as { sequence: number; delta: number }[]).filter(move =>
+          ? (prior.value as ({ sequence: number } & LocalStockChange)[]).filter(move =>
             move.sequence > (snapshot.stock_watermark ?? 0) || snapshot.held_stock_sequences?.includes(move.sequence))
           : []
-        const quantity = baseline + outstanding.reduce((sum, move) => sum + move.delta, 0) + adjustment.delta
-        if (quantity < 0 && (snapshot.payload.settings as { negative_stock_policy?: string }).negative_stock_policy !== "allow") {
-          throw new Error("This device does not have enough stock for the sale.")
+        const change: LocalStockChange = "counted" in adjustment ? { counted: adjustment.counted } : { delta: adjustment.delta }
+        const quantity = [...outstanding, change].reduce<number>((balance, move) => "counted" in move ? move.counted : balance + move.delta, baseline)
+        if ((!Number.isInteger(quantity) || quantity > 2147483647 || quantity < -2147483647) ||
+            (quantity < 0 && (snapshot.payload.settings as { negative_stock_policy?: string }).negative_stock_policy !== "allow")) {
+          throw new Error("This stock change exceeds the available quantity or supported range.")
         }
-        local.put({ key, value: [...outstanding, { sequence, delta: adjustment.delta }] })
+        local.put({ key, value: [...outstanding, { sequence, ...change }] })
       }
       events.add(queued)
       transaction.objectStore("outbox").add(queued)
@@ -116,6 +119,11 @@ export async function openDeviceDatabase(vendorUuid: string, deviceUuid: string)
 
   return {
     close: () => db.close(),
+
+    async allowsLocalWork() {
+      const status = await result<string | undefined>(db.transaction("meta").objectStore("meta").get("platform-status"))
+      return status === undefined || status === "active"
+    },
 
     async checkLifecycle(grant: string) {
       const lifecycle = await deviceLifecycleStatus(grant)

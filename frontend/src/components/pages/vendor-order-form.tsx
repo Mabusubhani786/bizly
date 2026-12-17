@@ -20,7 +20,7 @@ const totalFields = {
   subtotal_minor: "Subtotal", discount_minor: "Discount", taxable_base_minor: "Taxable base",
   tax_minor: "Tax", charge_minor: "Charges", grand_minor: "Total",
 } as const
-type PricePreview = Record<keyof typeof totalFields, number>
+type PricePreview = Record<keyof typeof totalFields, number> & { pricing_version: string }
 const totalKeys = Object.keys(totalFields) as (keyof typeof totalFields)[]
 
 function OrderTotalsPreview({ body, format, onQuote }: {

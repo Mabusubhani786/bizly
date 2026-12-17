@@ -14,6 +14,7 @@ import { Route as _mainLayoutRouteImport } from './routes/__mainLayout'
 import { Route as _platformLayoutRouteImport } from './routes/__platformLayout'
 import { Route as AccountPasswordRouteImport } from './routes/account-password'
 import { Route as ColorPaletteRouteImport } from './routes/color-palette'
+import { Route as OfflineDeviceRouteImport } from './routes/offline-device'
 import { Route as Customer_codeSignInRouteImport } from './routes/$customer_code/sign-in'
 import { Route as _authLayoutActivateRouteImport } from './routes/__authLayout/activate'
 import { Route as _authLayoutPlatformRouteImport } from './routes/__authLayout/platform'
@@ -53,6 +54,11 @@ const AccountPasswordRoute = AccountPasswordRouteImport.update({
 const ColorPaletteRoute = ColorPaletteRouteImport.update({
   id: '/color-palette',
   path: '/color-palette',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OfflineDeviceRoute = OfflineDeviceRouteImport.update({
+  id: '/offline-device',
+  path: '/offline-device',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Customer_codeSignInRoute = Customer_codeSignInRouteImport.update({
@@ -156,6 +162,7 @@ export interface FileRoutesByFullPath {
   '/': typeof _mainLayoutIndexRoute
   '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
+  '/offline-device': typeof OfflineDeviceRoute
   '/$customer_code/sign-in': typeof Customer_codeSignInRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
@@ -178,6 +185,7 @@ export interface FileRoutesByTo {
   '/': typeof _mainLayoutIndexRoute
   '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
+  '/offline-device': typeof OfflineDeviceRoute
   '/$customer_code/sign-in': typeof Customer_codeSignInRoute
   '/activate': typeof _authLayoutActivateRoute
   '/platform': typeof _authLayoutPlatformRoute
@@ -202,6 +210,7 @@ export interface FileRoutesById {
   '/__platformLayout': typeof _platformLayoutRouteWithChildren
   '/account-password': typeof AccountPasswordRoute
   '/color-palette': typeof ColorPaletteRoute
+  '/offline-device': typeof OfflineDeviceRoute
   '/$customer_code/sign-in': typeof Customer_codeSignInRoute
   '/__authLayout/activate': typeof _authLayoutActivateRoute
   '/__authLayout/platform': typeof _authLayoutPlatformRoute
@@ -227,6 +236,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account-password'
     | '/color-palette'
+    | '/offline-device'
     | '/$customer_code/sign-in'
     | '/activate'
     | '/platform'
@@ -249,6 +259,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account-password'
     | '/color-palette'
+    | '/offline-device'
     | '/$customer_code/sign-in'
     | '/activate'
     | '/platform'
@@ -272,6 +283,7 @@ export interface FileRouteTypes {
     | '/__platformLayout'
     | '/account-password'
     | '/color-palette'
+    | '/offline-device'
     | '/$customer_code/sign-in'
     | '/__authLayout/activate'
     | '/__authLayout/platform'
@@ -298,6 +310,7 @@ export interface RootRouteChildren {
   _platformLayoutRoute: typeof _platformLayoutRouteWithChildren
   AccountPasswordRoute: typeof AccountPasswordRoute
   ColorPaletteRoute: typeof ColorPaletteRoute
+  OfflineDeviceRoute: typeof OfflineDeviceRoute
   Customer_codeSignInRoute: typeof Customer_codeSignInRoute
   BillCodeRoute: typeof BillCodeRoute
   PublicMenuTokenRoute: typeof PublicMenuTokenRoute
@@ -338,6 +351,13 @@ declare module '@tanstack/react-router' {
       path: '/color-palette'
       fullPath: '/color-palette'
       preLoaderRoute: typeof ColorPaletteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/offline-device': {
+      id: '/offline-device'
+      path: '/offline-device'
+      fullPath: '/offline-device'
+      preLoaderRoute: typeof OfflineDeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/$customer_code/sign-in': {
@@ -544,6 +564,7 @@ const rootRouteChildren: RootRouteChildren = {
   _platformLayoutRoute: _platformLayoutRouteWithChildren,
   AccountPasswordRoute: AccountPasswordRoute,
   ColorPaletteRoute: ColorPaletteRoute,
+  OfflineDeviceRoute: OfflineDeviceRoute,
   Customer_codeSignInRoute: Customer_codeSignInRoute,
   BillCodeRoute: BillCodeRoute,
   PublicMenuTokenRoute: PublicMenuTokenRoute,
