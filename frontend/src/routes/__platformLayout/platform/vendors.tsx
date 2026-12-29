@@ -195,7 +195,9 @@ function Vendors() {
           </Button> : editing ? <Button type="submit" form="platform-vendor-detail-form" disabled={busy}
             variant={mode === "delete" ? "destructive" : "default"}>
             {busy && <Spinner aria-hidden data-icon="inline-start" />}{mode === "profile" || mode === "plan" ? "Update" : "Confirm"}
-          </Button> : undefined}
+          </Button> : detail && detail.status !== "purged"
+            ? <VendorActions vendor={detail} busy={busy} action={action} setMode={setMode} />
+            : undefined}
         >
           <div className="flex flex-col gap-4">
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -227,7 +229,7 @@ function Vendors() {
                 </FieldGroup>
               </form>
             ) : detail ? (
-              <VendorPanel key={detail.uuid} vendor={detail} plans={plans} busy={busy} action={action} mode={mode} setMode={setMode}
+              <VendorPanel key={detail.uuid} vendor={detail} plans={plans} action={action} mode={mode}
                 reload={() => void run(refresh)} />
             ) : error ? (
               <Button className="self-start" variant="outline" onClick={() => void run(() => loadVendor(viewId))}>Retry</Button>
@@ -309,20 +311,36 @@ function Vendors() {
 type VendorAction = (path: string, fields?: Record<string, unknown> | FormData, message?: string, method?: "POST" | "PATCH") => void
 type VendorMode = "profile" | "images" | "plan" | "payment" | "suspend" | "resume" | "delete" | "restore" | null
 
-function VendorPanel({ vendor, plans, busy, action, reload, mode, setMode }: {
-  vendor: VendorDetail; plans: PlatformPlan[]; busy: boolean; action: VendorAction; reload: () => void
-  mode: VendorMode; setMode: (mode: VendorMode) => void
+function VendorActions({ vendor, busy, action, setMode }: {
+  vendor: VendorDetail; busy: boolean; action: VendorAction; setMode: (mode: VendorMode) => void
 }) {
   const [openedAt] = useState(Date.now)
+  const canEdit = vendor.database_status === "ready" && (vendor.status === "pending" || vendor.status === "active")
+  const actions = vendor.status === "active" ? ["suspend", "delete"] as const
+    : vendor.status === "suspended" ? ["resume", "delete"] as const
+      : vendor.status === "pending" ? ["delete"] as const
+        : vendor.status === "pending_deletion" && vendor.purge_after && Date.parse(vendor.purge_after) > openedAt ? ["restore"] as const : []
+  return <>
+    {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("profile")}>Edit business profile</Button>}
+    {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("images")}>Manage images</Button>}
+    {vendor.status === "pending" && vendor.jobs.some(job => job.kind === "provision" && job.status === "failed") && <Button variant="outline" disabled={busy} onClick={() => action("/retry", undefined, "Provisioning retry queued.")}>Retry provisioning</Button>}
+    {vendor.status === "pending" && vendor.database_status === "ready" && <Button variant="outline" disabled={busy} onClick={() => action("/invite", undefined, "Activation email queued.")}>Resend activation</Button>}
+    <Button variant="outline" disabled={busy} onClick={() => setMode("plan")}>Change plan</Button>
+    <Button variant="outline" disabled={busy} onClick={() => setMode("payment")}>Record payment</Button>
+    {actions.map(value => <Button key={value} variant={value === "delete" ? "destructive" : "outline"} className="capitalize"
+      disabled={busy} onClick={() => setMode(value)}>{value === "delete" ? "Schedule deletion" : value}</Button>)}
+  </>
+}
+
+function VendorPanel({ vendor, plans, action, reload, mode }: {
+  vendor: VendorDetail; plans: PlatformPlan[]; action: VendorAction; reload: () => void
+  mode: VendorMode
+}) {
   const imagePath = "/vendors/" + encodeURIComponent(vendor.uuid) + "/images"
   const loadImages = useCallback((page: number) =>
     platformRequest<{ images: VendorImage[]; pagination: PageInfo }>(`${imagePath}?page=${page}&limit=25`), [imagePath])
   const canEdit = vendor.database_status === "ready" && (vendor.status === "pending" || vendor.status === "active")
   const zone = vendor.organization_details.timezone
-  const actions = vendor.status === "active" ? ["suspend", "delete"] as const
-    : vendor.status === "suspended" ? ["resume", "delete"] as const
-      : vendor.status === "pending" ? ["delete"] as const
-        : vendor.status === "pending_deletion" && vendor.purge_after && Date.parse(vendor.purge_after) > openedAt ? ["restore"] as const : []
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -358,18 +376,6 @@ function VendorPanel({ vendor, plans, busy, action, reload, mode, setMode }: {
           <dd className="wrap-break-word">{vendor.organization_details.logo_url || "—"}</dd></div>
       </dl>
       {vendor.deletion_request && <Alert role="status"><AlertDescription>Owner requested deletion: {vendor.deletion_request.reason}</AlertDescription></Alert>}
-      {vendor.status !== "purged" && (
-        <div className="flex flex-wrap gap-2">
-          {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("profile")}>Edit business profile</Button>}
-          {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("images")}>Manage images</Button>}
-          {vendor.status === "pending" && vendor.jobs.some(job => job.kind === "provision" && job.status === "failed") && <Button variant="outline" disabled={busy} onClick={() => action("/retry", undefined, "Provisioning retry queued.")}>Retry provisioning</Button>}
-          {vendor.status === "pending" && vendor.database_status === "ready" && <Button variant="outline" disabled={busy} onClick={() => action("/invite", undefined, "Activation email queued.")}>Resend activation</Button>}
-          <Button variant="outline" disabled={busy} onClick={() => setMode("plan")}>Change plan</Button>
-          <Button variant="outline" disabled={busy} onClick={() => setMode("payment")}>Record payment</Button>
-          {actions.map(value => <Button key={value} variant={value === "delete" ? "destructive" : "outline"} className="capitalize"
-            disabled={busy} onClick={() => setMode(value)}>{value === "delete" ? "Schedule deletion" : value}</Button>)}
-        </div>
-      )}
       {mode === "images" && canEdit && <VendorImages load={loadImages}
         upload={body => platformRequest<VendorImage>(imagePath, { method: "POST", body })}
         sign={uuid => platformRequest<{ url: string }>(imagePath + "/" + encodeURIComponent(uuid) + "/url")}

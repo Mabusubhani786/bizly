@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { BizlyIcon } from "@/components/bizly-icon"
 import {
   Sheet,
   SheetClose,
@@ -39,22 +38,17 @@ export function WorkspaceSheet({
 }: WorkspaceSheetProps) {
   return (
     <SheetContent showCloseButton={false} className={cn("hospitality-sheet workspace-sheet gap-0", className)}>
-      <SheetHeader className="gap-1 border-b px-4 pb-4 sm:px-6">
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <SheetTitle className="font-[family-name:var(--hospitality-display)] text-2xl font-normal">{title}</SheetTitle>
-          <SheetClose render={<Button variant="outline" disabled={busy} aria-label={actions || onCancel ? "Close panel" : closeLabel} />}>
-            <BizlyIcon name="close" data-icon="inline-start" />Close
-          </SheetClose>
-        </div>
+      <SheetHeader className="shrink-0 gap-1 border-b">
+        <SheetTitle className="font-[family-name:var(--hospitality-display)] font-normal">{title}</SheetTitle>
         {description && <SheetDescription>{description}</SheetDescription>}
       </SheetHeader>
       <div aria-busy={busy} className="workspace-sheet-body min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-      {(actions || onCancel) && <SheetFooter className="flex-row flex-wrap justify-end border-t px-3 pt-3 sm:px-4">
+      <SheetFooter className="max-h-[40dvh] shrink-0 flex-row flex-wrap justify-end overflow-y-auto border-t">
         {onCancel
           ? <Button variant="outline" disabled={busy} onClick={onCancel}>{closeLabel}</Button>
           : <SheetClose render={<Button variant="outline" disabled={busy} />}>{closeLabel}</SheetClose>}
         {actions}
-      </SheetFooter>}
+      </SheetFooter>
     </SheetContent>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
@@ -24,12 +24,12 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
     )
     return () => abort.abort()
   }, [field.source])
-  return <fieldset className="space-y-2">
-    <legend className="text-sm font-medium">{field.label}</legend>
+  return <FieldSet className="gap-2">
+    <FieldLegend variant="label">{field.label}</FieldLegend>
     {failed ? <Alert variant="destructive"><AlertDescription>Could not load {field.label.toLowerCase()}.</AlertDescription></Alert>
       : records === null ? <Skeleton className="h-8" />
         : <>
-          <input type="hidden" name={field.key + "_loaded"} value="1" />
+          <Input type="hidden" name={field.key + "_loaded"} value="1" />
           {records.length ? <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
             {records.map(record => {
               const existing = saved.find(item => [record.uuid, String(record.id)].includes(String(item.id ?? item.product_id)))
@@ -45,7 +45,7 @@ function ReferenceField({ field, row }: { field: EditorField; row?: RecordRow })
             })}
           </div> : <p className="text-sm text-muted-foreground">No records available.</p>}
         </>}
-  </fieldset>
+  </FieldSet>
 }
 
 function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
@@ -55,8 +55,8 @@ function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
   if (field.type === "references") return <ReferenceField field={field} row={row} />
   if (field.type === "menu-schedule") {
     const schedule = initial as { days: number[]; start: string; end: string } | undefined
-    return <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">{field.label}</legend>
+    return <FieldSet className="gap-2">
+      <FieldLegend variant="label">{field.label}</FieldLegend>
       <p className="text-sm text-muted-foreground">Times use the workspace timezone. Leave the schedule empty for all hours.</p>
       <div className="flex flex-wrap gap-3">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, index) => <Field key={day} orientation="horizontal">
@@ -70,7 +70,7 @@ function EditorInput({ field, row }: { field: EditorField; row?: RecordRow }) {
         <Field><FieldLabel htmlFor={id + "-end"}>Ends at</FieldLabel>
           <Input id={id + "-end"} name="schedule_end" type="time" defaultValue={schedule?.end} /></Field>
       </div>
-    </fieldset>
+    </FieldSet>
   }
   if (field.type === "checkbox") return <Field orientation="horizontal">
     <Switch size="sm" id={id} name={field.key} defaultChecked={initial === true} />
@@ -96,13 +96,13 @@ export function VendorRecordEditor({ fields, row, staff }: { fields: EditorField
   const id = useId()
   return <FieldGroup>
     {fields.filter(field => !(row && field.createOnly)).map(field => <EditorInput key={field.key} field={field} row={row} />)}
-    {staff && <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">Staff permissions</legend>
+    {staff && <FieldSet className="gap-2">
+      <FieldLegend variant="label">Staff permissions</FieldLegend>
       {staffGrants.map(grant => <Field key={grant} orientation="horizontal">
         <Checkbox id={id + grant} name="permissions" value={"tenant." + grant} defaultChecked={Array.isArray(row?.permissions) &&
           (row.permissions.includes(grant) || row.permissions.includes("tenant." + grant))} />
         <FieldLabel htmlFor={id + grant}>{recordLabel(grant.replace(".", " "))}</FieldLabel>
       </Field>)}
-    </fieldset>}
+    </FieldSet>}
   </FieldGroup>
 }

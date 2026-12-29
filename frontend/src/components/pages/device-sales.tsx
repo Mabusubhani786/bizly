@@ -2,7 +2,10 @@ import { useEffect, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ShareQr } from "@/components/ui/share-qr"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
@@ -49,10 +52,10 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
       minimumFractionDigits: bill.settings.currency_exponent, maximumFractionDigits: bill.settings.currency_exponent })
       .format(value / 10 ** bill.settings.currency_exponent)
   }
-  return <Card><CardContent className="space-y-4">
+  return <Card><CardContent className="flex flex-col gap-4">
     <h2 className="text-lg font-semibold">Device sales</h2>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <form className="space-y-3" onSubmit={event => {
+    {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+    <form onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
       const orderType = form.get("order_type") === "take_away" ? "take_away" : "dine_in"
@@ -63,7 +66,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         setActiveId(id)
         setLines([{ id: "first", product: "", qty: "1" }])
       })
-    }}>
+    }}><FieldGroup className="gap-3">
       <Field><FieldLabel htmlFor="device-sale-type">Order type</FieldLabel>
         <WorkspaceCombobox id="device-sale-type" name="order_type" defaultValue="dine_in"
           options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} required />
@@ -89,39 +92,41 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         <Button type="button" variant="outline" onClick={() => setLines(current => [...current, { id: crypto.randomUUID(), product: "", qty: "1" }])}>Add item</Button>
         <Button type="submit" disabled={busy || !snapshot || !products.length || lines.some(line => !line.product)}>Save sale on device</Button>
       </div>
-    </form>
+    </FieldGroup></form>
     {(account.role_code === "VENDOR_OWNER" || account.permissions.includes("tenant.inventory.adjust")) && !!tracked.length &&
-      <details className="border-t pt-3">
-        <summary className="cursor-pointer text-sm font-medium">Record a stock change</summary>
-        <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={event => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          const kind = form.get("kind") === "count" ? "stock_count" : "stock_movement"
-          setStockSaved(false)
-          void run(async () => {
-            await recordDeviceStock(store, crypto.randomUUID(), String(form.get("product") ?? ""), kind,
-              Number(form.get("quantity")), String(form.get("reason") ?? ""))
-            setStockSaved(true)
-          })
-        }}>
-          <Field><FieldLabel htmlFor="device-stock-product">Tracked product</FieldLabel>
-            <WorkspaceCombobox id="device-stock-product" name="product" required
-              options={tracked.map(product => ({ value: product.uuid, label: [product.name, product.variant_name].filter(Boolean).join(" · ") }))} />
-          </Field>
-          <Field><FieldLabel htmlFor="device-stock-kind">Adjustment type</FieldLabel>
-            <WorkspaceCombobox id="device-stock-kind" name="kind" defaultValue="count" required
-              options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Units added or removed" }]} />
-          </Field>
-          <Field><FieldLabel htmlFor="device-stock-quantity">Quantity</FieldLabel>
-            <Input id="device-stock-quantity" name="quantity" type="number" required />
-          </Field>
-          <Field><FieldLabel htmlFor="device-stock-reason">Reason</FieldLabel>
-            <Input id="device-stock-reason" name="reason" maxLength={200} placeholder="Delivery, damage, or stocktake" required />
-          </Field>
-          <Button type="submit" disabled={busy} className="justify-self-start">Save stock change</Button>
-          {stockSaved && <p role="status" className="self-center text-sm text-muted-foreground">Stock change saved on this device.</p>}
-        </form>
-      </details>}
+      <Collapsible className="border-t pt-3">
+        <CollapsibleTrigger render={<Button variant="link" size="xs" />}>Record a stock change</CollapsibleTrigger>
+        <CollapsibleContent>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            const kind = form.get("kind") === "count" ? "stock_count" : "stock_movement"
+            setStockSaved(false)
+            void run(async () => {
+              await recordDeviceStock(store, crypto.randomUUID(), String(form.get("product") ?? ""), kind,
+                Number(form.get("quantity")), String(form.get("reason") ?? ""))
+              setStockSaved(true)
+            })
+          }}><FieldGroup className="mt-3 grid gap-2 sm:grid-cols-2">
+            <Field><FieldLabel htmlFor="device-stock-product">Tracked product</FieldLabel>
+              <WorkspaceCombobox id="device-stock-product" name="product" required
+                options={tracked.map(product => ({ value: product.uuid, label: [product.name, product.variant_name].filter(Boolean).join(" · ") }))} />
+            </Field>
+            <Field><FieldLabel htmlFor="device-stock-kind">Adjustment type</FieldLabel>
+              <WorkspaceCombobox id="device-stock-kind" name="kind" defaultValue="count" required
+                options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Units added or removed" }]} />
+            </Field>
+            <Field><FieldLabel htmlFor="device-stock-quantity">Quantity</FieldLabel>
+              <Input id="device-stock-quantity" name="quantity" type="number" required />
+            </Field>
+            <Field><FieldLabel htmlFor="device-stock-reason">Reason</FieldLabel>
+              <Input id="device-stock-reason" name="reason" maxLength={200} placeholder="Delivery, damage, or stocktake" required />
+            </Field>
+            <Button type="submit" disabled={busy} className="justify-self-start">Save stock change</Button>
+            {stockSaved && <p role="status" className="self-center text-sm text-muted-foreground">Stock change saved on this device.</p>}
+          </FieldGroup></form>
+        </CollapsibleContent>
+      </Collapsible>}
     {!!bills.length && <Field><FieldLabel htmlFor="device-sale-history">Saved device bills</FieldLabel>
       <WorkspaceCombobox id="device-sale-history" value={activeId} onValueChange={setActiveId}
         options={bills.map(bill => ({ value: bill.id, label: bill.number }))} />
@@ -184,7 +189,10 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
             <Input id="device-return-qty" name="quantity" type="number" min={1} step={1} required /></Field>
           <Field><FieldLabel htmlFor="device-return-reason">Return reason</FieldLabel>
             <Input id="device-return-reason" name="reason" maxLength={500} required /></Field>
-          <label className="flex items-center gap-2"><input name="restock" type="checkbox" />Restock returned items</label>
+          <Field orientation="horizontal">
+            <Checkbox id="device-return-restock" name="restock" />
+            <FieldLabel htmlFor="device-return-restock">Restock returned items</FieldLabel>
+          </Field>
           <Button type="submit" disabled={busy}>Save return on device</Button>
         </form>}
     </>}

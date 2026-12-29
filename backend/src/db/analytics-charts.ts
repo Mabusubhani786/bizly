@@ -17,8 +17,9 @@ type MoneyRanking = { label: string; value: string; currency_code: string; curre
 
 export async function analyticsCharts(db: TradingTransaction, options: {
   start: SQL; today: SQL; scope: SQL | undefined; zone: string; hourly: boolean;
+  currencyCode: string; currencyExponent: number;
 }) {
-  const { start, today, scope, zone, hourly } = options;
+  const { start, today, scope, zone, hourly, currencyCode, currencyExponent } = options;
   // Align equal calendar ranges in the vendor's timezone, including across DST changes.
   const span = sql`(${today} - (${start})::date + 1) * interval '1 day'`;
   const currentStart = sql`(${start})::timestamp`;
@@ -50,12 +51,17 @@ export async function analyticsCharts(db: TradingTransaction, options: {
         coalesce(sum(amount) filter (where local_at < ${currentStart} and payment_status = 'paid'), 0)::text as prior_paid
       from scoped group by 1, 2, 3
     ),
+    currencies as (
+      select distinct currency_code, currency_exponent from scoped
+      union all
+      select ${currencyCode}::varchar, ${currencyExponent}::integer where not exists (select 1 from scoped)
+    ),
     timeline as (
       select buckets.bucket, currencies.currency_code, currencies.currency_exponent,
         coalesce(counted.orders, 0) as orders, coalesce(counted.prior_orders, 0) as prior_orders,
         coalesce(counted.paid, '0') as paid, coalesce(counted.prior_paid, '0') as prior_paid
       from generate_series(${currentStart}, ${currentStart} + ${span} - ${step}, ${step}) as buckets(bucket)
-      cross join (select distinct currency_code, currency_exponent from scoped) as currencies
+      cross join currencies
       left join counted using (bucket, currency_code, currency_exponent)
     ),
     heat as (

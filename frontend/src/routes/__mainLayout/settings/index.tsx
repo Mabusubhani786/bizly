@@ -147,14 +147,22 @@ function Settings() {
                 setup: "Review the profile and default location. Add starter categories if needed.",
               }[panel]}
               busy={busy}
+              closeLabel={panel === "setup" ? "Close" : undefined}
               actions={panel === "deletion" ? <Button type="submit" form="vendor-deletion-form" disabled={busy}>Submit request</Button>
-                : panel === "profile" && profile ? <Button type="submit" form="vendor-profile-form" disabled={busy}>Update</Button> : undefined}
+                : panel === "profile" && profile ? <Button type="submit" form="vendor-profile-form" disabled={busy}>Update</Button>
+                : panel === "setup" ? <>
+                  {!!templates.length && <Button type="submit" form="vendor-starter-form" variant="outline" disabled={busy}>Add starter categories</Button>}
+                  <Button disabled={busy} onClick={() => void run(async () => {
+                    await workspaceApi.action("/vendor/setup/complete", "POST")
+                    toast.add({ title: "Workspace is ready for orders.", type: "success" })
+                  })}>Complete setup</Button>
+                </> : undefined}
             >
               <div className="flex flex-col gap-3">
                 {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
                 {panel === "setup" ? <>
                   <Link to="/workspace/$section" params={{ section: "locations" }} className="underline">Review locations</Link>
-                  {!!templates.length && <form className="space-y-3" onSubmit={event => {
+                  {!!templates.length && <form id="vendor-starter-form" onSubmit={event => {
                     event.preventDefault()
                     const code = String(new FormData(event.currentTarget).get("template") ?? "")
                     void run(async () => {
@@ -165,12 +173,7 @@ function Settings() {
                     <Field><FieldLabel htmlFor="vendor-template">Starter template</FieldLabel>
                       <WorkspaceCombobox id="vendor-template" name="template" required defaultValue={templates[0]?.code}
                         options={templates.map(template => ({ value: template.code, label: template.defaults.label }))} /></Field>
-                    <Button type="submit" variant="outline" disabled={busy}>Add starter categories</Button>
                   </form>}
-                  <Button disabled={busy} onClick={() => void run(async () => {
-                    await workspaceApi.action("/vendor/setup/complete", "POST")
-                    toast.add({ title: "Workspace is ready for orders.", type: "success" })
-                  })}>Complete setup</Button>
                 </> : panel === "profile" ? profile ? (
                   <form id="vendor-profile-form" onSubmit={submitProfile}>
                     <FieldGroup>

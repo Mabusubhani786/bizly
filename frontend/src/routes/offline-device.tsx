@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { DeviceSales } from "@/components/pages/device-sales"
 import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { forgetOfflineDevice, hasOfflineDevice, unlockOfflineDevice } from "@/lib/offline-device"
@@ -94,7 +95,7 @@ function OfflineDevicePage() {
       <h1 className="hospitality-heading">Offline sales</h1>
       {access && <Button variant="outline" onClick={() => setAccess(undefined)}>Lock device</Button>}
     </div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
     {access ? <>
       <div className="offline-status flex flex-wrap items-center text-sm">
         <span className="font-medium">{queue.online ? "Online" : "Offline"}</span>

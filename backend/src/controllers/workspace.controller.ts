@@ -284,7 +284,8 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       throw new RequestError("Only Owners can view sales by staff.", 403);
     }
     const response = await getTradingDatabase().transaction(async db => {
-      const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on })
+      const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on,
+        currencyCode: business.currency_code, currencyExponent: business.currency_exponent })
         .from(business).where(eq(business.business_key, "business"));
       if (!profile) throw new RequestError("Business profile is unavailable.", 404);
       const period = query.period ?? "today";
@@ -367,7 +368,8 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       ));
       return formatSuccessResponse({ message: "Analytics fetched.", ...pageCollection(rows, query),
         keyValue: { as_of: new Date().toISOString(), ...visibility, staff_sales: staffSales,
-          charts: query.charts === "true" ? await analyticsCharts(db, { start, today, scope, zone: profile.zone, hourly: period === "today" }) : undefined } });
+          charts: query.charts === "true" ? await analyticsCharts(db, { start, today, scope, zone: profile.zone,
+            hourly: period === "today", currencyCode: profile.currencyCode, currencyExponent: profile.currencyExponent }) : undefined } });
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
     return reply.send(response);
   } catch (error) {

@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react"
 import { Link } from "@tanstack/react-router"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { Button } from "@/components/ui/button"
 import { BizlyIcon, type BizlyGlyph } from "@/components/bizly-icon"
 import { SidebarInset, SidebarProvider, useSidebar } from "@/components/ui/sidebar"
 import { WorkspaceHeader } from "@/components/workspace-header"
@@ -40,7 +41,7 @@ function WorkspaceDock({ account }: { account: WorkspaceAccount }) {
         <BizlyIcon name={workspaceIcon(page)} /><span>{labels[id] ?? page.label}</span>
       </Link>
     })}
-    <button type="button" onClick={toggleSidebar}><BizlyIcon name="menu" /><span>More</span></button>
+    <Button type="button" variant="ghost" onClick={toggleSidebar}><BizlyIcon name="menu" /><span>More</span></Button>
   </nav>
 }
 

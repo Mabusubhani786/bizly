@@ -42,6 +42,7 @@ function ChartContainer({
   children,
   config,
   initialDimension = INITIAL_DIMENSION,
+  responsive = true,
   ...props
 }: React.ComponentProps<"div"> & {
   config: ChartConfig
@@ -52,6 +53,7 @@ function ChartContainer({
     width: number
     height: number
   }
+  responsive?: boolean
 }) {
   const uniqueId = React.useId()
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`
@@ -68,11 +70,11 @@ function ChartContainer({
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <RechartsPrimitive.ResponsiveContainer
+        {responsive ? <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
         >
           {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        </RechartsPrimitive.ResponsiveContainer> : children}
       </div>
     </ChartContext.Provider>
   )

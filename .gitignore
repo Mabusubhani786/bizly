@@ -11,5 +11,7 @@
 
 /testing_e2e
 
-/docs
+/docs/*
+!/docs/MULTI_VENDOR_PROJECT_OVERVIEW.md
+!/docs/MULTI_VENDOR_ROLES_AND_PAGES.md
 

@@ -31,14 +31,14 @@ export function ThemeChoices() {
       <ul className="theme-grid">
         {hospitalityPalettes.filter(item => item[2] === mode).map(([id, label, , canvas, surface, subtle, accent]) =>
           <li key={id}>
-            <button type="button" className="theme-tile" aria-pressed={active === id} onClick={() => setPalette(id)}>
+            <Button type="button" variant="outline" className="theme-tile" aria-pressed={active === id} onClick={() => setPalette(id)}>
               <span aria-hidden className="theme-preview" style={{ backgroundColor: canvas }}>
                 <i style={{ backgroundColor: accent }} />
                 <b>{[subtle, surface, accent].map((color, index) => <em key={index} style={{ backgroundColor: color }} />)}</b>
               </span>
               <strong>{label}</strong>
               <small>{canvas} · {accent}</small>
-            </button>
+            </Button>
           </li>)}
       </ul>
     </section>)}

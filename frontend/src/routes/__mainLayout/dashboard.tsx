@@ -3,6 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
 import { AnalyticsCharts, type AnalyticsChartData } from "@/components/pages/analytics-charts"
 import { DashboardChart } from "@/components/pages/dashboard-chart"
@@ -149,20 +150,21 @@ function SalesOverview({ account, financial, businessName, revision, retry }: {
   const selected = visibleRows.find(row => currencyKey(row) === currency) ?? visibleRows[0]
   const asOf = result?.response?.key_value?.as_of
   const charts = result?.response?.key_value?.charts as AnalyticsChartData | undefined
+  const chartCurrency = selected ?? charts?.timeline[0]
   const pending = result?.revision !== revision
 
   const heading = financial ? "Trading overview" : "Shift performance"
-  const formatter = selected && new Intl.NumberFormat(undefined, {
-    style: "currency", currency: selected.currency_code,
-    minimumFractionDigits: selected.currency_exponent, maximumFractionDigits: selected.currency_exponent,
+  const formatter = chartCurrency && new Intl.NumberFormat(undefined, {
+    style: "currency", currency: chartCurrency.currency_code,
+    minimumFractionDigits: chartCurrency.currency_exponent, maximumFractionDigits: chartCurrency.currency_exponent,
   })
-  const format = (value: number) => formatter?.format(value / 10 ** (selected?.currency_exponent ?? 0)) ?? "—"
+  const format = (value: number) => formatter?.format(value / 10 ** (chartCurrency?.currency_exponent ?? 0)) ?? "—"
   const data = activity?.summary
   const count = (value?: number) => value ?? (activity?.failed ? "—" : undefined)
   const totalOrders = data?.period_total
-  const priorPaid = charts?.timeline.filter(row => selected && currencyKey(row) === currencyKey(selected))
+  const priorPaid = charts?.timeline.filter(row => chartCurrency && currencyKey(row) === currencyKey(chartCurrency))
     .reduce((sum, row) => sum + Number(row.prior_paid), 0)
-  const paid = selected ? format(Number(selected.paid_minor)) : result ? "—" : undefined
+  const paid = chartCurrency ? format(Number(selected?.paid_minor ?? 0)) : result ? "—" : undefined
   const average = selected ? format(selected.order_count
     ? (Number(selected.dine_in_minor) + Number(selected.takeaway_minor)) / selected.order_count : 0) : paid
   const locationLabel = locations?.find(site => String(site.id) === selectedLocation)?.name
@@ -185,7 +187,7 @@ function SalesOverview({ account, financial, businessName, revision, retry }: {
     {financial && result?.failed ? <PanelError message="Sales data couldn’t be loaded." retry={retry} /> :
       <div aria-busy={financial && pending}>
         <WorkspaceMetrics label={financial ? "Trading metrics" : "Shift metrics"} metrics={[
-          ...(financial ? [{ label: "Paid sales", icon: "wallet" as const, value: paid, detail: compare && priorPaid !== undefined && selected ? `Prior period: ${format(priorPaid)}` : "Recorded payments" }] : [
+          ...(financial ? [{ label: "Paid sales", icon: "wallet" as const, value: paid, detail: compare && priorPaid !== undefined && chartCurrency ? `Prior period: ${format(priorPaid)}` : "Recorded payments" }] : [
             { label: "Assigned location", icon: "pin" as const, value: locationLabel, detail: "Your assigned trading locations" },
           ]),
           { label: financial ? "Total orders" : "Orders in period", icon: "bag", value: count(totalOrders), detail: compare && data ? `Prior period: ${data.prior_total}` : "Orders created in this period" },
@@ -317,8 +319,8 @@ function PanelSkeleton({ label }: { label: string }) {
 }
 
 function PanelError({ message, retry }: { message: string; retry: () => void }) {
-  return <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm">
-    <p>{message}</p>
-    <Button variant="outline" onClick={retry}>Try again <BizlyIcon name="arrow" aria-hidden /></Button>
-  </div>
+  return <Alert variant="destructive">
+    <AlertDescription>{message}</AlertDescription>
+    <AlertAction><Button variant="outline" onClick={retry}>Try again <BizlyIcon name="arrow" data-icon="inline-end" /></Button></AlertAction>
+  </Alert>
 }

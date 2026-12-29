@@ -6,7 +6,7 @@ import { ArrowUpRight, Pencil, Trash2 } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { SheetTrigger } from "@/components/ui/sheet"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -20,7 +20,7 @@ import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
-import { AnalyticsCharts, type AnalyticsChartData } from "@/components/pages/analytics-charts"
+import { AnalyticsCharts, ReportChart, type AnalyticsChartData } from "@/components/pages/analytics-charts"
 import { DashboardChart } from "@/components/pages/dashboard-chart"
 import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
@@ -229,6 +229,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const report = analytics && loaded?.rows.length === 1 ? loaded.rows[0] : undefined
   const recordSummary = inventory && showInventoryLedger ? ledgerSummary : loaded?.details?.summary as Record<string, number> | undefined
   const charts = analytics ? loaded?.details?.charts as AnalyticsChartData | undefined : undefined
+  const emptyReport = loaded?.rows.length === 0 && charts?.timeline[0]
+    ? { ...charts.timeline[0], paid_minor: 0, dine_in_minor: 0, takeaway_minor: 0, order_count: 0 }
+    : undefined
+  const metricReport = report ?? emptyReport
   const inventoryRows = inventory && view === "balances" ? loaded?.rows ?? [] : []
   const replenishment = new Map<string, number>()
   for (const row of inventoryRows) {
@@ -525,6 +529,66 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     </Field>}
   </WorkspaceSearch>
 
+  const viewActions = panel?.mode === "view" ? <>
+    {editLabel && <Button disabled={busy} type="button" onClick={() => show({ mode: "edit", row: panel.row })}>
+      <Pencil aria-hidden data-icon="inline-start" />{editLabel}
+    </Button>}
+    {workspace.id === "devices" && owner && panel.row.status === "pending" &&
+      typeof panel.row.created_by === "string" && typeof panel.row.location_id === "string" &&
+      <Button disabled={busy} onClick={() => run(async () => {
+        await workspaceApi.action("/devices/" + encodeURIComponent(String(panel.row.uuid)) + "/approve", "POST", {
+          user_uuids: [panel.row.created_by], offline_until: new Date(Date.now() + 7 * 86400000).toISOString(),
+        })
+        await workspaceApi.action("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
+      }, "Device approved. Prepare the browser from Cash sessions.")}>Approve for registrant</Button>}
+    {workspace.id === "devices" && owner && panel.row.status === "active" &&
+      <Button disabled={busy} variant="outline" onClick={() => run(async () => {
+        await workspaceApi.action("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
+      }, "Workspace snapshot published.")}>Publish snapshot</Button>}
+    {workspace.id === "devices" && owner && panel.row.status === "active" &&
+      <Button disabled={busy} variant="outline" onClick={() =>
+        runRowAction(panel.row, "/status", "PATCH", "Device suspended.", { status: "suspended" })}>Suspend device</Button>}
+    {workspace.id === "devices" && owner && panel.row.status !== "retired" &&
+      <Button disabled={busy} variant="outline" onClick={() =>
+        runRowAction(panel.row, "/status", "PATCH", "Device retired.", { status: "retired" })}>Retire device</Button>}
+    {workspace.id === "staff" && owner && panel.row.status === "invited" &&
+      <Button disabled={busy} onClick={() => runRowAction(panel.row, "/invite", "POST", "Invitation queued.")}>Send invitation</Button>}
+    {importing && <Button disabled={busy} variant="outline" onClick={() => void downloadImportReport(panel.row)}>Download row report</Button>}
+    {orderPage && panel.row.status !== "draft" && typeof panel.row.receipt_code === "string" &&
+      <Link to="/bill/$code" params={{ code: panel.row.receipt_code }} className={buttonVariants({ variant: "outline", size: "sm" })}>View bill</Link>}
+    {workspace.id === "menus" && owner && panel.row.is_active === true &&
+      <Button disabled={busy} variant="outline" onClick={() => void publishMenu(panel.row)}>
+        {panel.row.is_published ? "Replace menu link" : "Publish menu"}
+      </Button>}
+    {workspace.id === "menus" && owner && !!panel.row.is_published &&
+      <Button disabled={busy} variant="outline" onClick={() => {
+        setMenuLink(undefined)
+        runRowAction(panel.row, "/publication", "DELETE", "Menu link revoked.")
+      }}>Unpublish menu</Button>}
+    {config.endpoint === "/stock_balances" && (owner || account.permissions?.some(grant =>
+      ["inventory.adjust", "tenant.inventory.adjust"].includes(grant))) &&
+      <Button variant="outline" onClick={() => show({ mode: "adjust", row: panel.row, reference: crypto.randomUUID() })}>Adjust stock</Button>}
+    {orderPage && panel.row.status === "draft" && <Button disabled={busy} onClick={() =>
+      runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", {
+        idempotency_key: String(panel.row.uuid), expected_version: panel.row.updated_time,
+      })}>Confirm order</Button>}
+    {orderPage && ["confirmed", "completed"].includes(String(panel.row.status)) && panel.row.payment_status !== "paid" &&
+      <Button onClick={() => show({ mode: "payment", row: panel.row })}>Record payment</Button>}
+    {orderPage && panel.row.status === "confirmed" && <Button variant="outline" disabled={busy} onClick={() =>
+      runRowAction(panel.row, "/complete", "POST", "Order completed.")}>Complete order</Button>}
+    {orderPage && canCancel && panel.row.status === "confirmed" &&
+      <Button variant="outline" onClick={() => show({ mode: "cancel", row: panel.row })}>Cancel order</Button>}
+    {orderPage && canReturn && returnable.length > 0 && ["completed", "partially_returned"].includes(String(panel.row.status)) &&
+      <Button variant="outline" onClick={() => show({ mode: "return", row: panel.row })}>Return items</Button>}
+    {pendingRefunds.map(refund => <Button key={refund.id} disabled={busy} variant="outline" onClick={() =>
+      runRowAction(panel.row, "/refunds/" + encodeURIComponent(refund.id) + "/settle", "POST", "Refund settlement recorded.")}>
+      Record refund settlement {showValue({ ...panel.row, amount: refund.refund_minor }, { key: "amount", label: "Refund", format: "money" })}
+    </Button>)}
+    {owner && workspace.id === "reconciliation" && !panel.row.resolved_at &&
+      !["negative_stock", "vendor_unavailable", "plan_expired"].includes(String(panel.row.kind)) &&
+      <Button variant="outline" onClick={() => show({ mode: "resolve", row: panel.row })}>Resolve exception</Button>}
+  </> : undefined
+
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
     <div className="workspace-stack flex flex-col">
       <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path}
@@ -545,12 +609,11 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       </>}
       {workspace.id === "cash" && <>
         <CashDeviceWorkflow key={account.uuid} refresh={setRevision} account={account} />
-        {recordSummary && <section className="workspace-panel border bg-card" aria-label="Session statuses">
-          <h2 className="workspace-panel-title">Session statuses</h2>
+        {recordSummary && <ReportChart title="Session statuses">
           <DashboardChart kind="donut" label="Accessible cash sessions" rows={[
             { label: "Open", value: recordSummary.open }, { label: "Closed", value: recordSummary.closed },
           ]} />
-        </section>}
+        </ReportChart>}
         <h2 className="text-xl font-semibold tracking-tight">Session history</h2>
       </>}
       {!searchInTabs && !searchInTable && !inventory && search}
@@ -564,10 +627,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
       </p>}
       {analytics && <WorkspaceMetrics label="Trading metrics" metrics={[
-        { label: "Paid sales", icon: "wallet", value: report ? String(showValue(report, { key: "paid_minor", label: "Paid sales", format: "money" }, currency)) : loaded ? "—" : undefined, detail: "Recorded payments" },
+        { label: "Paid sales", icon: "wallet", value: metricReport ? String(showValue(metricReport, { key: "paid_minor", label: "Paid sales", format: "money" }, currency)) : loaded ? "—" : undefined, detail: "Recorded payments" },
         { label: "Total orders", icon: "bag", value: orderActivity?.summary?.period_total ?? (orderActivity?.failed ? "—" : undefined), detail: "Orders created in this period" },
-        { label: "Average order", icon: "chart", value: report ? String(showValue({ ...report,
-          average: (Number(report.dine_in_minor) + Number(report.takeaway_minor)) / Math.max(1, Number(report.order_count)),
+        { label: "Average order", icon: "chart", value: metricReport ? String(showValue({ ...metricReport,
+          average: (Number(metricReport.dine_in_minor) + Number(metricReport.takeaway_minor)) / Math.max(1, Number(metricReport.order_count)),
         }, { key: "average", label: "Average order", format: "money" }, currency)) : loaded ? "—" : undefined, detail: "Confirmed sales" },
         { label: "Open orders", icon: "clock", value: orderActivity?.summary?.period_open ?? (orderActivity?.failed ? "—" : undefined), detail: "Awaiting completion" },
       ]} />}
@@ -575,17 +638,13 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         orderMix={report ? <DashboardOrderMix dineIn={Number(report.dine_in_count)} takeaway={Number(report.takeaway_count)} /> : undefined}
         currency={report ? { currency_code: String(report.currency_code), currency_exponent: Number(report.currency_exponent) } : undefined} />}
       {!!inventoryRows.length && <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <section className="rounded-xl border bg-card p-4" aria-label="Stock health">
-          <h2 className="text-lg font-semibold">Stock health</h2>
-          <p className="text-sm text-muted-foreground">Stock balances on this results page.</p>
+        <ReportChart title="Stock health" detail="Stock balances on this results page.">
           <DashboardChart kind="donut" label="Stock health" rows={stockHealth} />
-        </section>
-        <section className="rounded-xl border bg-card p-4">
-          <h2 className="text-lg font-semibold">Replenishment by category</h2>
-          <p className="text-sm text-muted-foreground">Balances at or below their stock threshold on this page.</p>
+        </ReportChart>
+        <ReportChart title="Replenishment by category" detail="Balances at or below their stock threshold on this page.">
           <DashboardChart label="Replenishment by category" rows={Array.from(replenishment, ([label, value]) => ({ label, value }))
             .sort((left, right) => right.value - left.value).slice(0, 8)} />
-        </section>
+        </ReportChart>
       </div>}
       {inventory && <>
         <ToggleGroup aria-label="Inventory view" value={[view]} variant="outline" className="self-start" onValueChange={values => {
@@ -678,26 +737,28 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         </section>
       )}
     </div>
-    {panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
-      className={orderPage && (panel.mode === "create" || panel.mode === "edit") ? "workspace-checkout-sheet" : undefined}
+    {orderPage && (panel?.mode === "create" || panel?.mode === "edit") ? <VendorOrderForm
+      key={String(row?.uuid ?? "new")} formId="vendor-record-form" draft={panel.mode === "edit" ? panel.row : undefined}
+      busy={busy}
+      onSave={work => run(work, row?.status === "confirmed" ? "Order updated." : "Order draft saved.")}
+      renderSheet={(body, actions) => <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
+        className="workspace-checkout-sheet" actions={actions} closeLabel="Cancel">
+        <div className="flex flex-col gap-3">
+          {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
+          {body}
+        </div>
+      </WorkspaceSheet>} /> : panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
       closeLabel={panel.mode === "view" ? "Close" : undefined}
       onCancel={panel.mode === "deactivate" ? () => show({ mode: "view", row: panel.row }) : undefined}
-      actions={orderPage && (panel.mode === "create" || panel.mode === "edit") ? undefined : panel.mode === "view" ? editLabel && <Button key="edit" disabled={busy} type="button"
-        onClick={() => show({ mode: "edit", row: panel.row })}>
-        <Pencil aria-hidden data-icon="inline-start" />{editLabel}
-      </Button> : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
+      actions={panel.mode === "view" ? viewActions : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
         variant={panel.mode === "delete" || panel.mode === "deactivate" ? "destructive" : "default"}>
         {busy && <Spinner aria-hidden data-icon="inline-start" />}
-        {{ create: orderPage ? "Save draft" : "Create", edit: orderPage ? "Save changes" : "Update", delete: "Delete", payment: "Record payment",
+        {{ create: "Create", edit: "Update", delete: "Delete", payment: "Record payment",
           deactivate: "Deactivate", cancel: "Cancel order", return: "Return items", resolve: "Mark reviewed", adjust: "Record adjustment" }[panel.mode]}
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-        {orderPage && (panel.mode === "create" || panel.mode === "edit") ? <VendorOrderForm
-          key={String(row?.uuid ?? "new")} formId="vendor-record-form" draft={panel.mode === "edit" ? panel.row : undefined}
-          busy={busy}
-          onSave={work => run(work, row?.status === "confirmed" ? "Order updated." : "Order draft saved.")} />
-          : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
+        {panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
           </form>
             : panel.mode === "adjust" ? <form id="vendor-record-form" className="space-y-4" onSubmit={event => {
@@ -812,13 +873,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                             <dd>{showValue(cashReview.result ?? {}, column as RecordColumn, currency)}</dd></div>)}
                       </dl>)}
                   {cashReviewId && cashReview?.id === cashReviewId && Array.isArray(cashReview.result?.movements) && (
-                    <section className="rounded-xl border bg-card p-4">
-                      <h3 className="font-semibold">Cash movements</h3>
+                    <ReportChart title="Cash movements">
                       <DashboardChart label="Cash movements by type"
                         rows={(cashReview.result.movements as { kind: string; delta: number }[])
                           .map(({ kind, delta }) => ({ label: recordLabel(kind), value: delta }))}
                         format={value => String(showValue({ value }, { key: "value", label: "Amount", format: "money" }, currency))} />
-                    </section>
+                    </ReportChart>
                   )}
                   {orderItems.length > 0 && <div className="overflow-hidden rounded-lg border bg-card">
                     <h3 className="border-b px-4 py-3 font-semibold">Order items</h3>
@@ -834,62 +894,6 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                         {showValue({ ...panel.row, ...panel.row.totals as RecordRow }, { key, label, format: "money" }, currency)}
                       </dd></div>)}
                   </dl>}
-                  <div className="flex flex-wrap gap-2">
-                    {workspace.id === "devices" && owner && panel.row.status === "pending" &&
-                      typeof panel.row.created_by === "string" && typeof panel.row.location_id === "string" &&
-                      <Button disabled={busy} onClick={() => run(async () => {
-                        await workspaceApi.action("/devices/" + encodeURIComponent(String(panel.row.uuid)) + "/approve", "POST", {
-                          user_uuids: [panel.row.created_by], offline_until: new Date(Date.now() + 7 * 86400000).toISOString(),
-                        })
-                        await workspaceApi.action("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
-                      }, "Device approved. Prepare the browser from Cash sessions.")}>Approve for registrant</Button>}
-                    {workspace.id === "devices" && owner && panel.row.status === "active" &&
-                      <Button disabled={busy} variant="outline" onClick={() => run(async () => {
-                        await workspaceApi.action("/workspace/snapshots", "POST", { location_uuid: panel.row.location_id })
-                      }, "Workspace snapshot published.")}>Publish snapshot</Button>}
-                    {workspace.id === "devices" && owner && panel.row.status === "active" &&
-                      <Button disabled={busy} variant="outline" onClick={() =>
-                        runRowAction(panel.row, "/status", "PATCH", "Device suspended.", { status: "suspended" })}>Suspend device</Button>}
-                    {workspace.id === "devices" && owner && panel.row.status !== "retired" &&
-                      <Button disabled={busy} variant="outline" onClick={() =>
-                        runRowAction(panel.row, "/status", "PATCH", "Device retired.", { status: "retired" })}>Retire device</Button>}
-                    {workspace.id === "staff" && owner && panel.row.status === "invited" &&
-                      <Button disabled={busy} onClick={() => runRowAction(panel.row, "/invite", "POST", "Invitation queued.")}>Send invitation</Button>}
-                    {importing && <Button disabled={busy} variant="outline" onClick={() => void downloadImportReport(panel.row)}>Download row report</Button>}
-                    {orderPage && panel.row.status !== "draft" && typeof panel.row.receipt_code === "string" &&
-                      <Link to="/bill/$code" params={{ code: panel.row.receipt_code }} className="inline-flex items-center px-2 underline">View bill</Link>}
-                    {workspace.id === "menus" && owner && panel.row.is_active === true &&
-                      <Button disabled={busy} variant="outline" onClick={() => void publishMenu(panel.row)}>
-                        {panel.row.is_published ? "Replace menu link" : "Publish menu"}
-                      </Button>}
-                    {workspace.id === "menus" && owner && !!panel.row.is_published &&
-                      <Button disabled={busy} variant="outline" onClick={() => {
-                        setMenuLink(undefined)
-                        runRowAction(panel.row, "/publication", "DELETE", "Menu link revoked.")
-                      }}>Unpublish menu</Button>}
-                    {config.endpoint === "/stock_balances" && (owner || account.permissions?.some(grant =>
-                      ["inventory.adjust", "tenant.inventory.adjust"].includes(grant))) &&
-                      <Button variant="outline" onClick={() => show({ mode: "adjust", row: panel.row, reference: crypto.randomUUID() })}>Adjust stock</Button>}
-                    {orderPage && panel.row.status === "draft" && <Button disabled={busy} onClick={() =>
-                      runRowAction(panel.row, "/confirm", "POST", "Order confirmed.", {
-                        idempotency_key: String(panel.row.uuid), expected_version: panel.row.updated_time,
-                      })}>Confirm order</Button>}
-                    {orderPage && ["confirmed", "completed"].includes(String(panel.row.status)) && panel.row.payment_status !== "paid" &&
-                      <Button onClick={() => show({ mode: "payment", row: panel.row })}>Record payment</Button>}
-                    {orderPage && panel.row.status === "confirmed" && <Button variant="outline" disabled={busy} onClick={() =>
-                      runRowAction(panel.row, "/complete", "POST", "Order completed.")}>Complete order</Button>}
-                    {orderPage && canCancel && panel.row.status === "confirmed" &&
-                      <Button variant="outline" onClick={() => show({ mode: "cancel", row: panel.row })}>Cancel order</Button>}
-                    {orderPage && canReturn && returnable.length > 0 && ["completed", "partially_returned"].includes(String(panel.row.status)) &&
-                      <Button variant="outline" onClick={() => show({ mode: "return", row: panel.row })}>Return items</Button>}
-                    {pendingRefunds.map(refund => <Button key={refund.id} disabled={busy} variant="outline" onClick={() =>
-                      runRowAction(panel.row, "/refunds/" + encodeURIComponent(refund.id) + "/settle", "POST", "Refund settlement recorded.")}>
-                      Record refund settlement {showValue({ ...panel.row, amount: refund.refund_minor }, { key: "amount", label: "Refund", format: "money" })}
-                    </Button>)}
-                    {owner && workspace.id === "reconciliation" && !panel.row.resolved_at &&
-                      !["negative_stock", "vendor_unavailable", "plan_expired"].includes(String(panel.row.kind)) &&
-                      <Button variant="outline" onClick={() => show({ mode: "resolve", row: panel.row })}>Resolve exception</Button>}
-                  </div>
                   {workspace.id === "menus" && panel.row.is_published === true && menuLink && menuLink.menu === panel.row.uuid &&
                     <div className="space-y-2">
                       <Link to="/public-menu/$token" params={{ token: menuLink.token }} className="underline">Open public menu</Link>

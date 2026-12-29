@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { DashboardChart } from "@/components/pages/dashboard-chart"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { ChartContainer } from "@/components/ui/chart"
 import { Button } from "@/components/ui/button"
 import { recordLabel } from "@/config/vendor-records"
 
@@ -31,7 +33,7 @@ function ActivityHeatmap({ rows }: { rows: AnalyticsChartData["heat"] }) {
     <p className="mb-2 text-sm text-muted-foreground" aria-live="polite">
       {selected ? `${weekdays[selected.day - 1]} from ${hourLabel(selected.hour)}: ${pick} orders` : "Confirmed orders by weekday and four-hour interval."}
     </p>
-    <div className="heat-grid">
+    <ChartContainer responsive={false} config={{}} className="heat-grid aspect-auto justify-stretch">
       <span />
       {hours.map(hour => <span key={hour} className="text-center text-muted-foreground">{hourLabel(hour)}</span>)}
       {weekdays.flatMap((day, index) => [
@@ -44,13 +46,15 @@ function ActivityHeatmap({ rows }: { rows: AnalyticsChartData["heat"] }) {
             onClick={() => setSelected({ day: index + 1, hour })}>{count}</Button>
         }),
       ])}
-    </div>
+    </ChartContainer>
   </div>
 }
 
-function ReportChart({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return <Card className="workspace-analytics-card min-w-0">
-    <CardHeader><CardTitle>{title}</CardTitle><p className="panel-subtitle">{detail}</p></CardHeader>
+export function ReportChart({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+  return <Card role="region" aria-label={title} className="workspace-analytics-card min-w-0">
+    <CardHeader><CardTitle><h2>{title}</h2></CardTitle>
+      {detail && <CardDescription>{detail}</CardDescription>}
+    </CardHeader>
     <CardContent>{children}</CardContent>
   </Card>
 }
@@ -93,7 +97,7 @@ export function AnalyticsCharts({ data, currency, hourly, detail = false, metric
         <DashboardChart kind="trend" key={trend} label={trend} rows={samples} format={usePaid ? money : undefined} />
       </ReportChart>
       <ReportChart title="Order mix" detail="Dine-in and takeaway">
-        {orderMix ?? <p className="text-sm text-muted-foreground">No confirmed orders in this selection.</p>}
+        {orderMix ?? <DashboardOrderMix dineIn={0} takeaway={0} />}
       </ReportChart>
     </div>
     <div className="report-even-grid">

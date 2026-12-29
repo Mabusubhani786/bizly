@@ -5,9 +5,17 @@ import { init, use as registerCharts, type ComposeOption, type EChartsType } fro
 import { SVGRenderer } from "echarts/renderers"
 import { downloadImportCsv } from "@/lib/catalog-import"
 import { Button } from "@/components/ui/button"
+import { ChartContainer } from "@/components/ui/chart"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { BizlyIcon } from "@/components/bizly-icon"
+
+const chartConfig = {
+  current: { label: "Current period", color: "var(--chart-1)" },
+  prior: { label: "Prior period", color: "var(--chart-2)" },
+}
 
 registerCharts([BarChart, LineChart, PieChart, GridComponent, TooltipComponent, SVGRenderer])
 
@@ -64,7 +72,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
       if (!instance) return
       const styles = getComputedStyle(node)
       const color = (token: string) => styles.getPropertyValue(token).trim()
-      const palette = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(color)
+      const palette = ["--color-current", "--color-prior", "--chart-3", "--chart-4", "--chart-5"].map(color)
       const muted = color("--muted-foreground")
       const tooltip: TooltipComponentOption = {
         trigger: "item", renderMode: "richText", confine: true,
@@ -90,7 +98,8 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
         series: [{
           type: "pie", radius: ["76%", "98%"], label: { show: false },
           itemStyle: { borderColor: color("--card"), borderWidth: 2 },
-          data: rows.map(row => ({ name: row.label, value: row.value })),
+          emptyCircleStyle: { color: color("--border") },
+          data: total ? rows.map(row => ({ name: row.label, value: row.value })) : [],
         }],
       } : {
         grid: { left: 8, right: 14, top: 5, bottom: 4, outerBoundsMode: "same", outerBoundsContain: "axisLabel" },
@@ -125,9 +134,13 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
       node.removeEventListener("chartready", draw)
       theme.disconnect()
     }
-  }, [kind, rows, format, view, currentVisible, priorVisible])
+  }, [kind, rows, format, view, currentVisible, priorVisible, total])
 
-  if (!hasRows) return <p className="py-5 text-sm text-muted-foreground">No records in this selection.</p>
+  if (!hasRows) return <Empty className="gap-0 border-none px-0 py-5 text-left">
+    <EmptyHeader className="items-start">
+      <EmptyDescription>No records in this selection.</EmptyDescription>
+    </EmptyHeader>
+  </Empty>
 
   return <div className="min-w-0">
     {kind === "trend" && <div className="chart-summary">
@@ -153,7 +166,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
       <ToggleGroupItem value="current">Current period</ToggleGroupItem><ToggleGroupItem value="prior">Prior period</ToggleGroupItem>
     </ToggleGroup>}
     <div className={kind === "donut" ? "chart-ring" : undefined}>
-      <div className="chart-plot">
+      <ChartContainer responsive={false} config={chartConfig} className="chart-plot block aspect-auto">
         <div ref={element} role="img"
           aria-label={label + ". " + (rows.length <= 8 ? rows.map(row => row.label + ": " + format(row.value)).join(". ") + "." : "Exact values are in the chart data table.")}
           className="min-w-0 w-full" style={{ height: kind === "donut" ? 124 : kind === "trend" ? "var(--atelier-chart-height)" : Math.max(104, rows.length * 26) }} />
@@ -162,7 +175,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
           <strong>{format(focused?.value ?? total)}</strong>
           {!focused && <span>Across selection</span>}
         </div>}
-      </div>
+      </ChartContainer>
       {kind === "donut" && <ToggleGroup aria-label={label + " categories"} value={selected ? [selected] : []}
         className="chart-ring-legend" onValueChange={values => setSelected(values[0])}>
         {rows.map(({ label, value }, index) => <ToggleGroupItem key={label} value={label} aria-label={label}>
@@ -172,21 +185,25 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
         </ToggleGroupItem>)}
       </ToggleGroup>}
     </div>
-    <details className="chart-data">
-      <summary>View chart data</summary>
-      <Table aria-label={label + " data"}>
-        <TableHeader><TableRow><TableHead>Label</TableHead><TableHead className="text-right">Value</TableHead>
-          {hasPrior && <TableHead className="text-right">Prior period</TableHead>}
-        </TableRow></TableHeader>
-        <TableBody>{rows.map(row => <TableRow key={row.label}>
-          <TableCell>{kind === "trend"
-            ? <Button variant="link" size="xs" aria-pressed={selected === row.label}
-              onClick={() => setSelected(value => value === row.label ? undefined : row.label)}>{row.label}</Button>
-            : row.label}</TableCell>
-          <TableCell className="text-right tabular-nums">{format(row.value)}</TableCell>
-          {hasPrior && <TableCell className="text-right tabular-nums">{format(row.prior ?? 0)}</TableCell>}
-        </TableRow>)}</TableBody>
-      </Table>
-    </details>
+    <Collapsible className="chart-data">
+      <CollapsibleTrigger render={<Button variant="link" size="xs" className="group" />}>
+        <BizlyIcon name="chev" data-icon="inline-start" className="group-data-[panel-open]:rotate-90" />View chart data
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <Table aria-label={label + " data"}>
+          <TableHeader><TableRow><TableHead>Label</TableHead><TableHead className="text-right">Value</TableHead>
+            {hasPrior && <TableHead className="text-right">Prior period</TableHead>}
+          </TableRow></TableHeader>
+          <TableBody>{rows.map(row => <TableRow key={row.label}>
+            <TableCell>{kind === "trend"
+              ? <Button variant="link" size="xs" aria-pressed={selected === row.label}
+                onClick={() => setSelected(value => value === row.label ? undefined : row.label)}>{row.label}</Button>
+              : row.label}</TableCell>
+            <TableCell className="text-right tabular-nums">{format(row.value)}</TableCell>
+            {hasPrior && <TableCell className="text-right tabular-nums">{format(row.prior ?? 0)}</TableCell>}
+          </TableRow>)}</TableBody>
+        </Table>
+      </CollapsibleContent>
+    </Collapsible>
   </div>
 }

@@ -1082,7 +1082,6 @@ body {
   box-shadow: 0 2px 5px #00000009;
 }
 .chart-data { padding: 10px 3px 3px; border-top: 1px solid var(--atelier-edge); }
-.chart-data summary { color: var(--primary); font-size: 11px; cursor: pointer; }
 @media (max-width: 1080px) {
   .command-trigger .command-caption { display: none; }
 }
@@ -1276,7 +1275,6 @@ body {
 .hospitality-feature:not(.hospitality-auth-art) h1 { font-size: clamp(31px, 3vw, 44px); }
 .hospitality-menu-art:not(.hospitality-auth-art) h1 { font-size: clamp(40px, 6vw, 66px); line-height: 1.05; }
 
-.workspace-sheet[data-side="right"] { width: min(580px, 100vw); max-width: none; border-radius: 18px 0 0 18px; box-shadow: -18px 0 65px #0005; }
 .workspace-sheet [data-slot="sheet-title"] { font-size: 26px; line-height: 1.15; }
 .workspace-sheet [data-slot="sheet-header"] { padding: 18px 23px; }
 .workspace-sheet .workspace-sheet-body { padding: 21px 23px; }
@@ -1475,14 +1473,6 @@ body {
   .workspace-search [data-slot="field-group"]:has(> [data-slot="field"]:nth-child(3)) > [data-slot="field"]:first-child { flex-basis: 100%; }
   .view-switch button { padding: 6px 8px; }
   .view-switch button span { display: none; }
-}
-
-.workspace-sheet.workspace-checkout-sheet[data-side="right"] {
-  width: min(1200px, calc(100vw - 24px));
-  border-radius: 20px;
-}
-@media (max-width: 520px) {
-  .workspace-sheet.workspace-checkout-sheet[data-side="right"] { width: 100vw; border-radius: 0; }
 }
 
 /* Reference reporting and record summaries. */
@@ -1734,7 +1724,6 @@ body { font-size: 12px; }
 .chart-summary { padding: 8px 0 12px; }
 .chart-main-value strong { font-size: 14px; letter-spacing: -.015em; }
 .chart-switch { padding: 2px; gap: 2px; border-radius: 5px; }
-.chart-data summary { font-size: 10px; }
 .heat-grid .heat-cell { height: 26px; font-size: 10px; }
 .records-toolbar { padding: 10px 12px; }
 .records-toolbar, .hospitality-records th {
@@ -1862,15 +1851,16 @@ body { font-size: 12px; }
 .hospitality-auth-box [data-slot="field-group"] { gap: 14px; }
 .hospitality-auth-box [data-slot="button"][type="submit"] { width: fit-content; justify-self: end; align-self: end; }
 .workspace-sheet[data-side="right"] {
-  inset: 8px 8px 8px auto; width: min(390px, calc(100vw - 16px)); height: auto;
-  border: 1px solid var(--atelier-rule); border-radius: 7px;
+  width: min(390px, 100vw); max-width: none; height: 100dvh;
+  overflow: hidden; border-color: var(--atelier-rule);
 }
-.workspace-sheet.workspace-checkout-sheet[data-side="right"] { width: min(920px, calc(100vw - 16px)); border-radius: 7px; }
+.workspace-sheet.workspace-checkout-sheet[data-side="right"] { width: min(920px, 100vw); }
 .workspace-sheet [data-slot="sheet-header"], .workspace-sheet [data-slot="sheet-footer"] {
   padding: 9px var(--atelier-sheet-inset); border-color: var(--atelier-rule);
   background: linear-gradient(115deg, var(--atelier-paper), var(--atelier-satin));
 }
 .workspace-sheet [data-slot="sheet-title"] { font-size: 14px; }
+.workspace-sheet [data-slot="sheet-footer"] { padding-bottom: calc(9px + env(safe-area-inset-bottom, 0px)); }
 .workspace-sheet [data-slot="sheet-description"] { font-size: 12px; }
 .workspace-sheet .workspace-sheet-body { padding: var(--atelier-sheet-inset); background: var(--atelier-paper); }
 .workspace-sheet [data-slot="field"] { gap: 5px; }
@@ -1925,7 +1915,7 @@ body { font-size: 12px; }
   .report-control-card.vendor-report-controls { padding: 0; border: 0; }
   .hospitality-feature:is(.hospitality-dashboard-art, .hospitality-platform-art) { min-height: 112px; padding: 16px; }
   .workspace-sheet[data-side="right"], .workspace-sheet.workspace-checkout-sheet[data-side="right"] {
-    inset: 4px 4px 4px auto; width: calc(100vw - 8px);
+    width: 100vw;
   }
 }
 @media (max-width: 540px) {
@@ -1946,13 +1936,11 @@ body { font-size: 12px; }
 
 .workspace-content .workspace-page-heading h1 { font-family: var(--font-display); font-weight: 400; }
 .workspace-tab-rail a { min-height: 24px; padding: 3px 6px; font-size: 10px; }
-.workspace-sheet[data-side="right"] { bottom: auto; max-height: calc(100dvh - 16px); overflow: hidden; }
 .workspace-sheet.workspace-checkout-sheet [data-slot="sheet-header"] {
   background: linear-gradient(115deg, var(--atelier-velvet), var(--atelier-jewel)); color: #fff4dd;
 }
 .workspace-checkout-sheet [data-slot="sheet-title"] { color: #fff4dd; }
 .workspace-checkout-sheet [data-slot="sheet-description"] { color: #f2e7cf; }
-.workspace-checkout-sheet [data-slot="sheet-close"] { color: inherit; border-color: #d7b97e7a; background: #ffffff10; }
 .workspace-checkout-sheet .workspace-sheet-body > form > [data-slot="field-group"] { gap: 14px; }
 .checkout-fields { grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--atelier-paper); }
 .checkout-field-heading {
@@ -1982,9 +1970,7 @@ body { font-size: 12px; }
 .checkout-categories [aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
 .checkout-products[data-view="list"] { grid-template-columns: minmax(0, 1fr); }
 .checkout-products[data-view="list"] .checkout-product { min-height: 60px; }
-.checkout-panel > button[type="submit"] { align-self: end; }
 @media (max-width: 820px) {
-  .workspace-sheet[data-side="right"] { bottom: auto; max-height: calc(100dvh - 8px); }
   .checkout-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 650px) {
@@ -2003,12 +1989,9 @@ body { font-size: 12px; }
   background: linear-gradient(115deg, var(--atelier-paper), var(--atelier-satin));
 }
 .import-sequence [data-slot="card-content"] { padding: 7px var(--atelier-panel-x) 12px; }
-.import-sequence progress {
-  display: block; width: 100%; height: 3px; margin-bottom: 9px;
-  border-radius: 3px; background: var(--secondary); color: var(--primary);
-}
-.import-sequence progress::-webkit-progress-bar { border-radius: 3px; background: var(--secondary); }
-.import-sequence progress::-webkit-progress-value { border-radius: 3px; background: linear-gradient(90deg, var(--primary), var(--atelier-metal)); }
+.import-sequence [data-slot="progress"] { margin-bottom: 9px; }
+.import-sequence [data-slot="progress-track"] { height: 3px; background: var(--secondary); }
+.import-sequence [data-slot="progress-indicator"] { border-radius: inherit; background: linear-gradient(90deg, var(--primary), var(--atelier-metal)); }
 .catalog-import .import-stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .catalog-import .import-batch-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .import-stepper > li > :is(div, button[data-slot="button"]) {

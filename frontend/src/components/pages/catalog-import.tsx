@@ -10,6 +10,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Progress } from "@/components/ui/progress"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Spinner } from "@/components/ui/spinner"
 import { Stepper } from "@/components/ui/stepper"
@@ -117,7 +119,7 @@ export function CatalogImport({ locations, onImported }: {
         <CardDescription>{importedTypes} of {importSteps.length} types imported</CardDescription>
       </CardHeader>
       <CardContent>
-        <progress value={importedTypes} max={importSteps.length} aria-label="Imported catalog types" />
+        <Progress value={importedTypes} max={importSteps.length} aria-label="Imported catalog types" />
         <Stepper aria-label="Import steps" className="import-stepper" currentStep={stepIndex} onStepClick={busy ? undefined : goTo}
           steps={importSteps.map((item, index) => ({ id: item.entity, label: item.label, skipped: outcomes[index]?.kind === "skipped" }))} />
       </CardContent>
@@ -157,7 +159,7 @@ export function CatalogImport({ locations, onImported }: {
           <FieldGroup className="import-upload">
             <Field data-disabled={fileLocked || undefined}>
               <FieldLabel htmlFor="catalog-import-picker">Import file</FieldLabel>
-              <input ref={input} hidden type="file" aria-label="Import file" accept={importFileExtensions} disabled={fileLocked}
+              <Input ref={input} hidden type="file" aria-label="Import file" accept={importFileExtensions} disabled={fileLocked}
                 onChange={event => {
                   const selected = event.currentTarget.files?.[0]
                   if (!selected) return

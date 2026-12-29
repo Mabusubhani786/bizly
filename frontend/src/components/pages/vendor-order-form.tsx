@@ -1,6 +1,6 @@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BizlyIcon } from "@/components/bizly-icon"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Minus, Trash2 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -55,11 +55,12 @@ function OrderTotalsPreview({ body, format, onQuote }: {
   </dl>
 }
 
-export function VendorOrderForm({ formId, draft, busy, onSave }: {
+export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
   formId: string
   draft?: RecordRow
   busy: boolean
   onSave: (work: () => Promise<void>) => void
+  renderSheet: (body: ReactNode, actions?: ReactNode) => ReactNode
 }) {
   const [sources, setSources] = useState<{ products: Product[]; locations: Location[]; business: Business; menus: OrderMenu[] } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -93,14 +94,14 @@ export function VendorOrderForm({ formId, draft, busy, onSave }: {
     }, () => { if (!abort.signal.aborted) setLoadFailed(true) })
     return () => abort.abort()
   }, [attempt])
-  if (loadFailed) return <Alert variant="destructive"><AlertDescription>Could not load the order form.
+  if (loadFailed) return renderSheet(<Alert variant="destructive"><AlertDescription>Could not load the order form.
     <Button type="button" variant="link" onClick={() => { setLoadFailed(false); setAttempt(current => current + 1) }}>Retry</Button>
-  </AlertDescription></Alert>
-  if (!sources) return <div role="status" aria-label="Loading order form" className="grid gap-4">
+  </AlertDescription></Alert>)
+  if (!sources) return renderSheet(<div role="status" aria-label="Loading order form" className="grid gap-4">
     {[0, 1, 2, 3].map(field => <Skeleton key={field} className="h-9 motion-reduce:animate-none" />)}
-  </div>
+  </div>)
   if (!sources.products.length || !sources.locations.length) {
-    return <Empty><EmptyHeader><EmptyDescription>An order needs an available product and an assigned active location.</EmptyDescription></EmptyHeader></Empty>
+    return renderSheet(<Empty><EmptyHeader><EmptyDescription>An order needs an available product and an assigned active location.</EmptyDescription></EmptyHeader></Empty>)
   }
   const { products, locations, business, menus } = sources
   const activeMenu = menus.find(menu => menu.uuid === menuChoice)
@@ -179,7 +180,7 @@ export function VendorOrderForm({ formId, draft, busy, onSave }: {
     })
   }
 
-  return <form id={formId} onSubmit={submit}>
+  return renderSheet(<form id={formId} onSubmit={submit}>
     <FieldGroup>
       <FieldGroup className="checkout-fields">
         <h3 className="checkout-field-heading"><BizlyIcon name="settings" />Order details</h3>
@@ -290,11 +291,10 @@ export function VendorOrderForm({ formId, draft, busy, onSave }: {
         </ul>
         {quoteBody && <OrderTotalsPreview key={quoteBody + quoteAttempt} body={quoteBody} format={formatAmount} onQuote={setQuote} />}
       </section>}
-      <Button type="submit" size="lg" disabled={busy || !quoteBody || quote?.body !== quoteBody}>
-        {busy && <Spinner data-icon="inline-start" />} {draft ? "Save changes" : "Save draft"}
-      </Button>
       </section>
       </div>
     </FieldGroup>
-  </form>
+  </form>, <Button type="submit" form={formId} disabled={busy || !quoteBody || quote?.body !== quoteBody}>
+    {busy && <Spinner data-icon="inline-start" />} {draft ? "Save changes" : "Save draft"}
+  </Button>)
 }
