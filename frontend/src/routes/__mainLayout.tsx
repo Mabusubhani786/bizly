@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { BizlyIcon } from "@/components/bizly-icon"
-import { BizlyBrand, WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
+import { WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
 import {
   Link,
   Outlet,
@@ -114,8 +114,7 @@ function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="workspace-sidebar-header">
-        <BizlyBrand home="/dashboard" />
-        <WorkspaceIdentity name={profile?.name || "Bizly"} logo={profile?.logo_url}
+        <WorkspaceIdentity name={profile?.name || session?.decode_token.vendor_name || "Workspace"} logo={profile?.logo_url}
           detail={[session?.customer_code, role].filter(Boolean).join(" · ")} />
       </SidebarHeader>
       <SidebarContent>
