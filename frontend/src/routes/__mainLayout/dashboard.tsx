@@ -1,22 +1,28 @@
+import { WorkspaceAvatar } from "@/components/workspace-shell"
 import { Link, createFileRoute } from "@tanstack/react-router"
-import { ArrowRight, ChevronRight, RotateCw, ShoppingBag } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
+import { AnalyticsCharts, type AnalyticsChartData } from "@/components/pages/analytics-charts"
 import { DashboardChart } from "@/components/pages/dashboard-chart"
-import { WorkspaceTabs } from "@/components/workspace-tabs"
+import { HospitalityFeature } from "@/components/pages/hospitality-feature"
 import { WorkspaceTable } from "@/components/workspace-table"
 import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
+import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
+import { ReportControls } from "@/components/pages/report-controls"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { useOrderActivity } from "@/hooks/use-order-activity"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { canOpenPage, vendorPages, workspaceIcon } from "@/config/menu"
+import { BizlyIcon } from "@/components/bizly-icon"
 import { analyticsPeriods, recordLabel, vendorRecords } from "@/config/vendor-records"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { workspaceApi } from "@/lib/api"
 import type { User } from "@/lib/types"
+import type { VendorProfile } from "@/lib/platform-types"
 
 export const Route = createFileRoute("/__mainLayout/dashboard")({
   staticData: { breadcrumb: "Dashboard" },
@@ -33,6 +39,8 @@ type Sales = {
   tax_minor: string
   charge_minor: string
   order_count: number
+  dine_in_minor: string
+  takeaway_minor: string
   dine_in_count: number
   takeaway_count: number
 }
@@ -48,8 +56,8 @@ type Order = {
 
 type SalesLocation = { uuid: string; name: string }
 
-const panel = "min-w-0 rounded-lg border bg-card p-4 sm:p-5"
-const panelTitle = "text-lg font-semibold tracking-[-0.025em] sm:text-xl"
+const panel = "workspace-panel min-w-0 border bg-card"
+const panelTitle = "workspace-panel-title"
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 
 function useDashboardRecords<T>(path: string, revision: number) {
@@ -72,155 +80,125 @@ function useDashboardRecords<T>(path: string, revision: number) {
 }
 
 function DashboardRoute() {
-  const { account } = Route.useRouteContext()
-  return <Dashboard key={account.uuid} account={account} />
+  const { account, profile } = Route.useRouteContext()
+  return <Dashboard key={account.uuid} account={account} profile={profile} />
 }
 
-function Dashboard({ account }: { account: User }) {
+function Dashboard({ account, profile }: { account: User; profile: VendorProfile | null }) {
   const owner = account.role_code === "VENDOR_OWNER"
   const analyticsPage = vendorPages.find(page => page.id === "analytics")
   const showSales = Boolean(analyticsPage && canOpenPage(account, analyticsPage))
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(value => value + 1)
   useReceiptRealtime(true, account.uuid, "", setRevision)
+  const availableProducts = useDashboardRecords<unknown>("/products?is_available=true&limit=1", revision)
+    ?.response?.pagination?.total_record_count
+  const locationCount = useDashboardRecords<unknown>("/locations?limit=1", revision)?.response?.pagination?.total_record_count
+  const businessName = profile?.name
+  const now = new Date()
 
   return (
-    <div className="mx-auto flex w-full max-w-[92rem] flex-col gap-5">
-      <WorkspaceTabs label="Dashboard" actions={
-        <Button nativeButton={false} render={<Link to="/workspace/$section" params={{ section: "orders" }} />}>
-          <ShoppingBag aria-hidden data-icon="inline-start" /> Open orders
+    <div className="workspace-stack flex w-full min-w-0 flex-col">
+      <HospitalityFeature title={`Good day, ${(account.first_name || account.name || account.user_name).trim().split(/\s+/)[0]}.`} artwork="dashboard"
+        description={[businessName, owner ? "Manage your business with confidence." : "See recent orders and open your shift tools."].filter(Boolean).join(" · ")}
+        context={<div className="hospitality-hero-label"><BizlyIcon name="clock" />
+          <time>{new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(now)}</time>
+        </div>}
+        aside={businessName && <aside className="dashboard-business-card">
+          <div><WorkspaceAvatar className="dashboard-business-mark" logo={profile?.logo_url} icon="coffee" />
+            <span><strong>{businessName}</strong><small>{owner ? "Vendor Owner" : "Vendor Staff"}</small></span>
+          </div>
+          {locationCount !== undefined && <p><BizlyIcon name="pin" />{locationCount} {locationCount === 1 ? "location" : "locations"}</p>}
+          {availableProducts !== undefined && <p><BizlyIcon name="box" />{availableProducts} available products</p>}
+        </aside>}
+        actions={<>
+        <Button nativeButton={false} render={<Link to="/workspace/$section" params={{ section: "orders" }} search={{ newOrder: true }} />}>
+          <BizlyIcon name="plus" data-icon="inline-start" /> New order
         </Button>
-      } />
+        <Button variant="outline" nativeButton={false} render={<Link to="/workspace/$section" params={{ section: showSales ? "analytics" : "cash" }} />}>
+          {showSales ? "View analytics" : "Cash sessions"} <BizlyIcon name="arrow" data-icon="inline-end" />
+        </Button>
+      </>} />
 
-      {showSales && <SalesOverview account={account} revision={revision} retry={refresh} />}
+      <SalesOverview account={account} financial={showSales} businessName={businessName} revision={revision} retry={refresh} />
       <RecentOrders revision={revision} retry={refresh} account={account} owner={owner} />
     </div>
   )
 }
 
-function SalesOverview({ account, revision, retry }: { account: User; revision: number; retry: () => void }) {
+function SalesOverview({ account, financial, businessName, revision, retry }: {
+  account: User; financial: boolean; businessName?: string; revision: number; retry: () => void
+}) {
   const owner = account.role_code === "VENDOR_OWNER"
   const [period, setPeriod] = useState("last_7_days")
   const [location, setLocation] = useState("")
   const [currency, setCurrency] = useState("")
+  const [metric, setMetric] = useState("paid")
+  const [compare, setCompare] = useState(true)
   const locationResult = useDashboardRecords<SalesLocation>(owner ? vendorRecords.locations.endpoint : "", revision)
   const locations = owner
     ? locationResult?.response?.data.map(site => ({ id: site.uuid, name: site.name }))
     : account.locations
   const selectedLocation = locations && !locations.some(site => String(site.id) === location) ? "" : location
-  const filters = new URLSearchParams({ period })
+  const filters = new URLSearchParams({ period, charts: "true" })
   if (selectedLocation) filters.set("location", selectedLocation)
-  const result = useDashboardRecords<Sales>(`${vendorRecords.analytics.endpoint}?${filters}`, revision)
+  const result = useDashboardRecords<Sales>(financial ? `${vendorRecords.analytics.endpoint}?${filters}` : "", revision)
+  const activity = useOrderActivity(period, selectedLocation, revision)
   const visibleRows = result?.response?.data ?? []
-  const currencyKey = (row: Sales) => `${row.currency_code}-${row.currency_exponent}`
+  const currencyKey = (row: Pick<Sales, "currency_code" | "currency_exponent">) => `${row.currency_code}-${row.currency_exponent}`
   const selected = visibleRows.find(row => currencyKey(row) === currency) ?? visibleRows[0]
   const asOf = result?.response?.key_value?.as_of
+  const charts = result?.response?.key_value?.charts as AnalyticsChartData | undefined
   const pending = result?.revision !== revision
 
-  return (
-    <section className={panel} aria-labelledby="sales-title">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div>
-          <h2 id="sales-title" className={panelTitle}>Sales overview</h2>
-          <Link to="/workspace/$section" params={{ section: "analytics" }} className="inline-flex items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline">
-            View analytics <ArrowRight aria-hidden className="size-3.5" />
-          </Link>
-        </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          <WorkspaceCombobox id="dashboard-period" ariaLabel="Sales period" className="w-36" value={period} onValueChange={setPeriod}
-            options={Object.entries(analyticsPeriods).map(([value, label]) => ({ value, label }))} />
-          {!!locations?.length && <WorkspaceCombobox id="dashboard-location" ariaLabel="Sales location" className="w-44" value={selectedLocation} onValueChange={setLocation}
-            options={[{ value: "", label: owner ? "All locations" : "Assigned locations" },
-              ...locations.map(site => ({ value: String(site.id), label: site.name }))]} />}
-          {visibleRows.length > 1 && <WorkspaceCombobox id="dashboard-currency" ariaLabel="Sales currency" className="w-36"
-            value={selected ? currencyKey(selected) : ""} onValueChange={setCurrency}
-            options={visibleRows.map(row => ({
-              value: currencyKey(row),
-              label: visibleRows.some(other => other !== row && other.currency_code === row.currency_code)
-                ? `${row.currency_code} (scale ${row.currency_exponent})` : row.currency_code,
-            }))} />}
-          <Button aria-label="Refresh sales and orders" variant="outline" size="icon-sm" disabled={pending} onClick={retry}>
-            {pending ? <Spinner aria-hidden /> : <RotateCw aria-hidden />}
-          </Button>
-        </div>
-      </div>
-
-      {locationResult?.failed && <p role="status" className="mt-3 text-sm text-muted-foreground">Location filters are unavailable.</p>}
-      <div className="mt-5" aria-busy={pending}>
-        {!result ? <PanelSkeleton label="Loading sales" /> : result.failed ? (
-          <PanelError message="Sales data couldn’t be loaded." retry={retry} />
-        ) : selected ? (
-          <SalesFigures row={selected} showCurrency={visibleRows.length === 1} />
-        ) : (
-          <div className="grid min-h-48 place-items-center rounded-lg border border-dashed px-4 text-center text-sm text-muted-foreground">
-            No sales or returns recorded for this period and location.
-          </div>
-        )}
-      </div>
-      {typeof asOf === "string" && (
-        <p className="mt-3 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
-          As of <time dateTime={asOf}>{dateTime.format(new Date(asOf))}</time>
-          {typeof result?.response?.key_value?.waiting_devices === "number"
-            && ` · ${result.response.key_value.waiting_devices} devices with records waiting`}
-        </p>
-      )}
-    </section>
-  )
-}
-
-function SalesFigures({ row, showCurrency }: { row: Sales; showCurrency: boolean }) {
-  const money = new Intl.NumberFormat(undefined, {
-    style: "currency", currency: row.currency_code,
-    minimumFractionDigits: row.currency_exponent, maximumFractionDigits: row.currency_exponent,
+  const heading = financial ? "Trading overview" : "Shift performance"
+  const formatter = selected && new Intl.NumberFormat(undefined, {
+    style: "currency", currency: selected.currency_code,
+    minimumFractionDigits: selected.currency_exponent, maximumFractionDigits: selected.currency_exponent,
   })
-  const format = (minor: string | number) => money.format(Number(minor) / 10 ** row.currency_exponent)
-  const metrics = [
-    { label: "Paid sales", value: format(row.paid_minor) },
-    { label: "Confirmed orders", value: row.order_count.toLocaleString() },
-    { label: "Return amounts", value: format(row.refund_minor) },
-  ]
+  const format = (value: number) => formatter?.format(value / 10 ** (selected?.currency_exponent ?? 0)) ?? "—"
+  const data = activity?.summary
+  const count = (value?: number) => value ?? (activity?.failed ? "—" : undefined)
+  const totalOrders = data?.period_total
+  const priorPaid = charts?.timeline.filter(row => selected && currencyKey(row) === currencyKey(selected))
+    .reduce((sum, row) => sum + Number(row.prior_paid), 0)
+  const paid = selected ? format(Number(selected.paid_minor)) : result ? "—" : undefined
+  const average = selected ? format(selected.order_count
+    ? (Number(selected.dine_in_minor) + Number(selected.takeaway_minor)) / selected.order_count : 0) : paid
+  const locationLabel = locations?.find(site => String(site.id) === selectedLocation)?.name
+    ?? (owner ? "All locations" : "Assigned locations")
 
-  const salesBreakdown = [
-    { label: "Gross sales", value: Number(row.gross_minor) },
-    { label: "Discounts", value: Number(row.discount_minor) },
-    { label: "Taxes", value: Number(row.tax_minor) },
-    { label: "Charges", value: Number(row.charge_minor) },
-  ]
-
-  return (
-    <>
-      <dl className="grid gap-px overflow-hidden rounded-control border bg-border sm:grid-cols-3">
-        {metrics.map(metric => (
-          <div key={metric.label} className="min-w-0 bg-secondary px-4 py-3.5 sm:px-5">
-            <dt className="text-sm font-medium text-secondary-foreground">{metric.label}</dt>
-            <dd className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-3xl">{metric.value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="min-w-0">
-          <h3 className="font-semibold">Sales breakdown</h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">Order totals before settlement</p>
-          {salesBreakdown.some(item => item.value > 0) && <DashboardChart label="Sales breakdown" rows={salesBreakdown} format={format} />}
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 sm:grid-cols-4">
-            {salesBreakdown.map(item => <div key={item.label}>
-              <dt className="text-xs text-muted-foreground">{item.label}</dt>
-              <dd className="mt-0.5 text-sm font-medium tabular-nums wrap-anywhere">{format(item.value)}</dd>
-            </div>)}
-          </dl>
-        </div>
-        <div className="min-w-0 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
-          <div className="flex justify-between gap-2">
-            <h3 className="font-semibold">Order mix</h3>
-            {showCurrency && <span className="text-sm text-muted-foreground">{row.currency_code}</span>}
-          </div>
-          {row.dine_in_count || row.takeaway_count
-            ? <DashboardOrderMix dineIn={row.dine_in_count} takeaway={row.takeaway_count} />
-            : <p className="py-6 text-sm text-muted-foreground">No dine-in or takeaway orders in this period.</p>}
-        </div>
-      </div>
-    </>
-  )
+  return <section className="workspace-stack flex min-w-0 flex-col" aria-labelledby="sales-title">
+    <ReportControls prefix="dashboard" heading={<>
+      <h2 id="sales-title">{heading}</h2>
+      <p>{[businessName, analyticsPeriods[period as keyof typeof analyticsPeriods], locationLabel].filter(Boolean).join(" · ")}</p>
+    </>} period={period} onPeriod={setPeriod} location={selectedLocation}
+      locations={[{ value: "", label: owner ? "All locations" : "Assigned locations" },
+        ...(locations ?? []).map(site => ({ value: String(site.id), label: site.name }))]}
+      onLocation={setLocation} metric={metric} onMetric={financial ? setMetric : undefined} compare={compare} onCompare={setCompare}
+      exportRows={charts?.timeline.filter(row => !selected || currencyKey(row) === currencyKey(selected))}>
+      {visibleRows.length > 1 && <Field><FieldLabel htmlFor="dashboard-currency">Currency</FieldLabel>
+        <WorkspaceCombobox id="dashboard-currency" value={selected ? currencyKey(selected) : ""} onValueChange={setCurrency}
+          options={visibleRows.map(row => ({ value: currencyKey(row), label: row.currency_code }))} /></Field>}
+    </ReportControls>
+    {locationResult?.failed && <p role="status" className="text-sm text-muted-foreground">Location filters are unavailable.</p>}
+    {financial && result?.failed ? <PanelError message="Sales data couldn’t be loaded." retry={retry} /> :
+      <div aria-busy={financial && pending}>
+        <WorkspaceMetrics label={financial ? "Trading metrics" : "Shift metrics"} metrics={[
+          ...(financial ? [{ label: "Paid sales", icon: "wallet" as const, value: paid, detail: compare && priorPaid !== undefined && selected ? `Prior period: ${format(priorPaid)}` : "Recorded payments" }] : [
+            { label: "Assigned location", icon: "pin" as const, value: locationLabel, detail: "Your assigned trading locations" },
+          ]),
+          { label: financial ? "Total orders" : "Orders in period", icon: "bag", value: count(totalOrders), detail: compare && data ? `Prior period: ${data.prior_total}` : "Orders created in this period" },
+          ...(financial ? [{ label: "Average order", icon: "chart" as const, value: average, detail: "Confirmed sales" }] : []),
+          { label: "Open orders", icon: "clock", value: count(data?.period_open), detail: "Awaiting completion" },
+        ]} />
+      </div>}
+    {charts && <AnalyticsCharts data={charts} currency={selected} hourly={period === "today"} metric={metric} compare={compare}
+      orderMix={selected ? <DashboardOrderMix dineIn={selected.dine_in_count} takeaway={selected.takeaway_count} /> : undefined} />}
+    {typeof asOf === "string" && <p className="text-xs text-muted-foreground">As of <time dateTime={asOf}>{dateTime.format(new Date(asOf))}</time>
+      {typeof result?.response?.key_value?.waiting_devices === "number" && ` · ${result.response.key_value.waiting_devices} devices with records waiting`}
+    </p>}
+  </section>
 }
 
 function RecentOrders({ revision, retry, account, owner }: {
@@ -311,16 +289,15 @@ function Shortcuts({ account, owner }: { account: User; owner: boolean }) {
       <h2 id="shortcuts-title" className={panelTitle}>{owner ? "Shortcuts" : "Shift tools"}</h2>
       <ul className="mt-3 divide-y border-y">
         {links.map(({ page, description }) => {
-          const Icon = workspaceIcon(page)
           return (
             <li key={page.id}>
               <Link to={page.path} className="flex min-h-14 items-center gap-3 rounded-control px-2 py-2.5 transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
-                <Icon aria-hidden className="size-5 shrink-0 text-primary" />
+                <BizlyIcon name={workspaceIcon(page)} className="size-5 shrink-0 text-primary" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-xs font-semibold sm:text-sm">{page.label}</span>
                   <span className="block text-xs leading-relaxed text-muted-foreground">{description}</span>
                 </span>
-                <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <BizlyIcon name="chev" aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               </Link>
             </li>
           )
@@ -342,6 +319,6 @@ function PanelSkeleton({ label }: { label: string }) {
 function PanelError({ message, retry }: { message: string; retry: () => void }) {
   return <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm">
     <p>{message}</p>
-    <Button variant="outline" onClick={retry}>Try again <ArrowRight aria-hidden /></Button>
+    <Button variant="outline" onClick={retry}>Try again <BizlyIcon name="arrow" aria-hidden /></Button>
   </div>
 }

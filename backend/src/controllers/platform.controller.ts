@@ -193,7 +193,13 @@ export function registerPlatformRoutes(server: FastifyInstance, prefix: string) 
       });
     }, 201));
     platform.get("/plans", api(async (db, request) => {
-      const { data: plans, pagination } = pageCollection(await listPlatformPlans(db), request.query);
+      const query = isObject(request.query) ? request.query : {};
+      const search = typeof query.q === "string" ? query.q.trim().slice(0, 150).toLowerCase() : "";
+      const status = query.status === "active" || query.status === "retired" ? query.status : undefined;
+      const results = (await listPlatformPlans(db)).filter(plan =>
+        (!status || plan.is_active === (status === "active")) &&
+        (!search || [plan.name, plan.code].some(value => value.toLowerCase().includes(search))));
+      const { data: plans, pagination } = pageCollection(results, query);
       return { plans, pagination };
     }));
     platform.post("/plans", api((db, request) => savePlatformPlan(db, request.platformActor, planInput(body(request))), 201));

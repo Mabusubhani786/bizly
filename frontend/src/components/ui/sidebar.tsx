@@ -23,12 +23,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
+import { BizlyIcon } from "@/components/bizly-icon"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = "16rem"
-const SIDEBAR_WIDTH_MOBILE = "18rem"
+const SIDEBAR_WIDTH_MOBILE = "min(270px, 100vw)"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
@@ -258,7 +258,6 @@ function SidebarTrigger({
 }: React.ComponentProps<typeof Button>) {
   const { isMobile, open, openMobile, toggleSidebar } = useSidebar()
   const expanded = isMobile ? openMobile : open
-  const Icon = expanded ? PanelLeftClose : PanelLeftOpen
 
   return (
     <Button
@@ -274,7 +273,7 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <Icon aria-hidden />
+      <BizlyIcon name="menu" />
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
   )

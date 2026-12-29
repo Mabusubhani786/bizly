@@ -1,5 +1,6 @@
 import { Link, createFileRoute, redirect } from "@tanstack/react-router"
-import { ArrowLeft, Printer } from "lucide-react"
+import { Printer } from "lucide-react"
+import { BizlyIcon } from "@/components/bizly-icon"
 import { ensureSession, getVendorReceipt } from "@/lib/api"
 import { signInPath } from "@/lib/session"
 import { Button } from "@/components/ui/button"
@@ -35,21 +36,22 @@ function Bill() {
   const bill = Route.useLoaderData()
   const formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: bill.currencyCode })
   const money = (amount: number) => formatter.format(amount / 10 ** bill.currencyExponent)
-  return <main className="mx-auto flex max-w-xl flex-col gap-4 p-4 sm:p-6 print:max-w-none print:p-0">
+  return <main className="hospitality-page min-h-svh p-4 sm:p-8 print:min-h-0 print:p-0">
+    <div className="mx-auto flex max-w-xl flex-col gap-4 print:max-w-none">
     <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
       <Link to="/workspace/$section" params={{ section: "orders" }} className={buttonVariants({ variant: "outline" })}>
-        <ArrowLeft data-icon="inline-start" aria-hidden /> Back to orders
+        <BizlyIcon name="arrow" className="rotate-180" data-icon="inline-start" /> Back to orders
       </Link>
       <Button onClick={() => window.print()}><Printer data-icon="inline-start" aria-hidden /> Print or save PDF</Button>
     </div>
-    <Card><CardContent className="space-y-4">
-      <div className="flex flex-col gap-2 border-b pb-4">
+    <Card className="bill-paper"><CardContent className="space-y-4 p-0">
+      <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Bill {bill.number}</h1>
         <p className="text-sm text-muted-foreground">{bill.location.name} · {new Date(bill.confirmedAt).toLocaleString()}</p>
         <div className="flex flex-wrap items-center gap-2 text-sm">Payment status <Badge variant="secondary">{recordLabel(bill.settlementStatus)}</Badge>
           {bill.paymentMethods.length > 0 && <span className="text-muted-foreground">{bill.paymentMethods.join(", ")}</span>}
         </div>
-      </div>
+      </header>
       <Table className="tabular-nums">
         <TableHeader><TableRow><TableHead>Item</TableHead><TableHead>Quantity</TableHead><TableHead className="text-right">Amount</TableHead></TableRow></TableHeader>
         <TableBody>{bill.items.map(item => <TableRow key={item.id}>
@@ -70,5 +72,6 @@ function Bill() {
       </dl>}
       <div className="flex justify-center border-t pt-4"><ShareQr value={window.location.origin + "/bill/" + encodeURIComponent(code)} label="Bill retrieval QR code" /></div>
     </CardContent></Card>
+    </div>
   </main>
 }

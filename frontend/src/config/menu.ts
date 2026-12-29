@@ -1,15 +1,12 @@
-import {
-  Bell, Building2, ChartColumn, CircleAlert, FileUp, Gauge, History, Home, Info, Layers, MapPin, Package,
-  Receipt, Settings, ShoppingBag, Smartphone, Users, Utensils, Wallet, Warehouse,
-} from "lucide-react"
+import type { BizlyGlyph } from "@/components/bizly-icon"
 import parentConfig from "./parent-pages.json"
 import vendorConfig from "./vendor-pages.json"
 
-const icons = {
-  bell: Bell, building: Building2, chart: ChartColumn, dashboard: Gauge, history: History,
-  home: Home, info: Info, layers: Layers, location: MapPin, products: Package, receipt: Receipt,
-  settings: Settings, orders: ShoppingBag, users: Users, menu: Utensils, warehouse: Warehouse,
-  cash: Wallet, device: Smartphone, upload: FileUp, exception: CircleAlert,
+const icons: Record<string, BizlyGlyph> = {
+  bell: "bell", building: "users", chart: "chart", dashboard: "grid", history: "clock",
+  home: "grid", info: "shield", layers: "layers", location: "pin", products: "box", receipt: "receipt",
+  settings: "settings", orders: "bag", users: "users", menu: "receipt", warehouse: "layers",
+  cash: "wallet", device: "shield", upload: "download", exception: "receipt",
 }
 
 export interface WorkspacePage {
@@ -64,4 +61,4 @@ export function workspacePage(pages: readonly WorkspacePage[], pathname: string)
   return pages.find(page => path === page.path || (page.nested && path.startsWith(page.path + "/")))
 }
 
-export const workspaceIcon = (item: Pick<WorkspacePage, "icon">) => icons[item.icon as keyof typeof icons] ?? Info
+export const workspaceIcon = (item: Pick<WorkspacePage, "icon">) => icons[item.icon] ?? "box"

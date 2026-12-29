@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
@@ -240,27 +240,37 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
   const label = panel === "register" ? "Register this browser" : panel === "open" ? "Open cash drawer"
     : panel === "move" ? "Record cash movement" : "Close cash drawer"
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
-    <Card><CardContent className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Current drawer</h2>
-        <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Unregistered"}</Badge>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-        {!!binding?.deadline && <span className="text-sm">{outbox.waiting} waiting · {outbox.held} need attention</span>}
-        {!!binding?.deadline && (outbox.waiting > 0 || upload.error) && <Button size="sm" variant="outline" disabled={syncing}
-          onClick={() => window.dispatchEvent(new Event("bizly-cash-saved"))}>Retry sync</Button>}
-        {!binding && <Button size="sm" variant="outline" onClick={() => { setProblem(""); setPanel("register") }}>Register this browser</Button>}
-        {binding && !ready && <Button size="sm" variant="outline" disabled={busy} onClick={prepare}>Prepare approved device</Button>}
-        {ready && <>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setProblem(""); setPanel("open") }}>Open drawer</Button>
-          <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("move") }}>Cash in or out</Button>
-          <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("close") }}>Close drawer</Button>
-        </>}
-      </div>
-      {upload.at && <p className="text-xs text-muted-foreground">Last upload <time dateTime={upload.at}>{new Date(upload.at).toLocaleString()}</time></p>}
-      {upload.error && <p className="text-sm text-destructive" role="status">{upload.error}</p>}
-      {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-    </CardContent></Card>
+    <div className="report-even-grid">
+      <Card className="workspace-analytics-card">
+        <CardHeader><CardTitle>Current drawer</CardTitle></CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {openDrawers.length ? <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">Open</Badge>{openDrawers.map(drawer => <span key={drawer.reference}>{drawer.name}</span>)}
+          </div> : <p className="text-sm text-muted-foreground">No open drawer at your assigned location.</p>}
+          {ready && <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => { setProblem(""); setPanel("open") }}>Open drawer</Button>
+            <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("move") }}>Cash in or out</Button>
+            <Button size="sm" variant="outline" disabled={busy || !openDrawers.length} onClick={() => { setProblem(""); setPanel("close") }}>Close drawer</Button>
+          </div>}
+        </CardContent>
+      </Card>
+      <Card className="workspace-analytics-card">
+        <CardHeader><CardTitle>Browser preparation</CardTitle></CardHeader>
+        <CardContent className="flex flex-col items-start gap-3">
+          <Badge variant="outline">{binding?.deadline ? mode : binding ? "Approval required" : "Not prepared"}</Badge>
+          <p className="text-sm text-muted-foreground">Prepare this browser, approve the device, and publish a workspace snapshot to trade offline.</p>
+          {!!binding?.deadline && <span className="text-sm">{outbox.waiting} waiting · {outbox.held} need attention</span>}
+          {!!binding?.deadline && (outbox.waiting > 0 || upload.error) && <Button size="sm" variant="outline" disabled={syncing}
+            onClick={() => window.dispatchEvent(new Event("bizly-cash-saved"))}>Retry sync</Button>}
+          {!binding && <Button size="sm" variant="outline" onClick={() => { setProblem(""); setPanel("register") }}>Register this browser</Button>}
+          {binding && !ready && <Button size="sm" variant="outline" disabled={busy} onClick={prepare}>Prepare approved device</Button>}
+          {ready && <Link to="/offline-device" className="text-sm text-primary underline">Open offline sales</Link>}
+          {upload.at && <p className="text-xs text-muted-foreground">Last upload <time dateTime={upload.at}>{new Date(upload.at).toLocaleString()}</time></p>}
+          {upload.error && <p className="text-sm text-destructive" role="status">{upload.error}</p>}
+          {!panel && problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
+        </CardContent>
+      </Card>
+    </div>
     {ready && binding && salesStore && <DeviceSales store={salesStore} device={binding.device} account={account} />}
     {ready && binding?.vendor && binding.deadline && <Card><CardContent className="space-y-3">
       <h2 className="text-lg font-semibold">Offline access</h2>

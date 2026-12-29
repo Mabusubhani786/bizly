@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentLocationLimit, currentOrganizationCode, getTradingDatabase, organizationDatabases } from "../../drizzle/index.ts";
 import { vendors } from "../../drizzle/parent/schema.ts";
@@ -7,6 +7,8 @@ import { auditEvents, business, orders, products } from "../../drizzle/schema.ts
 import {
   cashSessions, devices, importBatches, locations, reconciliationExceptions, reversals, stockBalances, syncReceipts,
 } from "../../drizzle/workflow-schema.ts";
+import { analyticsCharts } from "../db/analytics-charts.ts";
+import { reportPeriod } from "../db/report-period.ts";
 import { readVendorReceipt } from "../db/receipt-lookup.ts";
 import { cashReview } from "../db/sync-cash.ts";
 import { ReceiptIssue, recordConnectedStock } from "../db/sync-stock.ts";
@@ -15,13 +17,19 @@ import { buildPagination, formatSuccessResponse, pageCollection, parsePage } fro
 import RestController, { isObject, isUuid, recordIdentity, RequestError, respondToError } from "../helper/rest.controller.ts";
 import { staffHas, staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
 
-export const workspaceDevices = new RestController(devices, { resource: "devices", searchable: ["name"], order: ["name"] });
+export const workspaceDevices = new RestController(devices, { resource: "devices", searchable: ["name"], order: ["name"],
+  summary: { ready: sql<number>`count(*) filter (where ${devices.status} = 'active' and ${devices.ready_at} is not null)::integer`,
+    pending: sql<number>`count(*) filter (where ${devices.status} = 'pending')::integer` } });
 export const workspaceImports = new RestController(importBatches, { resource: "import_batches", searchable: ["filename"], order: ["-created_time"] });
 export const workspaceExceptions = new RestController(reconciliationExceptions, {
   resource: "reconciliation_exceptions", searchable: ["kind"], order: ["-created_time"],
+  summary: { held: sql<number>`count(*) filter (where ${reconciliationExceptions.resolved_at} is null)::integer`,
+    reviewed: sql<number>`count(*) filter (where ${reconciliationExceptions.resolved_at} is not null)::integer` },
 });
 export const workspaceCashSessions = new RestController(cashSessions, {
   resource: "cash_sessions", searchable: ["drawer", "reference"], order: ["-opened_at"],
+  summary: { open: sql<number>`count(*) filter (where ${cashSessions.closed_at} is null)::integer`,
+    closed: sql<number>`count(*) filter (where ${cashSessions.closed_at} is not null)::integer` },
   filter(request) {
     const account = tenantAccount(request);
     if (account?.role_code === "VENDOR_STAFF") {
@@ -35,6 +43,13 @@ const stockBalanceController = new RestController(stockBalances, {
   resource: "stock_balances",
   searchable: ["product_name", "variant_name", "sku", "location_name"],
   order: ["location_id", "product_id"],
+  summary: {
+    tracked: sql<number>`count(distinct ${stockBalances.product_id})::integer`,
+    on_hand: sql<number>`coalesce(sum(${stockBalances.quantity}), 0)::float8`,
+    low: sql<number>`count(*) filter (where ${stockBalances.quantity} > 0 and ${stockBalances.quantity} <=
+      (select ${products.low_stock_threshold} from ${products} where ${products.uuid} = ${stockBalances.product_id}))::integer`,
+    empty: sql<number>`count(*) filter (where ${stockBalances.quantity} <= 0)::integer`,
+  },
   readColumns() {
     const db = getTradingDatabase();
     const productMatch = eq(products.uuid, sql`"stock_balance"."product_id"`);
@@ -45,6 +60,8 @@ const stockBalanceController = new RestController(stockBalances, {
       sku: sql`(${db.select({ sku: products.sku }).from(products).where(productMatch)})`,
       stock_unit: sql`(${db.select({ unit: products.stock_unit }).from(products).where(productMatch)})`,
       units_per_sale: sql<number>`(${db.select({ quantity: products.units_per_sale }).from(products).where(productMatch)})`,
+      low_stock_threshold: sql<number>`(${db.select({ threshold: products.low_stock_threshold }).from(products).where(productMatch)})`,
+      product_categories: sql`(${db.select({ categories: products.categories }).from(products).where(productMatch)})`,
       location_name: sql`(${db.select({ name: locations.name }).from(locations).where(locationMatch)})`,
     };
   },
@@ -160,15 +177,23 @@ export async function workspaceLocations(request: FastifyRequest, reply: Fastify
     const ids = user?.role_code === "VENDOR_STAFF" ? user.locations.map(location => String(location.id)) : null;
     const page = parsePage(request.query);
     const db = getTradingDatabase();
-    const scope = ids ? or(
+    const query = isObject(request.query) && typeof request.query.q === "string" ? request.query.q.trim().slice(0, 150) : "";
+    const term = "%" + query.replace(/[\\%_]/g, "\\$&") + "%";
+    const scope = and(ids ? or(
       inArray(sql`${locations.uuid}::text`, ids), inArray(sql`${locations.id}::text`, ids),
-    ) : undefined;
+    ) : undefined, query ? or(ilike(locations.name, term), ilike(locations.code, term), ilike(locations.address, term)) : undefined);
     const rows = await db.select({
       id: locations.id, uuid: locations.uuid, name: locations.name, code: locations.code,
       is_active: locations.is_active, is_default: locations.is_default, address: locations.address,
     }).from(locations).where(scope).orderBy(asc(locations.name), asc(locations.id)).limit(page.limit).offset(page.skip);
+    const [summary] = isObject(request.query) && request.query.summary === "true" ? await db.select({
+      total: sql<number>`count(*)::integer`,
+      active: sql<number>`count(*) filter (where ${locations.is_active})::integer`,
+      default: sql<number>`count(*) filter (where ${locations.is_default})::integer`,
+    }).from(locations).where(scope) : [];
     return reply.send(formatSuccessResponse({ message: "Locations fetched.", data: rows,
-      pagination: buildPagination(page, await db.$count(locations, scope)) }));
+      pagination: buildPagination(page, summary?.total ?? await db.$count(locations, scope)),
+      ...(summary ? { keyValue: { summary } } : {}) }));
   } catch (error) {
     return respondToError(reply, "locations", error);
   }
@@ -253,7 +278,7 @@ export async function saveWorkspaceLocation(request: FastifyRequest, reply: Fast
 
 export async function workspaceAnalytics(request: FastifyRequest, reply: FastifyReply) {
   try {
-    const query = (request.query ?? {}) as { period?: string; location?: string; by_staff?: string };
+    const query = (request.query ?? {}) as { period?: string; location?: string; by_staff?: string; charts?: string };
     const actor = tenantAccount(request);
     if (query.by_staff === "true" && actor?.role_code !== "VENDOR_OWNER") {
       throw new RequestError("Only Owners can view sales by staff.", 403);
@@ -262,17 +287,8 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
       const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on })
         .from(business).where(eq(business.business_key, "business"));
       if (!profile) throw new RequestError("Business profile is unavailable.", 404);
-      const today = sql`(now() at time zone ${profile.zone})::date`;
-      const starts = {
-        today,
-        last_2_days: sql`${today} - 1`,
-        last_7_days: sql`${today} - 6`,
-        this_week: sql`${today} - ((extract(dow from ${today})::int - ${profile.weekStart} + 7) % 7)`,
-        this_month: sql`date_trunc('month', ${today}::timestamp)::date`,
-      };
       const period = query.period ?? "today";
-      if (!Object.hasOwn(starts, period)) throw new RequestError("Invalid analytics period.");
-      const start = starts[period as keyof typeof starts];
+      const { today, start } = reportPeriod(profile.zone, profile.weekStart, period);
       if (query.location !== undefined && typeof query.location !== "string") throw new RequestError("Invalid location.");
       const withinPeriod = (at: ReturnType<typeof sql>) =>
         and(sql`${at} >= ((${start})::timestamp at time zone ${profile.zone})`, sql`${at} <= now()`);
@@ -350,7 +366,8 @@ export async function workspaceAnalytics(request: FastifyRequest, reply: Fastify
         query.location ? sql`${syncReceipts.location_id}::text = ${query.location}` : undefined,
       ));
       return formatSuccessResponse({ message: "Analytics fetched.", ...pageCollection(rows, query),
-        keyValue: { as_of: new Date().toISOString(), ...visibility, staff_sales: staffSales } });
+        keyValue: { as_of: new Date().toISOString(), ...visibility, staff_sales: staffSales,
+          charts: query.charts === "true" ? await analyticsCharts(db, { start, today, scope, zone: profile.zone, hourly: period === "today" }) : undefined } });
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
     return reply.send(response);
   } catch (error) {

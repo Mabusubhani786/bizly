@@ -26,7 +26,7 @@ export function WorkspaceCombobox({ id, ariaLabel, className, name, options, pla
     itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
     isItemEqualToValue={(option, current) => option.value === current.value}>
     <ComboboxInput id={id} aria-label={ariaLabel} placeholder={placeholder} disabled={disabled} autoComplete="off"
-      className={cn("w-full", className)} />
+      className={cn("workspace-combobox w-full", className)} />
     <ComboboxContent>
       <ComboboxEmpty>No matching options.</ComboboxEmpty>
       <ComboboxList>{(option: SelectOption) =>

@@ -1,5 +1,5 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import { Link, Outlet, createRootRoute, useLocation } from "@tanstack/react-router"
-import { ArrowRight } from "lucide-react"
 import { AuthPage } from "@/components/auth/auth-page"
 import { buttonVariants } from "@/components/ui/buttonVariants"
 import { Toaster } from "@/components/ui/toast"
@@ -27,7 +27,7 @@ function PageNotFound() {
             : "Check the address and try again."}
         </p>
         {isSessionLive() && <Link to="/dashboard" className={buttonVariants({ className: "w-full" })}>
-          Open dashboard <ArrowRight data-icon="inline-end" aria-hidden />
+          Open dashboard <BizlyIcon name="arrow" data-icon="inline-end" aria-hidden />
         </Link>}
       </div>
     </AuthPage>

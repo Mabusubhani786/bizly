@@ -14,7 +14,7 @@ export type WorkspaceColumn<Row> = {
 }
 
 export function WorkspaceTable<Row>({
-  label, columns, rows, rowKey, refreshing = false, emptyMessage = "No records found.", error, onRetry,
+  label, columns, rows, rowKey, refreshing = false, emptyMessage = "No records found.", error, onRetry, toolbar,
 }: {
   label: string
   columns: readonly WorkspaceColumn<Row>[]
@@ -24,15 +24,18 @@ export function WorkspaceTable<Row>({
   emptyMessage?: string
   error?: string
   onRetry?: () => void
+  toolbar?: ReactNode
 }) {
-  if (error) return (
+  const toolbarContent = toolbar && <div className="records-toolbar">{toolbar}</div>
+  if (error) return <div className="flex flex-col gap-3">
+    {toolbarContent}
     <Alert variant="destructive">
       <AlertDescription className="flex flex-wrap items-center gap-x-2">
         {error}
         {onRetry && <Button type="button" variant="link" onClick={onRetry}>Retry</Button>}
       </AlertDescription>
     </Alert>
-  )
+  </div>
 
   const loading = !rows || refreshing
   const tableColumns = columns.map(column => ({
@@ -41,19 +44,20 @@ export function WorkspaceTable<Row>({
   }))
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border bg-card text-card-foreground">
+    <div className="hospitality-records min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground">
+      {toolbarContent}
       {loading && <span role="status" className="sr-only">Loading {label.toLowerCase()}…</span>}
       <div aria-busy={loading}>
         <Table aria-label={label} className="tabular-nums">
           <TableHeader className="bg-muted">
             <TableRow>{tableColumns.map(column => (
-              <TableHead key={column.key} scope="col" className={cn("h-8", column.spacing)}>{column.label}</TableHead>
+              <TableHead key={column.key} scope="col" className={cn("h-10", column.spacing)}>{column.label}</TableHead>
             ))}</TableRow>
           </TableHeader>
           <TableBody>
             {rows ? rows.map((row, index) => (
               <TableRow key={rowKey(row, index)}>{tableColumns.map(column => (
-                <TableCell key={column.key} className={cn("h-9 whitespace-normal wrap-anywhere", column.spacing)}>{column.cell(row)}</TableCell>
+                <TableCell key={column.key} className={cn("h-11 whitespace-normal wrap-anywhere", column.spacing)}>{column.cell(row)}</TableCell>
               ))}</TableRow>
             )) : Array.from({ length: 5 }, (_, index) => (
               <TableRow key={index} aria-hidden>{tableColumns.map(column => (

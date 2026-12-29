@@ -4,7 +4,7 @@ import { hashPassword } from "@/helper/password.helper.ts";
 import type { AuthedRequest } from "@/helper/auth.guard.ts";
 import { auditEvents, userAuthTokens, users } from "../../drizzle/schema.ts";
 import { devices, deviceUsers, locations } from "../../drizzle/workflow-schema.ts";
-import { and, eq, inArray, isNull, ne, notInArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { currentStaffLimit } from "../../drizzle/index.ts";
 import { tenantAccount } from "../router/tenant-access.ts";
 
@@ -26,6 +26,10 @@ export default new RestController(users, {
   writable: ["name", "user_name", "email", "password", "phone", "role_code", "status", "must_change_password",
     "discount_limit_bps", "discount_max_minor", "revenue_visible", "permissions", "locations"],
   present: publicUser,
+  summary: {
+    active: sql<number>`count(*) filter (where ${users.status} = 'active')::integer`,
+    invited: sql<number>`count(*) filter (where ${users.status} = 'invited')::integer`,
+  },
   filter(request) {
     const account = tenantAccount(request);
     return account?.role_code === "VENDOR_STAFF" ? eq(users.uuid, account.uuid) : undefined;

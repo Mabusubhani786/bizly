@@ -8,7 +8,7 @@ export async function availableMenuProducts(tx: TradingTransaction, items: typeo
   const references = items.map(item => item.product_id);
   const catalog = await tx.select({
     id: products.id, uuid: products.uuid, name: products.name, description: products.description,
-    variant_name: products.variant_name, price: products.price_minor, image: products.image_url,
+    variant_name: products.variant_name, price: products.price_minor, image: products.image_url, categories: products.categories,
   }).from(products).where(and(eq(products.is_deleted, false), eq(products.is_available, true),
     or(inArray(products.id, references.filter(isSequentialId)), inArray(products.uuid, references.filter(isUuid)))));
   return new Map(catalog.flatMap(product => [[String(product.id), product], [product.uuid, product]] as const));

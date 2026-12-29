@@ -1,6 +1,6 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import type { ReactNode } from "react"
 import { Link, createFileRoute, redirect, useNavigate, useRouter, useRouterState } from "@tanstack/react-router"
-import { MapPin } from "lucide-react"
 import { AuthPage } from "@/components/auth/auth-page"
 import { SignInForm } from "@/components/auth/sign-in-form"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -50,7 +50,7 @@ export const Route = createFileRoute("/$customer_code/sign-in")({
 function SignInLayout({ customerCode, children }: { customerCode: string; children: ReactNode }) {
   return <AuthPage>
     <Badge variant="secondary" className="mb-3 max-w-full">
-      <MapPin data-icon="inline-start" aria-hidden />
+      <BizlyIcon name="pin" data-icon="inline-start" aria-hidden />
       <span className="truncate">{customerCode}</span>
     </Badge>
     {children}

@@ -79,10 +79,10 @@ export const vendorRecords: Record<string, VendorRecords> = {
   },
   orders: {
     endpoint: "/orders", singular: "order", searchPlaceholder: "Order number or bill code",
-    columns: [{ key: "order_number", label: "Order" }, { key: "created_time", label: "Created", format: "date" },
+    columns: [{ key: "order_number", label: "Order" }, { key: "customer_name", label: "Customer" },
       { key: "location", label: "Location", format: "reference" }, { key: "order_type", label: "Order type", format: "order-type" },
-      { key: "items", label: "Lines", format: "count" }, { key: "totals", label: "Total", format: "order-total" },
-      status, { key: "payment_status", label: "Payment", format: "badge" }],
+      { key: "totals", label: "Total", format: "order-total" }, { key: "payment_status", label: "Payment", format: "badge" },
+      status, { key: "created_time", label: "Created", format: "date" }],
   },
   inventory: {
     endpoint: "/stock_balances", singular: "stock balance", searchPlaceholder: "Product, SKU, location",
@@ -96,7 +96,7 @@ export const vendorRecords: Record<string, VendorRecords> = {
       { key: "after", label: "Balance" }, { key: "reason", label: "Reason" }, { key: "created_time", label: "Recorded", format: "date" }],
   },
   locations: {
-    endpoint: "/locations", singular: "location", unpaginated: true,
+    endpoint: "/locations", singular: "location", searchPlaceholder: "Location name, code, or address",
     columns: [name, { key: "code", label: "Code" }, { key: "address", label: "Address" },
       { key: "is_default", label: "Default", format: "badge", className: "w-px" }, activeColumn],
     fields: [
@@ -151,7 +151,7 @@ export const vendorRecords: Record<string, VendorRecords> = {
 }
 
 export const analyticsPeriods = {
-  today: "Today", last_2_days: "Last 2 Days", last_7_days: "Last 7 Days", this_week: "This Week", this_month: "This Month",
+  today: "Today", last_7_days: "Last 7 days", last_30_days: "Last 30 days", last_2_days: "Last 2 Days", this_week: "This Week", this_month: "This Month",
 }
 
 export function recordLabel(value: string) {

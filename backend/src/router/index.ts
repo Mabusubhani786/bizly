@@ -217,6 +217,7 @@ const registerRoutes = async (server: FastifyInstance) => {
     api.delete(route("/menus/:id/publication"), saveMenuPublication);
     mountRest(api, "/pricing_rules", pricingRuleController);
     api.get(route("/orders/menus"), orderController.availableMenus);
+    api.get(route("/orders/activity"), orderController.activity);
     mountRest(api, "/orders", orderController);
 
     // Order lifecycle. NOT `mountRest` — a generic update cannot do

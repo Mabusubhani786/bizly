@@ -54,9 +54,14 @@ export async function listPlatformVendors(db: ParentDb, input: PageRequest & { s
   );
   const rows = await vendorDirectory(db).where(filter).orderBy(desc(vendors.created_time), asc(vendors.uuid))
     .limit(input.limit).offset(input.skip);
-  const [total] = await db.select({ records: count() }).from(vendorDirectory(db).where(filter).as("filtered_vendors"));
+  const filtered = vendorDirectory(db).where(filter).as("filtered_vendors");
+  const [total] = await db.select({ records: count(),
+    active: sql<number>`count(*) filter (where ${filtered.status} = 'active')::integer`,
+    provisioning: sql<number>`count(*) filter (where ${filtered.database_status} in ('pending', 'provisioning'))::integer`,
+  }).from(filtered);
   const records = total?.records ?? 0;
-  return { vendors: rows, more: input.skip + input.limit < records, pagination: buildPagination(input, records) };
+  return { vendors: rows, more: input.skip + input.limit < records, pagination: buildPagination(input, records),
+    summary: { active: total?.active ?? 0, provisioning: total?.provisioning ?? 0 } };
 }
 
 export async function platformVendorDetail(db: ParentDb, uuid: string) {
@@ -255,22 +260,32 @@ export async function recordPlatformPayment(db: ParentDb, actor: string, uuid: s
 }
 
 export async function getPlatformOverview(db: ParentDb) {
-  const [vendorStates, planCounts, jobStates, metrics] = await Promise.allSettled([
+  const [vendorStates, planCounts, jobStates, metrics, vendorTypes] = await Promise.allSettled([
     db.select({ status: vendors.status, count: count() }).from(vendors).groupBy(vendors.status),
     db.select({ name: plans.name, count: count(vendors.id) }).from(plans)
       .leftJoin(vendors, and(eq(vendors.plan_id, plans.id), ne(vendors.status, "purged"))).groupBy(plans.id),
     db.select({ kind: platformJobs.kind, status: platformJobs.status, count: count() })
       .from(platformJobs).groupBy(platformJobs.kind, platformJobs.status),
     db.select().from(platformHealth),
+    db.select({ type: sql<string | null>`nullif(${vendors.organization_details}->>'business_type', '')`, count: count() })
+      .from(vendors).where(ne(vendors.status, "purged")).groupBy(sql`1`),
   ]);
   const rows = metrics.status === "fulfilled" ? metrics.value : [];
   const updated = (key: string) => rows.find(row => row.key === key && Date.now() - row.measured_at.getTime() <= 180000);
   const trading = updated("trading")?.metrics;
-  const { orderCount, heldReceipts } = trading ?? {};
+  const { orderCount, heldReceipts, days } = trading ?? {};
+  const orderActivity = Array.isArray(days) ? days.flatMap(row => {
+    if (!row || typeof row !== "object" || !("day" in row) || !("count" in row)) return [];
+    const { day, count } = row;
+    return typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && typeof count === "number" &&
+      Number.isSafeInteger(count) && count >= 0 ? [{ day, count }] : [];
+  }).slice(-60) : [];
   return {
     vendors: vendorStates.status === "fulfilled" ? vendorStates.value : null,
     plans: planCounts.status === "fulfilled" ? planCounts.value : null,
     jobs: jobStates.status === "fulfilled" ? jobStates.value : null,
+    order_activity: orderActivity,
+    vendor_types: vendorTypes.status === "fulfilled" ? vendorTypes.value : [],
     worker_available: Boolean(updated("worker")),
     trading: typeof orderCount === "number" && Number.isSafeInteger(orderCount) && orderCount >= 0 &&
       typeof heldReceipts === "number" && Number.isSafeInteger(heldReceipts) && heldReceipts >= 0

@@ -1,7 +1,8 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import { toast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRight, Bell, Bookmark, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowUpRight, Pencil, Trash2 } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -13,13 +14,14 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { Toggle } from "@/components/ui/toggle"
+import { Switch } from "@/components/ui/switch"
 import { ShareQr } from "@/components/ui/share-qr"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { VendorOrderForm } from "@/components/pages/vendor-order-form"
+import { AnalyticsCharts, type AnalyticsChartData } from "@/components/pages/analytics-charts"
+import { DashboardChart } from "@/components/pages/dashboard-chart"
 import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
 import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
@@ -33,12 +35,16 @@ import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
 import { TruncatedText } from "@/components/truncated-text"
 import { vendorTabs, type WorkspacePage } from "@/config/menu"
-import { analyticsPeriods, editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
+import { editorValues, productLabel, recordLabel, vendorRecords, type RecordColumn, type RecordRow } from "@/config/vendor-records"
 import { ApiError, workspaceApi, type PageInfo } from "@/lib/api"
 import { downloadImportCsv } from "@/lib/catalog-import"
 import type { User } from "@/lib/types"
 import { useReceiptRealtime } from "@/hooks/use-receipt-realtime"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useOrderActivity } from "@/hooks/use-order-activity"
+import { ReportControls } from "@/components/pages/report-controls"
+import { referenceDescriptions, referenceMetrics } from "@/config/reference-record-metrics"
+import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 function errorText(error: unknown) {
   return error instanceof ApiError ? error.message : "The request could not be completed."
@@ -52,7 +58,7 @@ function activityLabel(active: boolean, availability: boolean) {
 }
 
 function ActivityBadge({ active, availability = false }: { active: boolean; availability?: boolean }) {
-  return <Badge variant={active ? "secondary" : "destructive"}>
+  return <Badge variant="status" data-status={active ? "active" : "inactive"}>
     {activityLabel(active, availability)}
   </Badge>
 }
@@ -109,14 +115,15 @@ function showValue(row: RecordRow, column: RecordColumn, currency?: RecordCurren
   return typeof raw === "string" || typeof raw === "number" ? String(raw) : "—"
 }
 
-function RecordDetails({ columns, row, identityKey, pricing, currency }: {
+function RecordDetails({ columns, row, identityKey, activityField, pricing, currency }: {
   columns: readonly RecordColumn[]
   row: RecordRow
   identityKey?: string
+  activityField?: "is_active" | "is_available"
   pricing: boolean
   currency?: RecordCurrency
 }) {
-  const fields = columns.filter(column => column.key !== identityKey &&
+  const fields = columns.filter(column => column.key !== identityKey && column.key !== activityField &&
     !(pricing && (column.key === "value" || column.key === "is_active")))
   if (pricing) {
     if (typeof row.is_auto_apply === "boolean") fields.push({ key: "is_auto_apply", label: "Apply automatically", format: "badge" })
@@ -135,7 +142,8 @@ function RecordDetails({ columns, row, identityKey, pricing, currency }: {
           {showValue(row, { key: "value", label: "Value", format: "pricing-value" }, currency)}
         </dd>
       </dl>
-      {typeof row.is_active === "boolean" ? <ActivityBadge active={row.is_active} /> : <Badge variant="outline">Unknown status</Badge>}
+      {!activityField && (typeof row.is_active === "boolean"
+        ? <ActivityBadge active={row.is_active} /> : <Badge variant="outline">Unknown status</Badge>)}
     </div>}
     <dl className="divide-y">
       {fields.map(column => <div key={column.key}
@@ -150,11 +158,11 @@ function RecordDetails({ columns, row, identityKey, pricing, currency }: {
 type RecordPanel = { mode: "create" } |
   { mode: "adjust"; row: RecordRow; reference: string } |
   { mode: "view" | "edit" | "delete" | "deactivate" | "payment" | "cancel" | "return" | "resolve"; row: RecordRow }
-type OrderLine = { id: string; name: string; qty: number; returned_qty: number }
+type OrderLine = { id: string; name: string; qty: number; returned_qty: number; unit_price_minor?: number }
 
 type WorkspaceFilters = {
   page: number; q: string; status: string; view: "balances" | "ledger"; period: string; location: string
-  from: string; through: string; actor: string; action: string
+  from: string; through: string; actor: string; action: string; newOrder: boolean
 }
 
 const auditFields = [
@@ -175,17 +183,22 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const owner = account.role_code === "VENDOR_OWNER"
   const orderPage = workspace.id === "orders"
   const productPage = workspace.id === "products"
-  const mobile = useIsMobile()
+  const [productView, setProductView] = useState<"list" | "gallery">("gallery")
+  const productGallery = productView === "gallery"
   const analytics = workspace.id === "analytics"
   const importing = workspace.id === "imports"
   const [locations, setLocations] = useState<{ uuid: string; id: number; name: string }[]>([])
   const [currency, setCurrency] = useState<RecordCurrency>()
+  const [reportMetric, setReportMetric] = useState("paid")
+  const [compare, setCompare] = useState(true)
+  const [ledgerSummary, setLedgerSummary] = useState<Record<string, number>>()
   const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pagination?: PageInfo; details?: RecordRow; error?: string }>()
-  const [panel, setPanel] = useState<RecordPanel | null>(null)
+  const [panel, setPanel] = useState<RecordPanel | null>(orderPage && currentFilters.newOrder ? { mode: "create" } : null)
+  const orderActivity = useOrderActivity(orderPage ? "today" : analytics ? period : "", analytics ? location : "", revision)
   const [busy, setBusy] = useState(false)
-  const [pendingActivity, setPendingActivity] = useState<ReadonlySet<string>>(new Set())
+  const [exportingOrders, setExportingOrders] = useState(false)
   const [problem, setProblem] = useState("")
   const [menuLink, setMenuLink] = useState<{ menu: string; token: string }>()
   const canEdit = owner && !!config.fields?.length
@@ -201,8 +214,11 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   if (audit) for (const { name } of auditFields) {
     if (currentFilters[name]) filters.set(name, currentFilters[name])
   }
+  const metricSpec = referenceMetrics[workspace.id]
+  if ((metricSpec && !showInventoryLedger) || workspace.id === "cash") filters.set("summary", "true")
   if (analytics) {
     filters.set("period", period)
+    filters.set("charts", "true")
     if (location) filters.set("location", location)
     if (owner) filters.set("by_staff", "true")
   }
@@ -211,6 +227,33 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const loaded = result?.key.startsWith(url + "#") ? result : undefined
   const refreshing = Boolean(loaded && loaded.key !== key)
   const report = analytics && loaded?.rows.length === 1 ? loaded.rows[0] : undefined
+  const recordSummary = inventory && showInventoryLedger ? ledgerSummary : loaded?.details?.summary as Record<string, number> | undefined
+  const charts = analytics ? loaded?.details?.charts as AnalyticsChartData | undefined : undefined
+  const inventoryRows = inventory && view === "balances" ? loaded?.rows ?? [] : []
+  const replenishment = new Map<string, number>()
+  for (const row of inventoryRows) {
+    if (Number(row.quantity) > Number(row.low_stock_threshold ?? 0)) continue
+    const categories = Array.isArray(row.product_categories) ? row.product_categories as { name: string }[] : []
+    for (const name of new Set(categories.length ? categories.map(category => category.name) : ["Uncategorized"])) {
+      replenishment.set(name, (replenishment.get(name) ?? 0) + 1)
+    }
+  }
+  const stockHealth = [
+    { label: "Out of stock", value: inventoryRows.filter(row => Number(row.quantity) <= 0).length },
+    { label: "Low stock", value: inventoryRows.filter(row => Number(row.quantity) > 0 && Number(row.quantity) <= Number(row.low_stock_threshold)).length },
+    { label: "In stock", value: inventoryRows.filter(row => Number(row.quantity) > Math.max(0, Number(row.low_stock_threshold ?? 0))).length },
+  ]
+
+  useEffect(() => {
+    if (!inventory || !showInventoryLedger) return
+    const abort = new AbortController()
+    void workspaceApi.list<RecordRow>("/stock_balances?summary=true&limit=1", abort.signal).then(response => {
+      if (!abort.signal.aborted) setLedgerSummary(response.key_value?.summary as Record<string, number> | undefined)
+    }, () => {
+      if (!abort.signal.aborted) setLedgerSummary({})
+    })
+    return () => abort.abort()
+  }, [inventory, showInventoryLedger, revision])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -256,13 +299,14 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   function show(next: RecordPanel | null) {
     setProblem("")
     setPanel(next)
+    if (!next && currentFilters.newOrder) setFilters({ newOrder: false })
   }
 
   function run(work: () => Promise<void>, message: string) {
     setBusy(true)
     setProblem("")
     void work().then(() => {
-      setPanel(null)
+      show(null)
       toast.add({ title: message, type: "success" })
       setRevision(current => current + 1)
     }, error => { toast.add({ title: errorText(error), type: "error" }) }).finally(() => setBusy(false))
@@ -292,12 +336,16 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
 
   async function updateActivity(record: RecordRow, field: "is_active" | "is_available", active: boolean) {
     const id = String(record.uuid)
-    setPendingActivity(current => new Set(current).add(id))
+    setBusy(true)
+    setProblem("")
     try {
-      await workspaceApi.update(config.endpoint, id, { [field]: active })
+      const saved = await workspaceApi.update<RecordRow>(config.endpoint, id, { [field]: active })
+      const updated = { ...record, ...saved }
+      setPanel(current => current && (current.mode === "view" || current.mode === "deactivate") && current.row.uuid === record.uuid
+        ? { mode: "view", row: updated } : current)
       setResult(current => current && {
         ...current,
-        rows: current.rows.map(row => row.uuid === record.uuid ? { ...row, [field]: active } : row),
+        rows: current.rows.map(row => row.uuid === record.uuid ? { ...row, ...saved } : row),
       })
       setRevision(current => current + 1)
       toast.add({
@@ -307,11 +355,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     } catch (error) {
       toast.add({ title: errorText(error), type: "error" })
     } finally {
-      setPendingActivity(current => {
-        const next = new Set(current)
-        next.delete(id)
-        return next
-      })
+      setBusy(false)
     }
   }
 
@@ -375,6 +419,8 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
               : "Enter the details, then save."
   const canToggleAvailability = productPage && (owner ||
     account.permissions?.some(grant => grant === "catalog.edit" || grant === "tenant.catalog.edit"))
+  const activityField = canToggleAvailability && typeof row?.is_available === "boolean" ? "is_available"
+    : canEdit && typeof row?.is_active === "boolean" && config.fields?.some(field => field.key === "is_active") ? "is_active" : undefined
   const canCancel = owner || account.permissions?.some(grant => ["order.cancel", "tenant.order.cancel"].includes(grant))
   const canEditOrder = owner || account.permissions?.some(grant => ["order.edit", "tenant.order.edit"].includes(grant))
   const canReturn = owner || account.permissions?.some(grant => ["order.return", "tenant.order.return"].includes(grant))
@@ -389,7 +435,6 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     className: cn(column.className, orderPage && !["order_number", "status", "totals"].includes(column.key) && "hidden sm:table-cell"),
     cell: record => column.key === "description" && typeof record.description === "string" && record.description.trim()
       ? <TruncatedText text={record.description} className="max-w-[min(32ch,55vw)]" />
-      : column.key === "is_active" || column.key === "is_available" ? recordActivity(record, column.key)
       : orderPage && column.key === "order_number" ? <>
       <Button variant="link" className="h-auto min-h-9 w-full max-sm:h-auto justify-start whitespace-normal px-0 text-left underline underline-offset-4 [overflow-wrap:anywhere] sm:hidden"
         aria-label={`View order ${record.order_number ?? "draft"}`} onClick={() => show({ mode: "view", row: record })}>
@@ -406,12 +451,11 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   })
 
   function recordActions(record: RecordRow, size: "xs" | "sm" = "xs") {
-    const updating = pendingActivity.has(String(record.uuid))
     return <div className="inline-flex items-center gap-1">
-      <SheetTrigger disabled={updating} render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
+      <SheetTrigger render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
         View<ArrowUpRight aria-hidden data-icon="inline-end" />
       </SheetTrigger>
-      {canDelete && <SheetTrigger disabled={busy || updating} render={<Button variant="outline" size={size}
+      {canDelete && <SheetTrigger disabled={busy} render={<Button variant="outline" size={size}
         className="text-destructive hover:text-destructive" aria-label={`Delete ${String(record.name ?? config.singular)}`} />}
         onClick={() => show({ mode: "delete", row: record })}>
         <Trash2 aria-hidden data-icon="inline-start" />Delete
@@ -419,33 +463,13 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     </div>
   }
 
-  function recordActivity(record: RecordRow, key: "is_active" | "is_available") {
-    const active = record[key]
-    if (typeof active !== "boolean") return "—"
-    const availability = key === "is_available"
-    const canToggle = availability ? canToggleAvailability : canEdit && config.fields?.some(field => field.key === key)
-    if (!canToggle) return <ActivityBadge active={active} availability={availability} />
-    return <Toggle size="sm" variant="outline" pressed={active} disabled={pendingActivity.has(String(record.uuid))}
-      className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-      aria-label={`${availability ? "Availability" : "Active status"} for ${String(record.name)}`}
-      onPressedChange={pressed => {
-        if (!pressed && workspace.id === "menus" && record.is_published === true) {
-          show({ mode: "deactivate", row: record })
-          return
-        }
-        void updateActivity(record, key, pressed)
-      }}>
-      <Bookmark aria-hidden data-icon="inline-start" className="size-3" fill={active ? "currentColor" : "none"} />
-      {activityLabel(active, availability)}
-    </Toggle>
-  }
-
   const tabs = vendorTabs(account, workspace)
-  const searchInTabs = Boolean(tabs.pages?.length) && !importing && workspace.id !== "cash"
-  const actionInSearch = !tabs.pages?.length && config.searchPlaceholder
+  const searchInTabs = Boolean(tabs.pages?.length) && !metricSpec && !importing && workspace.id !== "cash"
+  const actionInSearch = !orderPage && !metricSpec && !tabs.pages?.length && config.searchPlaceholder
+  const searchInTable = orderPage || Boolean(metricSpec && !inventory && !productPage)
   const pageAction = canEdit || orderPage ? (
     <SheetTrigger render={<Button type="button" />} onClick={() => show({ mode: "create" })}>
-      <Plus aria-hidden data-icon="inline-start" /> {orderPage ? "New order" : `Create ${config.singular}`}
+      <BizlyIcon name="plus" aria-hidden data-icon="inline-start" /> {orderPage ? "New order" : `Create ${config.singular}`}
     </SheetTrigger>
   ) : workspace.id === "notifications" ? (
     <Button type="button" variant="outline" disabled={busy} onClick={() => run(async () => {
@@ -453,9 +477,36 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     }, "Notifications marked as read.")}>{busy && <Spinner aria-hidden />}Mark all as read</Button>
   ) : null
 
-  const search = config.searchPlaceholder && <WorkspaceSearch key={config.endpoint} label={`Search ${workspace.label.toLowerCase()}`}
+  async function exportOrders() {
+    setExportingOrders(true)
+    try {
+      const filters = new URLSearchParams({ q: query })
+      if (status) filters.set("status", status)
+      const rows = await workspaceApi.all<RecordRow>("/orders?" + filters)
+      downloadImportCsv("orders.csv", ["Order", "Customer", "Location", "Type", "Total", "Payment", "Status", "Created"], rows.map(item => [
+        item.order_number ?? "Draft", item.customer_name ?? "Walk-in", (item.location as { name?: string } | null)?.name,
+        recordLabel(String(item.order_type)), showValue(item, { key: "totals", label: "Total", format: "order-total" }),
+        recordLabel(String(item.payment_status)), recordLabel(String(item.status)), item.created_time,
+      ]))
+    } catch (error) {
+      toast.add({ title: errorText(error), type: "error" })
+    } finally {
+      setExportingOrders(false)
+    }
+  }
+
+  const productViewControl = <ToggleGroup aria-label="Product catalog view" className="view-switch" variant="outline" value={[productGallery ? "gallery" : "list"]}
+        onValueChange={values => { if (values[0] === "list" || values[0] === "gallery") setProductView(values[0]) }}>
+        <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" /><span>List</span></ToggleGroupItem>
+        <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" /><span>Gallery</span></ToggleGroupItem>
+      </ToggleGroup>
+
+  const search = config.searchPlaceholder && <WorkspaceSearch key={config.endpoint} live={!audit} label={`Search ${workspace.label.toLowerCase()}`}
     query={query} placeholder={config.searchPlaceholder}
-    actions={actionInSearch ? pageAction : undefined} onSearch={(q, fields) => {
+    actions={orderPage && (owner || account.revenue_visible)
+      ? <Button type="button" variant="outline" disabled={exportingOrders} onClick={() => void exportOrders()}>
+        <BizlyIcon name="download" data-icon="inline-start" />Export
+      </Button> : productPage ? productViewControl : actionInSearch ? pageAction : undefined} onSearch={(q, fields) => {
       if (!audit) return setFilters({ q, page: 1 })
       setFilters({ q, page: 1, ...Object.fromEntries(auditFields.map(({ name }) => [name, String(fields.get(name) ?? "").trim()])) })
     }}>
@@ -465,32 +516,28 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         defaultValue={currentFilters[name]} maxLength={type === "text" ? 160 : undefined} {...props} />
     </Field>)}
     {orderPage && <Field className="min-w-0 sm:w-44">
-      <FieldLabel htmlFor="workspace-order-status">Status</FieldLabel>
+      <FieldLabel htmlFor="workspace-order-status" className="sr-only">Status</FieldLabel>
       <WorkspaceCombobox id="workspace-order-status" value={status}
         onValueChange={value => setFilters({ status: value, page: 1 })}
         options={[{ value: "", label: "All statuses" },
           ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
             .map(value => ({ value, label: recordLabel(value) }))]} />
     </Field>}
-    {inventory && <Field className="min-w-0">
-      <Select value={view} onValueChange={value => {
-        if (value === "balances" || value === "ledger") setFilters({ view: value, q: "", page: 1 })
-      }} items={{ balances: "Balances", ledger: "Order ledger" }}>
-        <SelectTrigger aria-label="Inventory view" className="w-full"><SelectValue /></SelectTrigger>
-        <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0">
-          <SelectGroup>
-            <SelectItem value="balances">Balances</SelectItem>
-            <SelectItem value="ledger">Order ledger</SelectItem>
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </Field>}
   </WorkspaceSearch>
 
   return <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => show(null)}>
-    <div className="flex flex-col gap-4">
+    <div className="workspace-stack flex flex-col">
       <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path}
+        description={referenceDescriptions[workspace.id]}
         actions={actionInSearch ? undefined : pageAction} toolbar={searchInTabs ? search : undefined} />
+      {orderPage && <WorkspaceMetrics label="Order activity" metrics={[
+        { label: "Today’s orders", icon: "bag", value: orderActivity?.failed ? "—" : orderActivity?.summary?.today, detail: "Orders created today" },
+        { label: "Awaiting completion", icon: "clock", value: orderActivity?.failed ? "—" : orderActivity?.summary?.open, detail: "Confirmed or draft" },
+        { label: "Completed today", icon: "check", value: orderActivity?.failed ? "—" : orderActivity?.summary?.completed_today, detail: "Ready for reporting" },
+        { label: "Cancelled today", icon: "receipt", value: orderActivity?.failed ? "—" : orderActivity?.summary?.cancelled_today, detail: "Cancelled orders" },
+      ]} />}
+      {metricSpec && <WorkspaceMetrics compact={!inventory} label={workspace.label + " summary"}
+        metrics={metricSpec.map(([key, label, icon, detail]) => ({ label, icon, detail, value: recordSummary?.[key] ?? (loaded?.error || recordSummary ? "—" : undefined) }))} />}
       {importing && owner && <>
         <p className="text-sm text-muted-foreground">Use a file for each step or bring a complete catalog JSON. Preview each step before saving rows to your workspace.</p>
         <CatalogImport key={account.uuid} locations={locations} onImported={() => setRevision(current => current + 1)} />
@@ -498,28 +545,57 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       </>}
       {workspace.id === "cash" && <>
         <CashDeviceWorkflow key={account.uuid} refresh={setRevision} account={account} />
+        {recordSummary && <section className="workspace-panel border bg-card" aria-label="Session statuses">
+          <h2 className="workspace-panel-title">Session statuses</h2>
+          <DashboardChart kind="donut" label="Accessible cash sessions" rows={[
+            { label: "Open", value: recordSummary.open }, { label: "Closed", value: recordSummary.closed },
+          ]} />
+        </section>}
         <h2 className="text-xl font-semibold tracking-tight">Session history</h2>
       </>}
-      {!searchInTabs && search}
-      {analytics && <div className="grid max-w-xl gap-2 sm:grid-cols-2">
-        <Field><FieldLabel htmlFor="analytics-period">Period</FieldLabel>
-          <WorkspaceCombobox id="analytics-period" value={period} onValueChange={value => setFilters({ period: value, page: 1 })}
-            options={Object.entries(analyticsPeriods).map(([value, label]) => ({ value, label }))} /></Field>
-        <Field><FieldLabel htmlFor="analytics-location">Location</FieldLabel>
-          <WorkspaceCombobox id="analytics-location" value={location} onValueChange={value => setFilters({ location: value, page: 1 })}
-            options={[{ value: "", label: owner ? "All locations" : "Assigned locations" }, ...locations.map(item => ({ value: item.uuid, label: item.name }))]} /></Field>
-      </div>}
+      {!searchInTabs && !searchInTable && !inventory && search}
+      {analytics && <ReportControls prefix="analytics" heading={<h2>Performance report</h2>} period={period} onPeriod={value => setFilters({ period: value, page: 1 })}
+          location={location} onLocation={value => setFilters({ location: value, page: 1 })}
+          locations={[{ value: "", label: owner ? "All locations" : "Assigned locations" },
+            ...locations.map(item => ({ value: item.uuid, label: item.name }))]}
+          metric={reportMetric} onMetric={setReportMetric} compare={compare} onCompare={setCompare}
+          exportRows={charts?.timeline} />}
       {analytics && typeof loaded?.details?.as_of === "string" && <p className="text-sm text-muted-foreground">
         As of {new Date(loaded.details.as_of).toLocaleString()} · {Number(loaded.details.waiting_devices ?? 0)} devices with records awaiting application
       </p>}
-      {report && <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {config.columns.filter(column => ["paid_minor", "order_count", "gross_minor", "refund_minor"].includes(column.key)).map(column => (
-          <div className="min-w-0 rounded-xl border bg-card p-4" key={column.key}>
-            <dt className="text-sm text-muted-foreground">{column.label}</dt>
-            <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">{showValue(report, column, currency)}</dd>
-          </div>
-        ))}
-      </dl>}
+      {analytics && <WorkspaceMetrics label="Trading metrics" metrics={[
+        { label: "Paid sales", icon: "wallet", value: report ? String(showValue(report, { key: "paid_minor", label: "Paid sales", format: "money" }, currency)) : loaded ? "—" : undefined, detail: "Recorded payments" },
+        { label: "Total orders", icon: "bag", value: orderActivity?.summary?.period_total ?? (orderActivity?.failed ? "—" : undefined), detail: "Orders created in this period" },
+        { label: "Average order", icon: "chart", value: report ? String(showValue({ ...report,
+          average: (Number(report.dine_in_minor) + Number(report.takeaway_minor)) / Math.max(1, Number(report.order_count)),
+        }, { key: "average", label: "Average order", format: "money" }, currency)) : loaded ? "—" : undefined, detail: "Confirmed sales" },
+        { label: "Open orders", icon: "clock", value: orderActivity?.summary?.period_open ?? (orderActivity?.failed ? "—" : undefined), detail: "Awaiting completion" },
+      ]} />}
+      {charts && <AnalyticsCharts data={charts} hourly={period === "today"} detail metric={reportMetric} compare={compare}
+        orderMix={report ? <DashboardOrderMix dineIn={Number(report.dine_in_count)} takeaway={Number(report.takeaway_count)} /> : undefined}
+        currency={report ? { currency_code: String(report.currency_code), currency_exponent: Number(report.currency_exponent) } : undefined} />}
+      {!!inventoryRows.length && <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <section className="rounded-xl border bg-card p-4" aria-label="Stock health">
+          <h2 className="text-lg font-semibold">Stock health</h2>
+          <p className="text-sm text-muted-foreground">Stock balances on this results page.</p>
+          <DashboardChart kind="donut" label="Stock health" rows={stockHealth} />
+        </section>
+        <section className="rounded-xl border bg-card p-4">
+          <h2 className="text-lg font-semibold">Replenishment by category</h2>
+          <p className="text-sm text-muted-foreground">Balances at or below their stock threshold on this page.</p>
+          <DashboardChart label="Replenishment by category" rows={Array.from(replenishment, ([label, value]) => ({ label, value }))
+            .sort((left, right) => right.value - left.value).slice(0, 8)} />
+        </section>
+      </div>}
+      {inventory && <>
+        <ToggleGroup aria-label="Inventory view" value={[view]} variant="outline" className="self-start" onValueChange={values => {
+          if (values[0] === "balances" || values[0] === "ledger") setFilters({ view: values[0], q: "", page: 1 })
+        }}>
+          <ToggleGroupItem value="balances">Stock balances</ToggleGroupItem>
+          <ToggleGroupItem value="ledger">Connected order ledger</ToggleGroupItem>
+        </ToggleGroup>
+        {search}
+      </>}
       {workspace.id === "notifications" && !loaded ? (
         <div className="divide-y rounded-lg border bg-card" role="status" aria-label="Loading notifications">
           {[0, 1, 2].map(row => <div className="p-4" key={row}><Skeleton className="h-4 w-2/3" /></div>)}
@@ -528,7 +604,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         loaded.rows.length ? <Accordion className="gap-2" aria-label="Notifications" aria-busy={refreshing}>
           {loaded.rows.map(record => <AccordionItem key={String(record.uuid)} value={String(record.uuid)} className="rounded-lg border bg-card">
             <AccordionTrigger className="items-center gap-3 px-4 py-3 hover:bg-muted/30 hover:no-underline">
-              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-secondary text-primary"><Bell className="size-4" aria-hidden /></span>
+              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-secondary text-primary"><BizlyIcon name="bell" className="size-4" aria-hidden /></span>
               <span className="min-w-0 flex-1 truncate group-aria-expanded/accordion-trigger:wrap-anywhere group-aria-expanded/accordion-trigger:whitespace-pre-wrap">{String(record.text ?? "")}</span>
               {!record.read_at && <Badge variant="secondary">Unread</Badge>}
             </AccordionTrigger>
@@ -543,50 +619,52 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         </Accordion> : <Empty className="border bg-card"><EmptyHeader><EmptyDescription>
           {query ? "No notifications match your search." : "No notifications on this page."}
         </EmptyDescription></EmptyHeader></Empty>
-      ) : productPage && mobile && !loaded ? (
+      ) : productPage && productGallery && !loaded ? (
         <div className="flex flex-col gap-2" role="status" aria-label="Loading products">
           {[0, 1, 2].map(row => <div key={row} aria-hidden="true" className="space-y-2 rounded-lg border bg-card p-3">
             <Skeleton className="h-4 w-2/5" />
             <Skeleton className="h-3 w-1/4" />
           </div>)}
         </div>
-      ) : productPage && mobile && !!loaded?.rows.length && !loaded.error ? (
-        <ul aria-label="Products" aria-busy={refreshing} className="flex flex-col gap-2">
-          {loaded.rows.map(record => <li key={String(record.uuid)} className="grid gap-2 rounded-lg border bg-card p-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
+      ) : productPage && productGallery && !!loaded?.rows.length && !loaded.error ? (
+        <ul aria-label="Products" aria-busy={refreshing} className="workspace-record-gallery grid">
+          {loaded.rows.map(record => <li key={String(record.uuid)} className="workspace-product-card grid overflow-hidden border bg-card">
+            {typeof record.image_url === "string" && record.image_url && <img src={record.image_url} alt="" loading="lazy"
+              referrerPolicy="no-referrer" className="workspace-product-image w-full object-cover" />}
+            {!(typeof record.image_url === "string" && record.image_url) && <div className="workspace-product-image grid place-items-center bg-muted text-muted-foreground"><BizlyIcon name="box" /></div>}
+            <div className="workspace-product-copy">
               <div className="min-w-0">
-                <p className="font-semibold wrap-anywhere">{productLabel({ name: String(record.name), variant_name: typeof record.variant_name === "string" ? record.variant_name : null })}</p>
+                {typeof record.sku === "string" && record.sku && <small>{record.sku}</small>}
+                <p className="font-bold wrap-anywhere">{productLabel({ name: String(record.name), variant_name: typeof record.variant_name === "string" ? record.variant_name : null })}</p>
                 <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground tabular-nums">
                   <span>{showValue(record, { key: "price_minor", label: "Price", format: "money" }, currency)}</span>
                   <span>On hand {showValue(record, { key: "stock_on_hand", label: "On hand", format: "stock" })}</span>
                 </div>
               </div>
-              {recordActivity(record, "is_available")}
+              {typeof record.is_available === "boolean" && <ActivityBadge active={record.is_available} availability />}
             </div>
-            <div className="justify-self-end">{recordActions(record, "sm")}</div>
+            <div className="workspace-product-actions">{recordActions(record, "sm")}</div>
           </li>)}
         </ul>
       ) : (
-        <div className={cn(report && "grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]")}>
-          <div className="min-w-0">
-          {analytics && <h2 className="mb-3 text-lg font-semibold">Sales breakdown</h2>}
+        <div className="min-w-0">
+          {analytics && <h2 className="mb-3 text-lg font-semibold">Financial breakdown</h2>}
           <WorkspaceTable label={workspace.label} columns={columns} rows={loaded?.rows} refreshing={refreshing}
+            toolbar={searchInTable ? search : undefined}
             rowKey={(record, index) => String(record.uuid ?? record.currency_code ?? index)}
             error={loaded?.error} onRetry={() => setRevision(current => current + 1)}
             emptyMessage={page > 1 ? "No records on this page." : query || status ? "No records match your search or filters." : "No records found."} />
-          </div>
-          {report && <section className="rounded-xl border bg-card p-4" aria-label="Order mix">
-            <h2 className="text-lg font-semibold">Order mix</h2>
-            {Number(report.dine_in_count) > 0 || Number(report.takeaway_count) > 0
-              ? <DashboardOrderMix dineIn={Number(report.dine_in_count) || 0} takeaway={Number(report.takeaway_count) || 0} />
-              : <p className="mt-2 text-sm text-muted-foreground">No dine-in or takeaway orders in this period.</p>}
-          </section>}
         </div>
       )}
       <WorkspacePagination pagination={loaded?.pagination} onPageChange={page => setFilters({ page })} />
       {analytics && owner && Array.isArray(loaded?.details?.staff_sales) && (
         <section aria-labelledby="staff-sales-heading">
           <h2 id="staff-sales-heading" className="mb-3 text-lg font-semibold">Sales by staff</h2>
+          {report && <DashboardChart label="Sales by staff" rows={(loaded.details.staff_sales as RecordRow[])
+            .filter(row => row.currency_code === report.currency_code && row.currency_exponent === report.currency_exponent)
+            .map(row => ({ label: String(row.staff_name ?? "Unknown"), value: Number(row.sales_minor) }))
+            .sort((first, second) => second.value - first.value).slice(0, 8)}
+            format={value => String(showValue({ ...report, value }, { key: "value", label: "Order value", format: "money" }, currency))} />}
           <WorkspaceTable label="Sales by staff" rows={loaded.details.staff_sales as RecordRow[]}
             refreshing={refreshing}
             rowKey={row => `${row.creator_id}:${row.currency_code}:${row.currency_exponent}`}
@@ -601,8 +679,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       )}
     </div>
     {panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
+      className={orderPage && (panel.mode === "create" || panel.mode === "edit") ? "workspace-checkout-sheet" : undefined}
       closeLabel={panel.mode === "view" ? "Close" : undefined}
-      actions={panel.mode === "view" ? editLabel && <Button key="edit" disabled={busy} type="button"
+      onCancel={panel.mode === "deactivate" ? () => show({ mode: "view", row: panel.row }) : undefined}
+      actions={orderPage && (panel.mode === "create" || panel.mode === "edit") ? undefined : panel.mode === "view" ? editLabel && <Button key="edit" disabled={busy} type="button"
         onClick={() => show({ mode: "edit", row: panel.row })}>
         <Pencil aria-hidden data-icon="inline-start" />{editLabel}
       </Button> : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
@@ -615,6 +695,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
         {orderPage && (panel.mode === "create" || panel.mode === "edit") ? <VendorOrderForm
           key={String(row?.uuid ?? "new")} formId="vendor-record-form" draft={panel.mode === "edit" ? panel.row : undefined}
+          busy={busy}
           onSave={work => run(work, row?.status === "confirmed" ? "Order updated." : "Order draft saved.")} />
           : panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
             <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
@@ -646,7 +727,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
             </form>
             : panel.mode === "deactivate" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
-              runRowAction(panel.row, "", "PATCH", "Menu deactivated.", { is_active: false })
+              void updateActivity(panel.row, "is_active", false)
             }} />
             : panel.mode === "delete" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
@@ -697,7 +778,26 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                 <p className="text-sm text-muted-foreground">Record a payment already made to your business.</p>
               </form>
                 : <div className="flex flex-col gap-4">
-                  <RecordDetails columns={config.columns} row={panel.row} identityKey={identityColumn?.key}
+                  {orderPage && <div className="order-detail-summary">
+                    <strong>{showValue(panel.row, { key: "totals", label: "Total", format: "order-total" }, currency)}</strong>
+                    <Badge variant="status" data-status={String(panel.row.status)}>{recordLabel(String(panel.row.status))}</Badge>
+                  </div>}
+                  {activityField && <Field orientation="horizontal" data-disabled={busy || undefined}
+                    className="justify-between rounded-lg border px-3 py-2">
+                    <FieldLabel htmlFor="workspace-record-status">{activityField === "is_available" ? "Availability" : "Status"}</FieldLabel>
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden="true">{activityLabel(panel.row[activityField] === true, activityField === "is_available")}</span>
+                      <Switch id="workspace-record-status" disabled={busy} checked={panel.row[activityField] === true}
+                        onCheckedChange={active => {
+                          if (!active && workspace.id === "menus" && panel.row.is_published === true) {
+                            show({ mode: "deactivate", row: panel.row })
+                          } else void updateActivity(panel.row, activityField, active)
+                        }} />
+                    </span>
+                  </Field>}
+                  <RecordDetails columns={orderPage ? config.columns.filter(column => !["totals", "status"].includes(column.key)) : config.columns}
+                    row={panel.row} identityKey={orderPage ? undefined : identityColumn?.key}
+                    activityField={activityField}
                     pricing={workspace.id === "pricing"} currency={currency} />
                   {cashReviewId && (cashReview?.id !== cashReviewId
                     ? <Skeleton className="h-10" />
@@ -711,11 +811,29 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                           .map(column => <div key={column.key}><dt className="text-muted-foreground">{column.label}</dt>
                             <dd>{showValue(cashReview.result ?? {}, column as RecordColumn, currency)}</dd></div>)}
                       </dl>)}
+                  {cashReviewId && cashReview?.id === cashReviewId && Array.isArray(cashReview.result?.movements) && (
+                    <section className="rounded-xl border bg-card p-4">
+                      <h3 className="font-semibold">Cash movements</h3>
+                      <DashboardChart label="Cash movements by type"
+                        rows={(cashReview.result.movements as { kind: string; delta: number }[])
+                          .map(({ kind, delta }) => ({ label: recordLabel(kind), value: delta }))}
+                        format={value => String(showValue({ value }, { key: "value", label: "Amount", format: "money" }, currency))} />
+                    </section>
+                  )}
                   {orderItems.length > 0 && <div className="overflow-hidden rounded-lg border bg-card">
                     <h3 className="border-b px-4 py-3 font-semibold">Order items</h3>
                     <Table><TableBody>{orderItems.map(item =>
-                      <TableRow key={item.id}><TableCell className="whitespace-normal">{item.name}</TableCell><TableCell className="text-right tabular-nums">× {item.qty}</TableCell></TableRow>)}</TableBody></Table>
+                      <TableRow key={item.id}><TableCell className="whitespace-normal">{item.name} × {item.qty}</TableCell>
+                        <TableCell className="text-right tabular-nums">{item.unit_price_minor === undefined ? "—" : showValue({
+                          ...panel.row, line_total: item.unit_price_minor * item.qty,
+                        }, { key: "line_total", label: "Item amount", format: "money" }, currency)}</TableCell></TableRow>)}</TableBody></Table>
                   </div>}
+                  {orderPage && panel.row.totals !== null && typeof panel.row.totals === "object" && <dl className="checkout-totals grid gap-2">
+                    {Object.entries({ subtotal_minor: "Subtotal", discount_minor: "Discount", tax_minor: "Tax", charge_minor: "Charges", grand_minor: "Total" }).map(([key, label]) =>
+                      <div key={key} className="flex justify-between gap-3"><dt>{label}</dt><dd className="font-semibold">
+                        {showValue({ ...panel.row, ...panel.row.totals as RecordRow }, { key, label, format: "money" }, currency)}
+                      </dd></div>)}
+                  </dl>}
                   <div className="flex flex-wrap gap-2">
                     {workspace.id === "devices" && owner && panel.row.status === "pending" &&
                       typeof panel.row.created_by === "string" && typeof panel.row.location_id === "string" &&
@@ -749,10 +867,6 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                         setMenuLink(undefined)
                         runRowAction(panel.row, "/publication", "DELETE", "Menu link revoked.")
                       }}>Unpublish menu</Button>}
-                    {canToggleAvailability && !owner && <Button variant="outline" disabled={busy} onClick={() =>
-                      runRowAction(panel.row, "", "PATCH", "Availability updated.", { is_available: !panel.row.is_available })}>
-                      {panel.row.is_available ? "Mark unavailable" : "Mark available"}
-                    </Button>}
                     {config.endpoint === "/stock_balances" && (owner || account.permissions?.some(grant =>
                       ["inventory.adjust", "tenant.inventory.adjust"].includes(grant))) &&
                       <Button variant="outline" onClick={() => show({ mode: "adjust", row: panel.row, reference: crypto.randomUUID() })}>Adjust stock</Button>}
@@ -776,7 +890,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                       !["negative_stock", "vendor_unavailable", "plan_expired"].includes(String(panel.row.kind)) &&
                       <Button variant="outline" onClick={() => show({ mode: "resolve", row: panel.row })}>Resolve exception</Button>}
                   </div>
-                  {workspace.id === "menus" && menuLink && menuLink.menu === panel.row.uuid &&
+                  {workspace.id === "menus" && panel.row.is_published === true && menuLink && menuLink.menu === panel.row.uuid &&
                     <div className="space-y-2">
                       <Link to="/public-menu/$token" params={{ token: menuLink.token }} className="underline">Open public menu</Link>
                       <ShareQr value={window.location.origin + "/public-menu/" + encodeURIComponent(menuLink.token)} label="Public menu QR code" />

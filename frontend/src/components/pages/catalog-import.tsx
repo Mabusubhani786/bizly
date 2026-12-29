@@ -1,6 +1,7 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import { toast } from "@/components/ui/toast"
 import { useRef, useState } from "react"
-import { ArrowRight, Download, FileSpreadsheet, FileUp, X } from "lucide-react"
+import { FileSpreadsheet } from "lucide-react"
 import { cn } from "cn"
 import {
   Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription,
@@ -49,6 +50,8 @@ export function CatalogImport({ locations, onImported }: {
   const invalid = preview?.rows.filter(row => row.error).length ?? 0
   const canImport = preview && preview.total > invalid && !result
   const fileLocked = Boolean(busy || result)
+  const importedTypes = Object.values(outcomes).filter(item => item?.kind === "imported").length
+  const stage = result || complete ? 2 : review || busy === "preview" ? 1 : 0
 
   function goTo(index: number) {
     setStepIndex(index)
@@ -108,17 +111,31 @@ export function CatalogImport({ locations, onImported }: {
   const shownRows = result?.rows.filter(row => row.error) ?? preview?.rows ?? []
   const rows = [...shownRows].sort((a, b) => Number(Boolean(b.error)) - Number(Boolean(a.error)))
 
-  return <section aria-labelledby="import-step-title" className="flex flex-col gap-6">
-    <Stepper aria-label="Import steps" currentStep={stepIndex} onStepClick={busy ? undefined : goTo}
-      steps={importSteps.map((item, index) => ({ id: item.entity, label: item.label, skipped: outcomes[index]?.kind === "skipped" }))} />
-
-    <Card>
-      <CardHeader>
-        <CardTitle><h2 ref={heading} tabIndex={-1} id="import-step-title" className="text-xl font-semibold tracking-tight">
-          {step?.label ?? "Import summary"}
-        </h2></CardTitle>
-        <CardDescription>{step?.hint ?? "Review the results below. Row reports are available in Import history."}</CardDescription>
+  return <section aria-labelledby="import-step-title" className="catalog-import workspace-stack flex flex-col">
+    <Card className="import-sequence">
+      <CardHeader><CardTitle>Catalog import sequence</CardTitle>
+        <CardDescription>{importedTypes} of {importSteps.length} types imported</CardDescription>
       </CardHeader>
+      <CardContent>
+        <progress value={importedTypes} max={importSteps.length} aria-label="Imported catalog types" />
+        <Stepper aria-label="Import steps" className="import-stepper" currentStep={stepIndex} onStepClick={busy ? undefined : goTo}
+          steps={importSteps.map((item, index) => ({ id: item.entity, label: item.label, skipped: outcomes[index]?.kind === "skipped" }))} />
+      </CardContent>
+    </Card>
+
+    <Card className="import-workbench">
+      <CardHeader className="import-workbench-head">
+        {step && <CardDescription>Step {stepIndex + 1} of {importSteps.length}</CardDescription>}
+        <CardTitle><h2 ref={heading} tabIndex={-1} id="import-step-title" className="text-xl font-semibold tracking-tight">
+          {step ? step.label + " import" : "Import summary"}
+        </h2></CardTitle>
+        {complete && <CardDescription>Review the results below. Row reports are available in Import history.</CardDescription>}
+      </CardHeader>
+      {step && <div className="import-batch">
+        <div className="flex items-center justify-between gap-2"><h3>Batch workflow</h3><small>Stage {stage + 1} of 3</small></div>
+        <Stepper aria-label="Batch workflow" className="import-stepper import-batch-stepper" currentStep={stage}
+          steps={[{ id: "upload", label: "Upload file" }, { id: "review", label: "Validate & review" }, { id: "complete", label: "Complete" }]} />
+      </div>}
       {complete ? <>
         <CardContent>
           <ul className="flex flex-col gap-3" aria-label="Results by step">
@@ -136,7 +153,8 @@ export function CatalogImport({ locations, onImported }: {
         </CardFooter>
       </> : step && <>
         <CardContent className="flex flex-col gap-4" aria-busy={Boolean(busy)}>
-          <FieldGroup className="gap-4">
+          <div className="import-preparation">
+          <FieldGroup className="import-upload">
             <Field data-disabled={fileLocked || undefined}>
               <FieldLabel htmlFor="catalog-import-picker">Import file</FieldLabel>
               <input ref={input} hidden type="file" aria-label="Import file" accept={importFileExtensions} disabled={fileLocked}
@@ -149,7 +167,7 @@ export function CatalogImport({ locations, onImported }: {
                 }} />
               <Attachment className="min-h-24 w-full flex-nowrap border-dashed bg-background p-4" state={busy === "commit" ? "uploading" : busy === "preview" ? "processing"
                 : currentFile ? "done" : "idle"}>
-                <AttachmentMedia>{busy ? <Spinner aria-hidden /> : currentFile ? <FileSpreadsheet aria-hidden /> : <FileUp aria-hidden />}</AttachmentMedia>
+                <AttachmentMedia>{busy ? <Spinner aria-hidden /> : currentFile ? <FileSpreadsheet aria-hidden /> : <BizlyIcon name="download" aria-hidden />}</AttachmentMedia>
                 <AttachmentContent>
                   <AttachmentTitle title={currentFile?.name}>{currentFile?.name ?? "Choose file"}</AttachmentTitle>
                   <AttachmentDescription>{busy === "preview" ? "Checking file…" : busy === "commit" ? "Importing rows…"
@@ -160,7 +178,7 @@ export function CatalogImport({ locations, onImported }: {
                   aria-describedby="catalog-import-formats"
                   disabled={fileLocked} className="cursor-pointer disabled:cursor-default" onClick={() => input.current?.click()} />
                 {currentFile && !fileLocked && <AttachmentActions>
-                  <AttachmentAction type="button" size="icon-sm" aria-label="Remove import file" onClick={changeFile}><X aria-hidden /></AttachmentAction>
+                  <AttachmentAction type="button" size="icon-sm" aria-label="Remove import file" onClick={changeFile}><BizlyIcon name="close" aria-hidden /></AttachmentAction>
                 </AttachmentActions>}
               </Attachment>
               <FieldDescription id="catalog-import-formats">CSV, XLS, XLSX, or JSON. Up to 512 KB. For Excel, use the first worksheet.</FieldDescription>
@@ -173,6 +191,19 @@ export function CatalogImport({ locations, onImported }: {
               <FieldDescription>{step.entity === "inventory" ? "Counts replace the on-hand quantity. Opening counts in a catalog JSON only apply where stock history is empty." : "Applies when your file includes opening stock."}</FieldDescription>
             </Field>}
           </FieldGroup>
+          <section className="import-guidance" aria-label="Prepare your file">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold">Prepare your file</h3>
+              <Button type="button" variant="outline" onClick={() => downloadImportCsv(`${step.entity}-template.csv`, step.columns, [step.example])}>
+                <BizlyIcon name="download" data-icon="inline-start" /> Download template
+              </Button>
+            </div>
+            <p>{step.hint}</p>
+            <ul aria-label="Sample columns" className="flex flex-wrap gap-1">
+              {step.columns.map(column => <li key={column}>{column}</li>)}
+            </ul>
+          </section>
+          </div>
           {!result && preview && <p role="status" className="text-sm">{preview.absent ? "This JSON file has no data for this step. Choose another file or skip it."
               : preview.total ? `${preview.total} rows found${invalid ? `, ${invalid} need attention` : ""}. Review the file before importing.`
               : "No rows found. Add rows to the file and preview it again."}</p>}
@@ -188,16 +219,13 @@ export function CatalogImport({ locations, onImported }: {
           </div>}
           {canImport && vendor && <p className="break-words text-sm text-muted-foreground">Import destination <strong>{vendor}</strong></p>}
         </CardContent>
-        <CardFooter className="flex flex-wrap items-center justify-between gap-3">
-          <Button type="button" variant="outline" onClick={() => downloadImportCsv(`${step.entity}-template.csv`, step.columns, [step.example])}>
-            <Download aria-hidden data-icon="inline-start" /> Download template
-          </Button>
+        <CardFooter className="flex flex-wrap items-center justify-end gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {stepIndex > 0 && <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => goTo(stepIndex - 1)}>Back</Button>}
             {result ? <>
               {result.failed > 0 && <Button type="button" variant="outline" onClick={() => { setCorrecting(true); changeFile() }}>Upload correction</Button>}
               <Button type="button" onClick={() => goTo(stepIndex + 1)}>{stepIndex === importSteps.length - 1 ? "Review results" : "Next step"}
-                <ArrowRight aria-hidden data-icon="inline-end" />
+                <BizlyIcon name="arrow" aria-hidden data-icon="inline-end" />
               </Button>
             </> : <>
               <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={skip}>Skip step</Button>

@@ -228,7 +228,7 @@ export const platformAuditEvents = pgTable("platform_audit_event", {
 
 export const platformHealth = pgTable("platform_health", {
   key: text().primaryKey(),
-  metrics: jsonb().$type<{ orderCount?: number; heldReceipts?: number }>().default({}).notNull(),
+  metrics: jsonb().$type<{ orderCount?: number; heldReceipts?: number; days?: { day: string; count: number }[] }>().default({}).notNull(),
   measured_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
 }).enableRLS();
 

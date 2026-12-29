@@ -400,11 +400,15 @@ export const workspaceApi = {
     request<T>("/orders/preview", { method: "POST", body, signal }),
 }
 
-type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null }
-export async function getPublicMenu(token: string, page: number, signal?: AbortSignal) {
+type PublicMenuItem = { name: string; description: string | null; price_minor: number; image_url: string | null; categories?: string[] }
+export async function getPublicMenu(token: string, page: number, signal?: AbortSignal, q = "", category = "") {
+  const search = new URLSearchParams()
+  if (q) search.set("q", q)
+  if (category) search.set("category", category)
   const { data, key_value, pagination } = await requestEnvelope<PublicMenuItem>(
-    collectionPage("/public/menus/" + encodeURIComponent(token), page, 25), { signal }, false)
+    collectionPage("/public/menus/" + encodeURIComponent(token) + "?" + search, page, 25), { signal }, false)
   return { items: data, name: String(key_value?.name ?? "Menu"), description: key_value?.description as string | null,
+    categories: Array.isArray(key_value?.categories) ? key_value.categories.filter((value): value is string => typeof value === "string") : [],
     currency: String(key_value?.currency_code ?? ""), exponent: Number(key_value?.currency_exponent ?? 0), pagination }
 }
 

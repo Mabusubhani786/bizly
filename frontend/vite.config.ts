@@ -51,7 +51,7 @@ const offlineDeviceWorker = (): Plugin => ({
   apply: "build",
   generateBundle(_options, bundle) {
     const assets = ["/index.html", ...Object.keys(bundle)
-      .filter(name => /\.(?:js|css|woff2)$/.test(name)).sort().map(name => "/" + name)]
+      .filter(name => /\.(?:js|css|woff2|ttf)$/.test(name)).sort().map(name => "/" + name)]
     const cache = "bizly-device-" + createHash("sha256").update(JSON.stringify(assets)).digest("hex").slice(0, 20)
     this.emitFile({ type: "asset", fileName: "offline-worker.js", source: `
 const cacheName = ${JSON.stringify(cache)};
@@ -89,7 +89,14 @@ export default defineConfig({
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
-      codeSplittingOptions: { splitBehavior: ({ routeId }) => routeId === "/offline-device" ? [] : undefined },
+      codeSplittingOptions: {
+        splitBehavior: ({ routeId }) => {
+          // Keep cold-entry screens with their loaders while the first match resolves.
+          if (routeId === "/offline-device" || routeId === "/__platformLayout/platform/vendors" ||
+              routeId === "/__platformLayout/platform/plans") return []
+          return undefined
+        },
+      },
       extraHOCs: ["Route"],
     }),
     react(),
@@ -102,6 +109,6 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
+    include: ["@base-ui/react/toggle-group", "cmdk", "react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
   },
 })

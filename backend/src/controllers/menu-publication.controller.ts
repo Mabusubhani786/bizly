@@ -41,7 +41,8 @@ export async function saveMenuPublication(request: FastifyRequest, reply: Fastif
       const items = [...menu.items].sort((a, b) => a.display_order - b.display_order).flatMap(item => {
         const product = byId.get(String(item.product_id));
         return product ? [{ name: sellableName(product), description: product.description,
-          price_minor: item.price_minor ?? product.price, image_url: publicImage(product.image) }] : [];
+          price_minor: item.price_minor ?? product.price, image_url: publicImage(product.image),
+          categories: product.categories.map(category => category.name).filter(Boolean) }] : [];
       });
       if (!items.length) throw new RequestError("Add an available item before publishing.", 409);
       const [currency] = await tx.select({ currency_code: business.currency_code, currency_exponent: business.currency_exponent })
@@ -73,10 +74,17 @@ export async function readPublicMenu(request: FastifyRequest, reply: FastifyRepl
     const [legacyCurrency] = publication.currency_code === null ? await db.select({
       currency_code: business.currency_code, currency_exponent: business.currency_exponent,
     }).from(business).where(eq(business.business_key, "business")) : [];
+    const query = request.query as { q?: unknown; category?: unknown } | undefined;
+    const search = typeof query?.q === "string" ? query.q.trim().slice(0, 150).toLowerCase() : "";
+    const category = typeof query?.category === "string" ? query.category.trim() : "";
+    const categories = [...new Set(publication.items.flatMap(item => item.categories ?? []))].sort();
+    const items = publication.items.filter(item =>
+      (!category || item.categories?.includes(category)) &&
+      (!search || [item.name, item.description, ...(item.categories ?? [])].some(value => value?.toLowerCase().includes(search))));
     return reply.header("Cache-Control", "no-store").send(formatSuccessResponse({
-      message: "Menu fetched.", ...pageCollection(publication.items.map(({ name, description, price_minor, image_url }) =>
-        ({ name, description, price_minor, image_url })), request.query),
-      keyValue: { name: publication.name, description: publication.description,
+      message: "Menu fetched.", ...pageCollection(items.map(({ name, description, price_minor, image_url, categories }) =>
+        ({ name, description, price_minor, image_url, ...(categories?.length ? { categories } : {}) })), request.query),
+      keyValue: { name: publication.name, description: publication.description, categories,
         currency_code: publication.currency_code ?? legacyCurrency?.currency_code,
         currency_exponent: publication.currency_exponent ?? legacyCurrency?.currency_exponent },
     }));

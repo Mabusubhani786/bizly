@@ -16,6 +16,10 @@ export default new RestController(products, {
   writable: ["name", "description", "image_url", "sku", "variant_name", "stock_unit", "units_per_sale", "price_minor", "categories",
     "is_available", "is_taxable", "track_inventory", "stock", "low_stock_threshold"],
   softDelete: products.is_deleted,
+  summary: {
+    available: sql<number>`count(*) filter (where ${products.is_available})::integer`,
+    tracked: sql<number>`count(*) filter (where ${products.track_inventory})::integer`,
+  },
   readColumns(request) {
     const account = tenantAccount(request);
     const staffLocations = account?.role_code === "VENDOR_STAFF" ? account.locations.map(({ id }) => String(id)) : undefined;

@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import * as React from "react"
+import { hospitalityPalettes, type HospitalityPalette } from "@/lib/hospitality-palettes"
 
 type Theme = "dark" | "light" | "system"
 type ResolvedTheme = "dark" | "light"
@@ -14,6 +15,8 @@ type ThemeProviderProps = {
 type ThemeProviderState = {
   theme: Theme
   setTheme: (theme: Theme) => void
+  palette: HospitalityPalette | undefined
+  setPalette: (palette: HospitalityPalette) => void
 }
 
 const COLOR_SCHEME_QUERY = "(prefers-color-scheme: dark)"
@@ -79,7 +82,7 @@ function isEditableTarget(target: EventTarget | null) {
 
 export function ThemeProvider({
   children,
-  defaultTheme = "system",
+  defaultTheme = "light",
   storageKey = "theme",
   disableTransitionOnChange = true,
   ...props
@@ -92,6 +95,18 @@ export function ThemeProvider({
 
     return defaultTheme
   })
+
+  const [palette, setPaletteState] = React.useState<HospitalityPalette | undefined>(() =>
+    hospitalityPalettes.find(item => item[0] === localStorage.getItem("bizly-appearance"))?.[0])
+
+  const setPalette = React.useCallback((id: HospitalityPalette) => {
+    const choice = hospitalityPalettes.find(item => item[0] === id)
+    if (!choice) return
+    localStorage.setItem("bizly-appearance", id)
+    localStorage.setItem(storageKey, choice[2])
+    setPaletteState(id)
+    setThemeState(choice[2])
+  }, [storageKey])
 
   const setTheme = React.useCallback(
     (nextTheme: Theme) => {
@@ -112,12 +127,20 @@ export function ThemeProvider({
 
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)
+      const selected = hospitalityPalettes.find(item => item[0] === palette && item[2] === resolvedTheme && nextTheme !== "system")
+        ?? hospitalityPalettes.find(item => item[0] === (resolvedTheme === "dark" ? "noir" : "emerald"))!
+      root.dataset.theme = selected[0]
+      root.dataset.mode = resolvedTheme
+      const [,,, canvas, surface, subtle, accent, ink, muted] = selected
+      for (const [property, value] of Object.entries({ canvas, surface, subtle, accent, ink, muted })) {
+        root.style.setProperty("--appearance-" + property, value)
+      }
 
       if (restoreTransitions) {
         restoreTransitions()
       }
     },
-    [disableTransitionOnChange]
+    [disableTransitionOnChange, palette]
   )
 
   React.useEffect(() => {
@@ -208,8 +231,10 @@ export function ThemeProvider({
     () => ({
       theme,
       setTheme,
+      palette,
+      setPalette,
     }),
-    [theme, setTheme]
+    [theme, setTheme, palette, setPalette]
   )
 
   return (

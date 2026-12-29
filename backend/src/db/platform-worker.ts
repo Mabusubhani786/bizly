@@ -4,7 +4,7 @@ import { lstat, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { and, between, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, between, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import {
   ownerActivations, plans, platformAuditEvents, platformHealth, platformJobs, purgeReceipts, subscriptionPayments,
@@ -229,6 +229,10 @@ async function sampleTrading(worker: Worker, now: Date) {
   const credentials = storedVendorConnection(worker.db, worker.connections);
   let orderCount = 0;
   let heldReceipts = 0;
+  const orderDays = new Map<string, number>();
+  const firstDay = new Date(now);
+  firstDay.setUTCHours(0, 0, 0, 0);
+  firstDay.setUTCDate(firstDay.getUTCDate() - 59);
   for (const { uuid, code } of directory) {
     const stats = await withVendorDatabase(worker.db, uuid, credentials, async (trading, vendor) => {
       const token = await worker.db.transaction(async tx => {
@@ -253,12 +257,24 @@ async function sampleTrading(worker: Worker, now: Date) {
       return vendor.status === "active" ? {
         orders: await trading.$count(orders),
         held: await trading.$count(syncReceipts, eq(syncReceipts.status, "needs_attention")),
-      } : { orders: 0, held: 0 };
+        days: await trading.select({
+          day: sql<string>`to_char(${orders.created_time} at time zone 'UTC', 'YYYY-MM-DD')`,
+          count: sql<number>`count(*)::integer`,
+        }).from(orders).where(and(gte(orders.created_time, firstDay), lte(orders.created_time, now)))
+          .groupBy(sql`1`),
+      } : { orders: 0, held: 0, days: [] };
     });
     orderCount += stats.orders;
     heldReceipts += stats.held;
+    for (const { day, count } of stats.days) orderDays.set(day, (orderDays.get(day) ?? 0) + count);
   }
-  const snapshot = { key: "trading", metrics: { orderCount, heldReceipts }, measured_at: now };
+  const days = Array.from({ length: 60 }, (_, index) => {
+    const day = new Date(firstDay);
+    day.setUTCDate(day.getUTCDate() + index);
+    const label = day.toISOString().slice(0, 10);
+    return { day: label, count: orderDays.get(label) ?? 0 };
+  });
+  const snapshot = { key: "trading", metrics: { orderCount, heldReceipts, days }, measured_at: now };
   await worker.db.insert(platformHealth).values(snapshot).onConflictDoUpdate({ target: platformHealth.key, set: snapshot });
 }
 

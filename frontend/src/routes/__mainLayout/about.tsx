@@ -1,3 +1,4 @@
+import { HospitalityFeature } from "@/components/pages/hospitality-feature"
 import { createFileRoute } from "@tanstack/react-router"
 
 export const Route = createFileRoute("/__mainLayout/about")({
@@ -6,12 +7,6 @@ export const Route = createFileRoute("/__mainLayout/about")({
 })
 
 function RouteComponent() {
-  return (
-    <div>
-      <h1 className="sr-only">About</h1>
-      <p className="mt-2 text-muted-foreground">
-        This is the about page.
-      </p>
-    </div>
-  )
+  return <HospitalityFeature title="About Bizly" artwork="dashboard"
+    description="Point of sale and operations for independent food businesses. Manage orders, menus, stock, and cash across your locations." />
 }

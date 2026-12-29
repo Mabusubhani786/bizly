@@ -1,7 +1,8 @@
+import { BizlyIcon } from "@/components/bizly-icon"
+import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
 import { toast } from "@/components/ui/toast"
 import { useCallback, useState } from "react"
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router"
-import { Plus, RotateCw } from "lucide-react"
+import { createFileRoute, stripSearchParams, useNavigate, useRouter, type SearchSchemaInput } from "@tanstack/react-router"
 import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
@@ -13,6 +14,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Badge } from "@/components/ui/badge"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { WorkspaceSearch } from "@/components/workspace-search"
@@ -33,7 +36,8 @@ export const Route = createFileRoute("/__platformLayout/platform/vendors")({
   pendingMinMs: 0,
   pendingComponent: () => <PlatformPageSkeleton page="Vendors" />,
   errorComponent: PlatformPageError,
-  validateSearch: (values: Record<string, unknown>) => ({
+  search: { middlewares: [stripSearchParams({ q: "", status: "", plan: "", businessType: "", page: 1 })] },
+  validateSearch: (values: Record<string, unknown> & SearchSchemaInput) => ({
     q: typeof values.q === "string" ? values.q : "",
     status: typeof values.status === "string" ? values.status : "",
     plan: typeof values.plan === "string" ? values.plan : "",
@@ -47,7 +51,7 @@ export const Route = createFileRoute("/__platformLayout/platform/vendors")({
     if (deps.plan) query.set("plan_id", deps.plan)
     if (deps.businessType) query.set("business_type", deps.businessType)
     const [directory, plans, countries] = await Promise.all([
-      platformRequest<{ vendors: PlatformVendor[]; pagination: PageInfo }>("/vendors?" + query, { signal: abortController.signal }),
+      platformRequest<{ vendors: PlatformVendor[]; pagination: PageInfo; summary?: { active: number; provisioning: number } }>("/vendors?" + query, { signal: abortController.signal }),
       platformOptions<"plans", PlatformPlan>("/plans", "plans", abortController.signal),
       platformOptions<"countries", { code: string; currency: string; name: string }>("/countries", "countries", abortController.signal),
     ])
@@ -67,10 +71,11 @@ function PlansSelect({ id, plans, initial }: { id: string; plans: PlatformPlan[]
 }
 
 function Vendors() {
-  const { vendors, pagination, plans, countries } = Route.useLoaderData()
+  const { vendors, pagination, summary, plans, countries } = Route.useLoaderData()
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const router = useRouter()
+  const [view, setView] = useState("list")
   const [createKey, setCreateKey] = useState("")
   const [country, setCountry] = useState("IN")
   const [viewId, setViewId] = useState("")
@@ -147,13 +152,15 @@ function Vendors() {
       plan: String(values.get("plan") ?? ""), businessType: String(values.get("businessType") ?? ""), page: 1 } })
   }
 
+  function openVendor(vendor: PlatformVendor) {
+    setDetail(null)
+    setViewId(vendor.uuid)
+    void run(() => loadVendor(vendor.uuid))
+  }
+
   const columns: WorkspaceColumn<PlatformVendor>[] = [
     { key: "vendor", label: "Vendor", cell: vendor => (
-      <SheetTrigger render={<Button variant="ghost" size="xs" disabled={busy} />} onClick={() => {
-        setDetail(null)
-        setViewId(vendor.uuid)
-        void run(() => loadVendor(vendor.uuid))
-      }}>
+      <SheetTrigger render={<Button variant="ghost" size="xs" disabled={busy} />} onClick={() => openVendor(vendor)}>
         {vendor.business_name}
       </SheetTrigger>
     ) },
@@ -170,7 +177,7 @@ function Vendors() {
       <PlatformTabs page="Vendors" actions={
         <SheetTrigger render={<Button disabled={busy || !plans.some(plan => plan.is_active)} />}
           onClick={() => { closeSheet(); setCountry("IN"); setCreateKey(crypto.randomUUID()) }}>
-          <Plus aria-hidden data-icon="inline-start" /> Create vendor
+          <BizlyIcon name="plus" aria-hidden data-icon="inline-start" /> Create vendor
         </SheetTrigger>
       } />
       {!plans.some(plan => plan.is_active) && <p className="text-sm text-muted-foreground">Create an active plan before adding a vendor.</p>}
@@ -234,11 +241,16 @@ function Vendors() {
           </div>
         </WorkspaceSheet>
       )}
-      <div className="mt-4">
-        <WorkspaceSearch label="Search vendors" query={search.q} placeholder="Name, code, or email" onSearch={filter}
+      <div className="mt-4 flex flex-col gap-3">
+        <WorkspaceMetrics compact label="Vendor summary" metrics={[
+          { label: "Organizations", icon: "users", value: pagination.total_record_count },
+          { label: "Active", icon: "check", value: summary?.active ?? "—" },
+          { label: "Provisioning", icon: "clock", value: summary?.provisioning ?? "—" },
+        ]} />
+        <WorkspaceSearch live label="Search vendors" query={search.q} placeholder="Name, code, or email" onSearch={filter}
           actions={<Button aria-label="Refresh" variant="outline" type="button" disabled={busy}
             onClick={() => void run(refresh)}>
-            <RotateCw aria-hidden data-icon="inline-start" /><span className="hidden sm:inline">Refresh</span>
+            <BizlyIcon name="refresh" aria-hidden data-icon="inline-start" /><span className="hidden sm:inline">Refresh</span>
           </Button>}>
           <Field className="min-w-0 sm:w-36">
             <FieldLabel htmlFor="business-type-filter">Business type</FieldLabel>
@@ -258,9 +270,36 @@ function Vendors() {
         </WorkspaceSearch>
       </div>
       <section className="mt-5 flex flex-col gap-3" aria-labelledby="vendor-directory-title">
-        <h2 id="vendor-directory-title" className="text-lg font-semibold tracking-tight">Vendor directory</h2>
-        <WorkspaceTable label="Vendors" columns={columns} rows={vendors} rowKey={vendor => vendor.uuid}
-          emptyMessage="No vendors match these filters." />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="vendor-directory-title" className="text-lg font-semibold tracking-tight">Vendor directory</h2>
+          <ToggleGroup aria-label="Vendor directory view" className="view-switch" variant="outline" value={[view]}
+            onValueChange={selection => setView(selection[0] ?? view)}>
+            <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" /><span>List</span></ToggleGroupItem>
+            <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" /><span>Gallery</span></ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        {view === "gallery" && vendors.length > 0 ? <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {vendors.map(vendor => <li key={vendor.uuid} className="min-w-0">
+            <Card className="h-full overflow-hidden rounded-xl">
+              <div className="grid aspect-[3/1] place-items-center bg-secondary text-primary">
+                {vendor.organization_details.background_image_url
+                  ? <img src={vendor.organization_details.background_image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                  : <BizlyIcon name="users" aria-hidden className="size-8" />}
+              </div>
+              <CardHeader><CardTitle className="wrap-anywhere">{vendor.business_name}</CardTitle></CardHeader>
+              <CardContent className="flex flex-wrap items-center gap-2 text-sm">
+                <Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge>
+                <span>{vendor.plan_name}</span>
+              </CardContent>
+              <CardFooter className="mt-auto">
+                <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => openVendor(vendor)}>
+                  View <span className="sr-only">{vendor.business_name}</span>
+                </SheetTrigger>
+              </CardFooter>
+            </Card>
+          </li>)}
+        </ul> : <WorkspaceTable label="Vendors" columns={columns} rows={vendors} rowKey={vendor => vendor.uuid}
+          emptyMessage="No vendors match these filters." />}
       </section>
       <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { ...search, page } })} />
     </WorkspaceSheetRoot>

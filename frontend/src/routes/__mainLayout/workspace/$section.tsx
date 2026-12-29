@@ -8,7 +8,7 @@ import { vendorPages, vendorTabs } from "@/config/menu"
 import { vendorRecords } from "@/config/vendor-records"
 
 const defaults = { page: 1, q: "", status: "", view: "balances", period: "today", location: "",
-  from: "", through: "", actor: "", action: "" } as const
+  from: "", through: "", actor: "", action: "", newOrder: false } as const
 
 export const Route = createFileRoute("/__mainLayout/workspace/$section")({
   search: { middlewares: [stripSearchParams(defaults)] },
@@ -23,6 +23,7 @@ export const Route = createFileRoute("/__mainLayout/workspace/$section")({
     through: typeof search.through === "string" ? search.through : defaults.through,
     actor: typeof search.actor === "string" ? search.actor : defaults.actor,
     action: typeof search.action === "string" ? search.action : defaults.action,
+    newOrder: search.newOrder === true,
   }),
   beforeLoad: ({ params }) => {
     const workspace = vendorPages.find(page => page.id === params.section)

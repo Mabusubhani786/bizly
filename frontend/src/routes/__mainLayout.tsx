@@ -1,5 +1,6 @@
-import { useState } from "react"
-import { Store } from "lucide-react"
+import { useEffect, useState } from "react"
+import { BizlyIcon } from "@/components/bizly-icon"
+import { BizlyBrand, WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
 import {
   Link,
   Outlet,
@@ -18,13 +19,10 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarHeader,
-  SidebarInset,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarProvider,
   SidebarRail,
-  SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar"
 
@@ -32,7 +30,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
-import { WorkspaceHeader } from "@/components/workspace-header"
 import { PlatformPageError } from "@/components/pages/platform-page-state"
 
 export const Route = createFileRoute("/__mainLayout")({
@@ -58,40 +55,27 @@ export const Route = createFileRoute("/__mainLayout")({
     const page = workspacePage(vendorPages, location.pathname)
     const fresh = session.user_data.role_code === "VENDOR_STAFF" && !!page && !page.roles.includes("VENDOR_STAFF")
     const account = await getUserById(session.user_uuid, { fresh }).catch(() => session.user_data)
-    if (account.role_code === "VENDOR_OWNER" && page?.id === "dashboard") {
-      const profile = await readVendorProfile().catch(() => null)
-      if (profile?.setup_required && !profile.setup_completed) throw redirect({ to: "/settings", replace: true })
+    const profile = page?.id === "dashboard" ? await readVendorProfile().catch(() => null) : null
+    if (account.role_code === "VENDOR_OWNER" && profile?.setup_required && !profile.setup_completed) {
+      throw redirect({ to: "/settings", replace: true })
     }
     const isLandingRedirect = location.pathname === "/" || location.pathname.replace(/\/+$/, "") === "/home"
     if (!isLandingRedirect && (!page || !canOpenPage(account, page))) {
       throw redirect({ to: "/dashboard", replace: true })
     }
-    return { account }
+    return { account, profile }
   },
 })
 
 function RouteComponent() {
   const { account } = Route.useRouteContext()
-  return (
-    <SidebarProvider
-      className="workspace-shell min-h-0"
-      style={{ "--sidebar-width": "14rem" } as React.CSSProperties}
-    >
-      <AppSidebar />
-      <SidebarInset className="min-h-0 min-w-0">
-        <WorkspaceHeader account={account} />
-        <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
-          <Outlet />
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
-  )
+  return <WorkspaceShell account={account} sidebar={<AppSidebar />}><Outlet /></WorkspaceShell>
 }
 function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const { state, setOpenMobile } = useSidebar()
+  const { setOpenMobile } = useSidebar()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   // Read once: `beforeLoad` has already guaranteed a live session by the time
@@ -100,6 +84,12 @@ function AppSidebar() {
   // Add one if the countdown ever needs to tick live.
   const session = readSession()
   const { account } = Route.useRouteContext()
+  const [profile, setProfile] = useState<Awaited<ReturnType<typeof readVendorProfile>>>()
+  useEffect(() => {
+    let current = true
+    void readVendorProfile().then(result => { if (current) setProfile(result) }).catch(() => {})
+    return () => { current = false }
+  }, [account.uuid])
   const menuItems = vendorNavigation(account)
   const name = account.name || [account.first_name, account.last_name].filter(Boolean).join(" ") || account.user_name
   const email = account.email ?? ""
@@ -123,41 +113,24 @@ function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="workspace-bar justify-center border-sidebar-border">
-        <SidebarMenu>
-          <SidebarMenuItem className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
-            <Link
-              to="/dashboard"
-              className="flex h-10 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:px-0"
-            >
-              <Avatar size="sm">
-                <AvatarFallback className="bg-sidebar-primary text-sidebar-primary-foreground">
-                  <Store className="size-4" aria-hidden />
-                </AvatarFallback>
-              </Avatar>
-              {state === "expanded" && (
-                <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="text-lg font-semibold tracking-tight">Bizly</span>
-                  {session?.customer_code && <span className="max-w-32 truncate text-xs text-sidebar-muted">{session.customer_code}</span>}
-                </div>
-              )}
-            </Link>
-          </SidebarMenuItem>
-        </SidebarMenu>
+      <SidebarHeader className="workspace-sidebar-header">
+        <BizlyBrand home="/dashboard" />
+        <WorkspaceIdentity name={profile?.name || "Bizly"} logo={profile?.logo_url}
+          detail={[session?.customer_code, role].filter(Boolean).join(" · ")} />
       </SidebarHeader>
       <SidebarContent>
         <nav aria-label="Workspace navigation">
         <SidebarGroup>
+          <span className="workspace-nav-title">Workspace</span>
           <SidebarGroupContent>
             <SidebarMenu className="gap-1">
               {menuItems.map(item => {
                 const pages = "children" in item ? item.children : [item]
                 const selected = pages.some(active)
-                const Icon = workspaceIcon(item)
                 return <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton render={<Link to={pages[0].path} aria-current={selected ? "true" : undefined} />}
+                  <SidebarMenuButton render={<Link to={pages[0].path} aria-label={item.label} aria-current={selected ? "true" : undefined} />}
                     onClick={() => setOpenMobile(false)} tooltip={item.label} isActive={selected}>
-                    <Icon aria-hidden /><span>{item.label}</span>
+                    <BizlyIcon name={workspaceIcon(item)} /><span>{item.label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               })}
@@ -167,7 +140,6 @@ function AppSidebar() {
         </nav>
       </SidebarContent>
       <SidebarRail />
-      <SidebarSeparator className="mx-0" />
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
@@ -183,14 +155,12 @@ function AppSidebar() {
                     {initial}
                   </AvatarFallback>
                 </Avatar>
-                {state === "expanded" && (
-                  <div className="flex flex-col gap-0.5 leading-none">
+                  <div className="workspace-account-label flex flex-col gap-0.5 leading-none">
                     <span className="truncate font-semibold">{name}</span>
                     {role && (
                       <span className="truncate text-xs text-sidebar-muted">{role}</span>
                     )}
                   </div>
-                )}
               </PopoverTrigger>
               <PopoverContent side="right" align="start" sideOffset={8}>
                 <div className="flex flex-col gap-1">

@@ -78,6 +78,7 @@ interface ResourceOptions<T extends DbTable> {
   postSave?: (row: T["$inferSelect"], operation: Mutation, context: SaveContext<T>) => void | Promise<void>;
   present?: (row: T["$inferSelect"]) => unknown;
   readColumns?: (request: FastifyRequest) => Record<string, SQL>;
+  summary?: Record<string, SQL<number>>;
 }
 
 const pageOfOne = {
@@ -161,6 +162,8 @@ export default class RestController<T extends DbTable> {
     const filters = omitPageParams(query);
     const search = typeof filters.q === "string" ? filters.q.trim() : "";
     delete filters.q;
+    const summary = filters.summary === "true" ? this.options.summary : undefined;
+    if (this.options.summary) delete filters.summary;
     const listFilter = this.options.listFilter?.(filters);
     const conditions = Object.entries(filters).map(([key, raw]) => {
       const column = this.columns[key];
@@ -194,8 +197,11 @@ export default class RestController<T extends DbTable> {
       data: records.map((row) => this.present(row)),
       message: successMessage(this.options.resource, "fetched"),
     };
-    const total = await getTradingDatabase().$count(this.table, where);
-    return reply.send(formatSuccessResponse({ ...result, pagination: buildPagination(page, total) }));
+    const [metrics] = summary ? await db.select({ total: sql<number>`count(*)::integer`, ...summary })
+      .from(this.table as PgTable).where(where) : [];
+    const total = metrics?.total ?? await db.$count(this.table, where);
+    return reply.send(formatSuccessResponse({ ...result, pagination: buildPagination(page, total),
+      ...(metrics ? { keyValue: { summary: metrics } } : {}) }));
   });
 
   readonly getById = (request: FastifyRequest, reply: FastifyReply) => this.run(reply, async () => {

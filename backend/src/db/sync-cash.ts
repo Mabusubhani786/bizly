@@ -38,8 +38,8 @@ export async function cashReview(db: TradingDb, sessionUuid: string, actorUuid: 
   }
   const blind = { reference: session.reference, closedAt: session.closed_at, countedMinor: session.counted_minor, note: session.note };
   if (actor.role_code !== "VENDOR_OWNER" && !actor.revenue_visible) return blind;
-  const [total] = await db.select({ delta: sql<number>`coalesce(sum(${cashMovements.delta_minor}), 0)::bigint`.mapWith(Number) })
-    .from(cashMovements).where(eq(cashMovements.session_id, sessionUuid));
-  const expected = session.opening_minor + (total?.delta ?? 0);
-  return { ...blind, expectedMinor: expected, differenceMinor: session.counted_minor === null ? null : session.counted_minor - expected };
+  const movements = await db.select({ kind: cashMovements.kind, delta: sql<number>`sum(${cashMovements.delta_minor})::bigint`.mapWith(Number) })
+    .from(cashMovements).where(eq(cashMovements.session_id, sessionUuid)).groupBy(cashMovements.kind);
+  const expected = session.opening_minor + movements.reduce((sum, movement) => sum + movement.delta, 0);
+  return { ...blind, expectedMinor: expected, differenceMinor: session.counted_minor === null ? null : session.counted_minor - expected, movements };
 }

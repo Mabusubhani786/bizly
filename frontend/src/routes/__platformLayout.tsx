@@ -1,10 +1,10 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
-import { Gauge, LogOut } from "lucide-react"
+import { BizlyIcon } from "@/components/bizly-icon"
+import { BizlyBrand, WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
 import { Button } from "@/components/ui/button"
-import { WorkspaceHeader } from "@/components/workspace-header"
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
 } from "@/components/ui/sidebar"
 import { readPlatformAccount, signOutPlatform } from "@/lib/api"
 import { readPlatformSession } from "@/lib/session"
@@ -32,30 +32,27 @@ function PlatformLayout() {
     await navigate({ to: "/platform", replace: true })
   }
   return (
-    <SidebarProvider className="workspace-shell min-h-0">
-      <Sidebar>
-        <SidebarHeader className="workspace-bar justify-center border-sidebar-border px-4 font-semibold">Bizly Platform</SidebarHeader>
+    <WorkspaceShell account={account} sidebar={
+      <Sidebar collapsible="icon">
+        <SidebarHeader className="workspace-sidebar-header">
+          <BizlyBrand home="/platform/overview" />
+          <WorkspaceIdentity platform name="Bizly Platform" detail="Platform administration" />
+        </SidebarHeader>
         <SidebarContent>
           <PlatformNavigation roleCode={account.role_code} />
         </SidebarContent>
         <SidebarFooter className="gap-3 p-4">
-          <Link to="/color-palette" search={{ from: "platform" }} className="w-fit text-sm text-sidebar-muted underline-offset-4 hover:underline">
+          <Link to="/color-palette" search={{ from: "platform" }} className="platform-account-details w-fit text-sm text-sidebar-muted underline-offset-4 hover:underline">
             Color palette
           </Link>
-          <div className="min-w-0 text-sm">
+          <div className="platform-account-details min-w-0 text-sm">
             <p className="truncate font-medium">{account.user_name}</p>
             <p className="truncate text-sidebar-muted">{account.email}</p>
           </div>
-          <Button variant="ghost" className="border-sidebar-border text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring" onClick={() => void signOut()}><LogOut aria-hidden />Sign out</Button>
+          <Button variant="ghost" className="border-sidebar-border text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring" onClick={() => void signOut()}><BizlyIcon name="logout" />Sign out</Button>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-h-0 min-w-0">
-        <WorkspaceHeader account={account} />
-        <div className="workspace-content" data-scroll-restoration-id="workspace-content" tabIndex={0} role="region" aria-label="Workspace content">
-          <Outlet />
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+    }><Outlet /></WorkspaceShell>
   )
 }
 
@@ -65,11 +62,12 @@ function PlatformNavigation({ roleCode }: { roleCode: string }) {
   if (!landing) return null
   return (
     <SidebarGroup>
+      <span className="workspace-nav-title">Platform</span>
       <SidebarGroupContent>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton render={<Link to={landing.path} />} onClick={() => setOpenMobile(false)} isActive>
-              <Gauge aria-hidden />
+            <SidebarMenuButton render={<Link to={landing.path} aria-label="Platform" />} onClick={() => setOpenMobile(false)} isActive>
+              <BizlyIcon name="grid" />
               <span>Platform</span>
             </SidebarMenuButton>
           </SidebarMenuItem>

@@ -8,6 +8,7 @@ import { forgetOfflineDevice, hasOfflineDevice, unlockOfflineDevice } from "@/li
 import { flushDeviceQueue } from "@/lib/device-db"
 import { getDeviceGrant } from "@/lib/api"
 import { readSession } from "@/lib/session"
+import { BizlyIcon } from "@/components/bizly-icon"
 
 export const Route = createFileRoute("/offline-device")({ component: OfflineDevicePage })
 
@@ -87,14 +88,15 @@ function OfflineDevicePage() {
     }
   }, [access])
 
-  return <main className="mx-auto flex max-w-3xl flex-col gap-4 p-4 sm:p-8">
+  return <main className="hospitality-page min-h-svh">
+    <div className="offline-layout mx-auto flex w-full flex-col gap-4 py-6">
     <div className="flex items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">Offline sales</h1>
+      <h1 className="hospitality-heading">Offline sales</h1>
       {access && <Button variant="outline" onClick={() => setAccess(undefined)}>Lock device</Button>}
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {access ? <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2 text-sm">
+      <div className="offline-status flex flex-wrap items-center text-sm">
         <span className="font-medium">{queue.online ? "Online" : "Offline"}</span>
         <span>{queue.waiting} waiting</span>
         {queue.held > 0 && <span>{queue.held} need review</span>}
@@ -104,7 +106,7 @@ function OfflineDevicePage() {
       </div>
       {syncMessage && <p role="status" className="text-sm text-muted-foreground">{syncMessage}</p>}
       <DeviceSales store={access.db} device={access.device} account={access.operator} />
-    </> : hasOfflineDevice() ? <form className="grid max-w-xs gap-3" onSubmit={event => {
+    </> : hasOfflineDevice() ? <form className="offline-unlock grid gap-3" onSubmit={event => {
       event.preventDefault()
       const pin = String(new FormData(event.currentTarget).get("pin") ?? "")
       setPending(true)
@@ -112,11 +114,13 @@ function OfflineDevicePage() {
       void unlockOfflineDevice(pin).then(setAccess, problem => setError(problem instanceof Error ? problem.message : "The device could not be unlocked."))
         .finally(() => setPending(false))
     }}>
+      <BizlyIcon name="shield" className="offline-unlock-icon" />
       <Field><FieldLabel htmlFor="offline-unlock-pin">Offline PIN</FieldLabel>
         <Input id="offline-unlock-pin" name="pin" type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{8}" required />
       </Field>
       <Button type="submit" disabled={pending}>Unlock</Button>
     </form> : <p>Open the Cash workspace online to prepare this browser for offline sales.</p>}
     <Link to="/workspace/$section" params={{ section: "cash" }} className="text-sm underline">Open Cash workspace</Link>
+    </div>
   </main>
 }

@@ -19,6 +19,7 @@ export const businessTypeLabel = (type?: string | null, label?: string | null) =
 export const businessTypeOptions = businessTypes.map(value => ({ value, label: businessTypeLabel(value) }))
 
 export interface VendorProfile {
+  name?: string
   setup_required?: boolean
   setup_completed?: boolean
   business_description?: string | null
@@ -76,6 +77,8 @@ export interface PlatformOverview {
   jobs: { kind: string; status: string; count: number }[] | null
   worker_available: boolean
   trading: { orderCount: number; heldReceipts: number } | null
+  order_activity?: { day: string; count: number }[]
+  vendor_types?: { type: string | null; count: number }[]
   uptime_seconds: number
   api_health: { sampled_requests: number; error_rate: number; latency_p95_ms: number } | null
 }

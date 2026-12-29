@@ -9,8 +9,9 @@ import { signInPath } from "@/lib/session"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
 import { parentPages, workspacePage } from "@/config/menu"
 
-export function PlatformTabs({ page, actions }: { page: string; actions?: ReactNode }) {
-  return <WorkspaceTabs label={page === "Overview" ? "Platform overview" : page} navigationLabel="Platform" pages={parentPages}
+export function PlatformTabs({ page, actions, tabsOnly }: { page: string; actions?: ReactNode; tabsOnly?: boolean }) {
+  return <WorkspaceTabs label={page === "Overview" ? "Platform overview" : page} navigationLabel="Platform" pages={parentPages} tabsOnly={tabsOnly}
+    description={page === "Vendors" ? "Manage business workspaces, onboarding, and subscriptions." : page === "Plans" ? "Set pricing, staff limits, and location limits for vendors." : undefined}
     activePath={parentPages.find(item => item.label === page)?.path} actions={actions} />
 }
 

@@ -296,7 +296,7 @@ export const menuPublications = pgTable("menu_publication", {
   menu_id: uuid().notNull().references(() => menus.uuid),
   token_hash: varchar({ length: 64 }).notNull().unique(),
   // Publish a projection of name, description, price and image, independent of live catalog fields.
-  items: jsonb().$type<{ name: string; description: string | null; price_minor: number; image_url: string | null }[]>().notNull(),
+  items: jsonb().$type<{ name: string; description: string | null; price_minor: number; image_url: string | null; categories?: string[] }[]>().notNull(),
   revoked_at: time(),
   ...auditFields(),
   currency_code: varchar({ length: 3 }),

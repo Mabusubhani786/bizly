@@ -12,6 +12,7 @@ import { getTradingDatabase } from "../../drizzle/index.ts";
 import { sellableName } from "../db/product-units.ts";
 import { menuAvailableAt, menuItemPrice } from "../helper/menu-schedule.ts";
 import { staffHas, staffOrderLocation, tenantAccount } from "../router/tenant-access.ts";
+import { reportPeriod } from "../db/report-period.ts";
 
 function actorFrom(request: FastifyRequest): NamedRef {
   const claims = (request as AuthedRequest).auth;
@@ -80,6 +81,36 @@ function orderAction(
 }
 
 class OrderController extends RestController<typeof orders> {
+  readonly activity = async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { period = "today", location } = (request.query ?? {}) as Record<string, unknown>;
+      if (location !== undefined && typeof location !== "string") throw new RequestError("Invalid location.");
+      const db = getTradingDatabase();
+      const [profile] = await db.select({ zone: business.timezone, weekStart: business.week_starts_on })
+        .from(business).where(eq(business.business_key, "business"));
+      if (!profile) throw new RequestError("Business profile is unavailable.", 404);
+      const { today, start } = reportPeriod(profile.zone, profile.weekStart, period);
+      const startAt = sql`((${start})::timestamp at time zone ${profile.zone})`;
+      const todayAt = sql`((${today})::timestamp at time zone ${profile.zone})`;
+      const priorAt = sql`(((${start})::date - (${today} - (${start})::date + 1))::timestamp at time zone ${profile.zone})`;
+      const open = sql`${orders.status} in ('draft', 'confirmed')`;
+      const [summary] = await db.select({
+        today: sql<number>`count(*) filter (where ${orders.created_time} >= ${todayAt})::integer`,
+        open: sql<number>`count(*) filter (where ${open})::integer`,
+        completed_today: sql<number>`count(*) filter (where ${orders.created_time} >= ${todayAt} and ${orders.status} = 'completed')::integer`,
+        cancelled_today: sql<number>`count(*) filter (where ${orders.created_time} >= ${todayAt} and ${orders.status} = 'cancelled')::integer`,
+        period_total: sql<number>`count(*) filter (where ${orders.created_time} >= ${startAt})::integer`,
+        period_open: sql<number>`count(*) filter (where ${orders.created_time} >= ${startAt} and ${open})::integer`,
+        prior_total: sql<number>`count(*) filter (where ${orders.created_time} >= ${priorAt} and ${orders.created_time} < ${startAt})::integer`,
+      }).from(orders).where(and(staffOrderLocation(request),
+        location ? sql`${orders.location}->>'id' = ${location}` : undefined,
+        sql`${orders.created_time} <= now() and (${orders.created_time} >= ${priorAt} or ${open})`));
+      return reply.send(formatSuccessResponse({ message: "Order activity fetched.", data: summary }));
+    } catch (error) {
+      return respondToError(reply, "orders", error);
+    }
+  };
+
   constructor() {
     super(orders, {
       resource: "orders",

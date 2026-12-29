@@ -1,7 +1,6 @@
 import * as React from "react"
 
-const MOBILE_BREAKPOINT = 768
-const mobileQuery = `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
+const mobileQuery = "(max-width: 820px)"
 
 function subscribe(callback: () => void) {
   const media = window.matchMedia(mobileQuery)

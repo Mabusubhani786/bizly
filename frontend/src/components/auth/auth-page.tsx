@@ -1,17 +1,18 @@
 import type { ReactNode } from "react"
-import { Store } from "lucide-react"
-import { Card, CardContent } from "@/components/ui/card"
+import { BizlyBrand } from "@/components/workspace-shell"
 
 export function AuthPage({ children }: { children: ReactNode }) {
-  return <main className="flex min-h-svh items-center justify-center bg-background px-4 py-8">
-    <div className="flex w-full max-w-[26rem] flex-col gap-5">
-      <div className="flex items-center justify-center gap-2 text-lg font-semibold tracking-tight">
-        <span className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground">
-          <Store className="size-4" aria-hidden />
-        </span>
-        Bizly
-      </div>
-      <Card className="[--card-spacing:--spacing(6)]"><CardContent>{children}</CardContent></Card>
+  return <main className="hospitality-page hospitality-auth">
+    <aside className="hospitality-feature hospitality-auth-art" aria-hidden="true">
+      <BizlyBrand />
+      <p className="auth-display">Bizly for hospitality</p>
+      <p className="auth-description">Point of sale, stock and cash operations for food businesses.</p>
+    </aside>
+    <div className="hospitality-auth-box">
+      <section className="auth-form-card grid gap-4 bg-card">
+        <BizlyBrand />
+        {children}
+      </section>
     </div>
   </main>
 }

@@ -1,6 +1,7 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import { toast } from "@/components/ui/toast"
 import { useState, type ReactNode } from "react"
-import { AlertCircle, Eye, EyeOff } from "lucide-react"
+import { AlertCircle, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -102,7 +103,7 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly", pass
                 {revealed ? (
                   <EyeOff aria-hidden />
                 ) : (
-                  <Eye aria-hidden />
+                  <BizlyIcon name="eye" aria-hidden />
                 )}
               </InputGroupButton>
             </InputGroupAddon>

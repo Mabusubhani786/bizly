@@ -574,6 +574,14 @@ try {
   assert.equal((await check(200, "GET", `/products/${sized.uuid}`, undefined, owner.access_token)).stock_on_hand, 2000);
   await check(401, "GET", "/platform/vendors", undefined, staffSession.access_token);
   await check(401, "GET", "/products", undefined, admin.access_token);
+  const staffActivity = await check(200, "GET", "/orders/activity?period=last_30_days", undefined, staffSession.access_token);
+  assert.ok(staffActivity.period_total >= 1);
+  const restrictedActivity = await check(200, "GET", "/orders/activity?location=" + patio, undefined, staffSession.access_token);
+  assert.ok(Object.values(restrictedActivity).every(value => value === 0));
+  await check(400, "GET", "/orders/activity?period=invalid", undefined, staffSession.access_token);
+  const stockSummary = await api.inject({ url: "/api/v1/stock_balances?summary=true&limit=1", headers: bearerHeaders(staffSession.access_token) });
+  assert.equal(stockSummary.statusCode, 200);
+  assert.ok(stockSummary.json().key_value.summary.total >= 1);
   await check(200, "PATCH", `/users/${staffRecord.uuid}`, { revenue_visible: true }, owner.access_token);
   await check(200, "GET", "/analytics?period=this_week", undefined, staffSession.access_token);
   const mediaTargets = await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
@@ -697,7 +705,7 @@ try {
     await check(200, "POST", onlinePath + "/payments", { method: "Cash" }, staffSession.access_token);
   }
   await check(409, "POST", onlinePath + "/confirm", { ...confirmation, discount: null }, staffSession.access_token);
-  const analyticsUrl = "/api/v1/analytics?period=today&by_staff=true&location=" + site.uuid;
+  const analyticsUrl = "/api/v1/analytics?period=today&by_staff=true&charts=true&location=" + site.uuid;
   const readOwnerAnalytics = async () => {
     const response = await api.inject({ url: analyticsUrl, headers: bearerHeaders(owner.access_token) });
     assert.equal(response.statusCode, 200, response.body);
@@ -714,6 +722,15 @@ try {
       row.creator_id === staffRecord.uuid && row.currency_code === "INR")?.sales_minor ?? 0);
   assert.equal(takeawayValue(beforeCancellation) - takeawayValue(afterCancellation), 950);
   assert.equal(staffValue(beforeCancellation) - staffValue(afterCancellation), 950);
+  const timeline = (report: typeof beforeCancellation) => report.key_value.charts.timeline
+    .filter((row: { currency_code: string }) => row.currency_code === "INR");
+  assert.equal(timeline(beforeCancellation).length, 6);
+  const chartPaid = (report: typeof beforeCancellation) => timeline(report)
+    .reduce((total: number, row: { paid: string }) => total + Number(row.paid), 0);
+  assert.equal(chartPaid(beforeCancellation) - chartPaid(afterCancellation), 950);
+  const heatCount = (report: typeof beforeCancellation) => report.key_value.charts.heat
+    .reduce((total: number, row: { count: number }) => total + row.count, 0);
+  assert.equal(heatCount(beforeCancellation) - heatCount(afterCancellation), 1);
   await check(409, "POST", onlinePath + "/cancel", { reason_code: "Fixture cancellation" }, staffSession.access_token);
   await withVendorDatabase(parent.db, vendor.uuid, credentials, async trading => {
     const now = new Date();

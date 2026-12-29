@@ -1,5 +1,7 @@
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { BizlyIcon } from "@/components/bizly-icon"
 import { useEffect, useState } from "react"
-import { Minus, Plus, Trash2 } from "lucide-react"
+import { Minus, Trash2 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -8,10 +10,11 @@ import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { WorkspaceRadioField } from "@/components/workspace-radio-field"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { workspaceApi } from "@/lib/api"
 import { productLabel, type RecordRow } from "@/config/vendor-records"
 
-type Product = { id: number; uuid: string; name: string; variant_name?: string | null; price_minor: number; is_available: boolean }
+type Product = { id: number; uuid: string; name: string; variant_name?: string | null; price_minor: number; is_available: boolean; sku?: string; image_url?: string; categories?: { id: string | number; name: string }[] }
 type Location = { id: number; uuid: string; name: string; is_active: boolean; is_default: boolean }
 type Business = { currency_code: string; currency_exponent: number }
 type OrderMenu = { uuid: string; name: string; items: { product_id: string | number; price_minor: number | null }[] }
@@ -52,9 +55,10 @@ function OrderTotalsPreview({ body, format, onQuote }: {
   </dl>
 }
 
-export function VendorOrderForm({ formId, draft, onSave }: {
+export function VendorOrderForm({ formId, draft, busy, onSave }: {
   formId: string
   draft?: RecordRow
+  busy: boolean
   onSave: (work: () => Promise<void>) => void
 }) {
   const [sources, setSources] = useState<{ products: Product[]; locations: Location[]; business: Business; menus: OrderMenu[] } | null>(null)
@@ -65,6 +69,9 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   const draftMenu = draft?.menu as { id: string; name: string } | undefined
   const [menuChoice, setMenuChoice] = useState(draftMenu?.id ?? "regular")
   const savedDiscount = draft?.discount as { type: "fixed" | "percent"; value: number } | null | undefined
+  const [catalogSearch, setCatalogSearch] = useState("")
+  const [category, setCategory] = useState("")
+  const [catalogView, setCatalogView] = useState<"grid" | "list">("grid")
   const [discountMode, setDiscountMode] = useState(savedDiscount?.type ?? "fixed")
   const [discountValue, setDiscountValue] = useState(savedDiscount ? String(savedDiscount.value) : "")
   const confirmed = draft?.status === "confirmed"
@@ -97,6 +104,22 @@ export function VendorOrderForm({ formId, draft, onSave }: {
   }
   const { products, locations, business, menus } = sources
   const activeMenu = menus.find(menu => menu.uuid === menuChoice)
+  const menuItem = (product: Product) => activeMenu?.items.find(item => item.product_id === product.uuid || item.product_id === product.id)
+  const catalog = activeMenu ? products.filter(product => menuItem(product)) : products
+  const categories = new Map(catalog.flatMap(product => product.categories?.map(item => [String(item.id), item.name] as const) ?? []))
+  const categoryChoice = categories.has(category) ? category : ""
+  const search = catalogSearch.trim().toLowerCase()
+  const visibleProducts = catalog.filter(product =>
+    (!categoryChoice || product.categories?.some(item => String(item.id) === categoryChoice))
+    && (!search || [productLabel(product), product.sku, ...(product.categories?.map(item => item.name) ?? [])]
+      .some(value => value?.toLowerCase().includes(search))))
+  const addProduct = (product: Product) => setLines(current => {
+    const target = current.find(line => line.product === product.uuid || line.product === product.id)
+      ?? current.find(line => !line.product)
+    return target ? current.map(line => line.id === target.id ? {
+      ...line, product: product.uuid, quantity: line.product ? String(Math.max(0, Number(line.quantity) || 0) + 1) : "1",
+    } : line) : [...current, { id: crypto.randomUUID(), product: product.uuid, quantity: "1" }]
+  })
   const productOptions = products.map(product => ({ value: product.uuid, label: productLabel(product) }))
   const productFor = (id: string | number) => products.find(product => product.uuid === id || product.id === id)
   const currency = typeof draft?.currency_code === "string" ? draft.currency_code : business.currency_code
@@ -108,7 +131,7 @@ export function VendorOrderForm({ formId, draft, onSave }: {
     const product = productFor(line.product)
     const quantity = Number(line.quantity)
     if (!product || !Number.isSafeInteger(quantity) || quantity <= 0) return []
-    const offer = activeMenu?.items.find(item => item.product_id === product.uuid || item.product_id === product.id)
+    const offer = menuItem(product)
     const captured = confirmed && menuChoice === (draftMenu?.id ?? "regular")
       ? original.find(item => item.id === line.id && (item.product_id === product.uuid || item.product_id === product.id))
       : undefined
@@ -158,15 +181,33 @@ export function VendorOrderForm({ formId, draft, onSave }: {
 
   return <form id={formId} onSubmit={submit}>
     <FieldGroup>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <WorkspaceRadioField name="order_type" label="Order type" value={orderType} onValueChange={setOrderType}
-          options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
+      <FieldGroup className="checkout-fields">
+        <h3 className="checkout-field-heading"><BizlyIcon name="settings" />Order details</h3>
+        <Field><FieldLabel htmlFor="checkout-order-type">Order type</FieldLabel>
+          <WorkspaceCombobox id="checkout-order-type" name="order_type" value={orderType} required
+            onValueChange={value => { if (value) setOrderType(value) }}
+            options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
+        </Field>
         <Field>
           <FieldLabel htmlFor="order-location">Location</FieldLabel>
           <WorkspaceCombobox id="order-location" name="location" required disabled={confirmed} value={locationValue} onValueChange={setLocationChoice} placeholder="Choose a location"
             options={locations.map(location => ({ value: location.uuid, label: location.name }))} />
         </Field>
-      </div>
+      <Field>
+        <FieldLabel htmlFor="order-customer">Customer name</FieldLabel>
+        <Input id="order-customer" name="customer_name" maxLength={150} defaultValue={String(draft?.customer_name ?? "")} />
+      </Field>
+      <FieldGroup className="checkout-discount">
+        <WorkspaceRadioField name="discount_mode" label="Order discount" value={discountMode}
+          onValueChange={value => setDiscountMode(value === "percent" ? "percent" : "fixed")}
+          options={[{ value: "fixed", label: "Fixed amount" }, { value: "percent", label: "Percentage" }]} />
+        <Field><FieldLabel htmlFor="order-discount">
+          {discountMode === "percent" ? "Discount in basis points (100 = 1%)" : "Discount in minor units"}
+        </FieldLabel>
+          <Input id="order-discount" type="number" min={0} step={1} max={discountMode === "percent" ? 10000 : undefined}
+            value={discountValue} onChange={event => setDiscountValue(event.target.value)} />
+        </Field>
+      </FieldGroup>
       <Field>
         <FieldLabel htmlFor="order-menu">Menu</FieldLabel>
         <WorkspaceCombobox id="order-menu" value={menuChoice} onValueChange={value => setMenuChoice(value || "regular")}
@@ -174,12 +215,48 @@ export function VendorOrderForm({ formId, draft, onSave }: {
             ...(draftMenu && !menus.some(menu => menu.uuid === draftMenu.id)
               ? [{ value: draftMenu.id, label: `${draftMenu.name} (unavailable)`, disabled: true }] : [])]} />
       </Field>
-      <Field>
-        <FieldLabel htmlFor="order-customer">Customer name</FieldLabel>
-        <Input id="order-customer" name="customer_name" maxLength={150} defaultValue={String(draft?.customer_name ?? "")} />
-      </Field>
-      <section aria-labelledby="draft-products" className="flex flex-col gap-3 rounded-lg border bg-card p-3 sm:p-4">
-        <h3 id="draft-products" className="font-semibold">Products</h3>
+      </FieldGroup>
+      <div className="checkout-layout">
+        <section aria-labelledby="checkout-catalog-heading" className="checkout-panel">
+          <div className="checkout-panel-heading">
+            <h3 id="checkout-catalog-heading" className="workspace-panel-title"><BizlyIcon name="box" />Product catalog</h3>
+            <small>{visibleProducts.length} of {catalog.length} items</small>
+            <ToggleGroup value={[catalogView]} aria-label="Catalog display" variant="outline" size="sm"
+              onValueChange={([value]) => { if (value === "grid" || value === "list") setCatalogView(value) }}>
+              <ToggleGroupItem value="grid" aria-label="Grid"><BizlyIcon name="grid" /></ToggleGroupItem>
+              <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" /></ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+          <FieldGroup className="checkout-tools">
+            <Field><FieldLabel htmlFor="checkout-search" className="sr-only">Search products</FieldLabel>
+              <Input id="checkout-search" type="search" placeholder="Search products or SKU…" value={catalogSearch}
+                onChange={event => setCatalogSearch(event.target.value)} />
+            </Field>
+          </FieldGroup>
+          {categories.size > 0 && <ToggleGroup className="checkout-categories" aria-label="Product category" variant="outline" size="sm"
+            value={[categoryChoice || "all"]} onValueChange={([value]) => { if (value) setCategory(value === "all" ? "" : value) }}>
+            <ToggleGroupItem value="all">All</ToggleGroupItem>
+            {Array.from(categories, ([value, label]) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}
+          </ToggleGroup>}
+          {visibleProducts.length ? <ul className="checkout-products" data-view={catalogView}>
+            {visibleProducts.map(product => <li key={product.uuid}>
+              <Button type="button" variant="outline" className="checkout-product" aria-label={"Add " + productLabel(product)}
+                onClick={() => addProduct(product)}>
+                {product.image_url ? <img src={product.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                  : <span className="checkout-product-photo"><BizlyIcon name="box" /></span>}
+                <span className="checkout-product-label"><strong>{productLabel(product)}</strong>
+                  <small>{product.sku || product.categories?.[0]?.name}</small>
+                  <strong>{formatAmount(menuItem(product)?.price_minor ?? product.price_minor)}</strong></span>
+                <BizlyIcon name="plus" />
+              </Button>
+            </li>)}
+          </ul> : <Empty><EmptyHeader><EmptyDescription>No matching products.</EmptyDescription></EmptyHeader></Empty>}
+        </section>
+        <section aria-labelledby="draft-products" className="checkout-panel">
+          <div className="checkout-panel-heading checkout-cart-heading">
+            <h3 id="draft-products" className="workspace-panel-title"><BizlyIcon name="receipt" />Current order</h3>
+            <small>{selected.reduce((qty, item) => qty + item.qty, 0)} items · {orderType === "dine_in" ? "Dine-in" : "Take-away"}</small>
+          </div>
         {lines.map((line, index) => <div className="flex flex-wrap items-end gap-2" key={line.id}>
         <Field className="min-w-0 flex-1">
           <FieldLabel htmlFor={"product-" + line.id}>Product {index + 1}</FieldLabel>
@@ -195,28 +272,16 @@ export function VendorOrderForm({ formId, draft, onSave }: {
             <Input id={"qty-" + line.id} name={"qty-" + line.id} className="w-14 text-center tabular-nums" type="number" min={1} step={1}
               value={line.quantity} onChange={event => updateLine(line.id, { quantity: event.target.value })} required />
             <Button type="button" variant="outline" size="icon-sm" aria-label={`Increase quantity for item ${index + 1}`}
-              onClick={() => updateLine(line.id, { quantity: String(Number(line.quantity) + 1) })}><Plus aria-hidden /></Button>
+              onClick={() => updateLine(line.id, { quantity: String(Number(line.quantity) + 1) })}><BizlyIcon name="plus" aria-hidden /></Button>
           </div>
         </Field>
         <Button type="button" variant="outline" size="icon-sm" aria-label={"Remove item " + (index + 1)}
           disabled={lines.length === 1} onClick={() => setLines(current => current.filter(item => item.id !== line.id))}><Trash2 aria-hidden /></Button>
       </div>)}
         <Button type="button" variant="outline" className="self-start" onClick={() => setLines(current => [...current, { id: crypto.randomUUID(), product: "", quantity: "1" }])}>
-          <Plus aria-hidden data-icon="inline-start" /> Add item
+          <BizlyIcon name="plus" aria-hidden data-icon="inline-start" /> Add item
         </Button>
-      </section>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <WorkspaceRadioField name="discount_mode" label="Order discount" value={discountMode}
-          onValueChange={value => setDiscountMode(value === "percent" ? "percent" : "fixed")}
-          options={[{ value: "fixed", label: "Fixed amount" }, { value: "percent", label: "Percentage" }]} />
-        <Field><FieldLabel htmlFor="order-discount">
-          {discountMode === "percent" ? "Discount in basis points (100 = 1%)" : "Discount in minor units"}
-        </FieldLabel>
-          <Input id="order-discount" type="number" min={0} step={1} max={discountMode === "percent" ? 10000 : undefined}
-            value={discountValue} onChange={event => setDiscountValue(event.target.value)} />
-        </Field>
-      </div>
-      {selected.length > 0 && <section aria-labelledby="draft-summary" className="rounded-lg border bg-card p-4">
+      {selected.length > 0 && <section aria-labelledby="draft-summary" className="checkout-totals">
         <h3 id="draft-summary" className="font-semibold">Current draft items</h3>
         <ul className="mt-2 divide-y text-sm">
           {selected.map(item => <li key={item.id} className="flex justify-between gap-3 py-2 tabular-nums">
@@ -225,6 +290,11 @@ export function VendorOrderForm({ formId, draft, onSave }: {
         </ul>
         {quoteBody && <OrderTotalsPreview key={quoteBody + quoteAttempt} body={quoteBody} format={formatAmount} onQuote={setQuote} />}
       </section>}
+      <Button type="submit" size="lg" disabled={busy || !quoteBody || quote?.body !== quoteBody}>
+        {busy && <Spinner data-icon="inline-start" />} {draft ? "Save changes" : "Save draft"}
+      </Button>
+      </section>
+      </div>
     </FieldGroup>
   </form>
 }

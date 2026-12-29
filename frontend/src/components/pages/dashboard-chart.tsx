@@ -1,23 +1,42 @@
-import { useEffect, useRef } from "react"
-import { BarChart, PieChart, type BarSeriesOption, type PieSeriesOption } from "echarts/charts"
+import { useEffect, useRef, useState } from "react"
+import { BarChart, LineChart, PieChart, type BarSeriesOption, type LineSeriesOption, type PieSeriesOption } from "echarts/charts"
 import { GridComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from "echarts/components"
 import { init, use as registerCharts, type ComposeOption, type EChartsType } from "echarts/core"
 import { SVGRenderer } from "echarts/renderers"
+import { downloadImportCsv } from "@/lib/catalog-import"
+import { Button } from "@/components/ui/button"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { BizlyIcon } from "@/components/bizly-icon"
 
-registerCharts([BarChart, PieChart, GridComponent, TooltipComponent, SVGRenderer])
+registerCharts([BarChart, LineChart, PieChart, GridComponent, TooltipComponent, SVGRenderer])
 
-type Option = ComposeOption<BarSeriesOption | PieSeriesOption | GridComponentOption | TooltipComponentOption>
+type Option = ComposeOption<BarSeriesOption | LineSeriesOption | PieSeriesOption | GridComponentOption | TooltipComponentOption>
 
-export function DashboardChart({ label, rows, kind = "bar", format = value => value.toLocaleString() }: {
+const formatCount = (value: number) => value.toLocaleString()
+
+export function DashboardChart({ label, rows, kind = "bar", format = formatCount }: {
   label: string
-  rows: { label: string; value: number }[]
-  kind?: "bar" | "donut"
+  rows: { label: string; value: number; prior?: number }[]
+  kind?: "bar" | "donut" | "trend"
   format?: (value: number) => string
 }) {
   const element = useRef<HTMLDivElement>(null)
   const chart = useRef<EChartsType | undefined>(undefined)
+  const [view, setView] = useState<"line" | "bar">("line")
+  const [visibleSeries, setVisibleSeries] = useState(["current", "prior"])
+  const [selected, setSelected] = useState<string>()
+  const [hovered, setHovered] = useState<string>()
+  const hasRows = rows.length > 0
+  const hasPrior = kind === "trend" && rows.some(row => row.prior !== undefined)
+  const currentVisible = !hasPrior || visibleSeries.includes("current")
+  const priorVisible = hasPrior && visibleSeries.includes("prior")
+  const focused = rows.find(row => row.label === (hovered ?? selected))
+  const total = rows.reduce((sum, row) => sum + row.value, 0)
+  const priorTotal = rows.reduce((sum, row) => sum + (row.prior ?? 0), 0)
 
   useEffect(() => {
+    if (!hasRows) return
     const node = element.current
     if (!node) return
     const resize = new ResizeObserver(() => {
@@ -35,7 +54,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = value => va
       chart.current?.dispose()
       chart.current = undefined
     }
-  }, [])
+  }, [hasRows])
 
   useEffect(() => {
     const node = element.current
@@ -45,17 +64,31 @@ export function DashboardChart({ label, rows, kind = "bar", format = value => va
       if (!instance) return
       const styles = getComputedStyle(node)
       const color = (token: string) => styles.getPropertyValue(token).trim()
-      const palette = ["--primary", "--chart-3", "--chart-2", "--chart-4", "--chart-5"].map(color)
+      const palette = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(color)
       const muted = color("--muted-foreground")
       const tooltip: TooltipComponentOption = {
         trigger: "item", renderMode: "richText", confine: true,
         backgroundColor: color("--popover"), borderColor: color("--border"),
-        textStyle: { color: color("--popover-foreground") },
+        textStyle: { color: color("--popover-foreground"), fontFamily: styles.fontFamily },
         valueFormatter: value => typeof value === "number" ? format(value) : "",
       }
-      const option: Option = kind === "donut" ? {
+      const series = (data: number[], name: string, colorValue: string | undefined): LineSeriesOption | BarSeriesOption =>
+        view === "line" ? { name, type: "line", data, symbol: "circle", symbolSize: 7, itemStyle: { color: colorValue },
+          lineStyle: { type: name === "Prior period" ? "dashed" : "solid" },
+          areaStyle: name === "Current period" ? { opacity: .14, color: colorValue } : undefined }
+          : { name, type: "bar", data, barMaxWidth: 22, itemStyle: { borderRadius: 4, color: colorValue } }
+      const option: Option = kind === "trend" ? {
+        grid: { left: 8, right: 14, top: 14, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" },
+        xAxis: { type: "category", data: rows.map(row => row.label), axisLabel: { color: muted, hideOverlap: true, fontSize: 10 } },
+        yAxis: { type: "value", min: 0, axisLabel: { color: muted, hideOverlap: true, fontSize: 10, formatter: (value: number) => format(value) },
+          splitLine: { lineStyle: { color: color("--border") } } },
+        series: [
+          ...(currentVisible ? [series(rows.map(row => row.value), "Current period", palette[0])] : []),
+          ...(priorVisible ? [series(rows.map(row => row.prior ?? 0), "Prior period", palette[1])] : []),
+        ],
+      } : kind === "donut" ? {
         series: [{
-          type: "pie", radius: ["57%", "83%"], label: { show: false },
+          type: "pie", radius: ["76%", "98%"], label: { show: false },
           itemStyle: { borderColor: color("--card"), borderWidth: 2 },
           data: rows.map(row => ({ name: row.label, value: row.value })),
         }],
@@ -72,20 +105,88 @@ export function DashboardChart({ label, rows, kind = "bar", format = value => va
           data: rows.map(row => ({ name: row.label, value: row.value })),
         }],
       }
-      instance.setOption({ ...option, tooltip, color: palette, animation: false }, { notMerge: true })
+      instance.setOption({ ...option, tooltip, textStyle: { fontFamily: styles.fontFamily }, color: palette, animation: false }, { notMerge: true })
+      instance.off("click")
+      instance.off("mouseover")
+      instance.off("mouseout")
+      instance.on("click", ({ dataIndex }) => {
+        const label = rows[dataIndex]?.label
+        setSelected(current => current === label ? undefined : label)
+      })
+      instance.on("mouseover", ({ dataIndex }) => setHovered(rows[dataIndex]?.label))
+      instance.on("mouseout", () => setHovered(undefined))
     }
 
     draw()
     node.addEventListener("chartready", draw)
     const theme = new MutationObserver(draw)
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] })
     return () => {
       node.removeEventListener("chartready", draw)
       theme.disconnect()
     }
-  }, [kind, rows, format])
+  }, [kind, rows, format, view, currentVisible, priorVisible])
 
-  return <div ref={element} role="img"
-    aria-label={label + ". " + rows.map(row => row.label + ": " + format(row.value)).join(". ") + "."}
-    className="min-w-0 w-full" style={{ height: kind === "donut" ? 164 : Math.max(104, rows.length * 34) }} />
+  if (!hasRows) return <p className="py-5 text-sm text-muted-foreground">No records in this selection.</p>
+
+  return <div className="min-w-0">
+    {kind === "trend" && <div className="chart-summary">
+      <div className="chart-main-value" aria-live="polite">
+        <span className="text-xs font-bold text-muted-foreground">{focused?.label ?? (kind === "trend" && !currentVisible ? "Prior period" : label)}</span>
+        <strong>{format(kind === "trend" && !currentVisible ? focused?.prior ?? priorTotal : focused?.value ?? total)}</strong>
+        {hasPrior && currentVisible && priorVisible && <span className="text-xs text-muted-foreground">Prior period {format(focused?.prior ?? priorTotal)}</span>}
+      </div>
+      {kind === "trend" && <ToggleGroup value={[view]} aria-label="Chart view" className="chart-switch" onValueChange={values => {
+        if (values[0] === "line" || values[0] === "bar") setView(values[0])
+      }}>
+        <ToggleGroupItem value="line"><BizlyIcon name="trend" />Line</ToggleGroupItem><ToggleGroupItem value="bar"><BizlyIcon name="columns" />Columns</ToggleGroupItem>
+      </ToggleGroup>}
+      {selected && <Button variant="link" onClick={() => setSelected(undefined)}>Clear selection</Button>}
+      {kind === "trend" && <Button variant="outline" size="sm" onClick={() =>
+        downloadImportCsv("chart-data.csv", hasPrior ? ["Period", "Current", "Prior"] : ["Period", "Current"],
+          rows.map(row => hasPrior ? [row.label, format(row.value), format(row.prior ?? 0)] : [row.label, format(row.value)]))}>
+        Export CSV
+      </Button>}
+    </div>}
+    {hasPrior && <ToggleGroup multiple value={visibleSeries} aria-label="Visible periods" size="sm" variant="outline" className="mt-2 flex-wrap"
+      onValueChange={values => { if (values.length) setVisibleSeries(values) }}>
+      <ToggleGroupItem value="current">Current period</ToggleGroupItem><ToggleGroupItem value="prior">Prior period</ToggleGroupItem>
+    </ToggleGroup>}
+    <div className={kind === "donut" ? "chart-ring" : undefined}>
+      <div className="chart-plot">
+        <div ref={element} role="img"
+          aria-label={label + ". " + (rows.length <= 8 ? rows.map(row => row.label + ": " + format(row.value)).join(". ") + "." : "Exact values are in the chart data table.")}
+          className="min-w-0 w-full" style={{ height: kind === "donut" ? 124 : kind === "trend" ? "var(--atelier-chart-height)" : Math.max(104, rows.length * 26) }} />
+        {kind === "donut" && <div className="chart-ring-center" aria-hidden="true">
+          <span>{focused?.label ?? (label === "Order mix" ? "Orders" : "Total")}</span>
+          <strong>{format(focused?.value ?? total)}</strong>
+          {!focused && <span>Across selection</span>}
+        </div>}
+      </div>
+      {kind === "donut" && <ToggleGroup aria-label={label + " categories"} value={selected ? [selected] : []}
+        className="chart-ring-legend" onValueChange={values => setSelected(values[0])}>
+        {rows.map(({ label, value }, index) => <ToggleGroupItem key={label} value={label} aria-label={label}>
+          <i aria-hidden="true" style={{ background: `var(--chart-${index % 5 + 1})` }} />
+          <span>{label}</span><strong>{format(value)}</strong>
+          <small>{total ? Math.round(100 * value / total) : 0}%</small>
+        </ToggleGroupItem>)}
+      </ToggleGroup>}
+    </div>
+    <details className="chart-data">
+      <summary>View chart data</summary>
+      <Table aria-label={label + " data"}>
+        <TableHeader><TableRow><TableHead>Label</TableHead><TableHead className="text-right">Value</TableHead>
+          {hasPrior && <TableHead className="text-right">Prior period</TableHead>}
+        </TableRow></TableHeader>
+        <TableBody>{rows.map(row => <TableRow key={row.label}>
+          <TableCell>{kind === "trend"
+            ? <Button variant="link" size="xs" aria-pressed={selected === row.label}
+              onClick={() => setSelected(value => value === row.label ? undefined : row.label)}>{row.label}</Button>
+            : row.label}</TableCell>
+          <TableCell className="text-right tabular-nums">{format(row.value)}</TableCell>
+          {hasPrior && <TableCell className="text-right tabular-nums">{format(row.prior ?? 0)}</TableCell>}
+        </TableRow>)}</TableBody>
+      </Table>
+    </details>
+  </div>
 }

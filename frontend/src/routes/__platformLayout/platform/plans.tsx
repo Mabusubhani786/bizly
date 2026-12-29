@@ -1,7 +1,7 @@
+import { BizlyIcon } from "@/components/bizly-icon"
 import { toast } from "@/components/ui/toast"
 import { useState } from "react"
-import { createFileRoute, useRouter, type SearchSchemaInput } from "@tanstack/react-router"
-import { Plus } from "lucide-react"
+import { createFileRoute, stripSearchParams, useRouter, type SearchSchemaInput } from "@tanstack/react-router"
 import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { SheetTrigger } from "@/components/ui/sheet"
@@ -14,8 +14,10 @@ import { Switch } from "@/components/ui/switch"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
 import { ApiError, platformRequest, type PageInfo } from "@/lib/api"
+import { WorkspaceSearch } from "@/components/workspace-search"
 import { WorkspacePagination } from "@/components/workspace-pagination"
-import { WorkspaceTable } from "@/components/workspace-table"
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import type { PlatformPlan } from "@/lib/platform-types"
 
 export const Route = createFileRoute("/__platformLayout/platform/plans")({
@@ -24,18 +26,22 @@ export const Route = createFileRoute("/__platformLayout/platform/plans")({
   pendingMinMs: 0,
   pendingComponent: () => <PlatformPageSkeleton page="Plans" />,
   errorComponent: PlatformPageError,
-  validateSearch: (search: { page?: unknown } & SearchSchemaInput) => ({
+  search: { middlewares: [stripSearchParams({ page: 1, q: "", status: "" })] },
+  validateSearch: (search: { page?: unknown; q?: unknown; status?: unknown } & SearchSchemaInput) => ({
+    q: typeof search.q === "string" ? search.q.slice(0, 150) : "",
+    status: search.status === "active" || search.status === "retired" ? search.status : "",
     page: typeof search.page === "number" && Number.isSafeInteger(search.page) && search.page > 0 ? search.page : 1,
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ abortController, deps }) => platformRequest<{ plans: PlatformPlan[]; pagination: PageInfo }>(
-    `/plans?page=${deps.page}&limit=25`, { signal: abortController.signal }),
+    `/plans?${new URLSearchParams({ page: String(deps.page), limit: "25", q: deps.q, status: deps.status })}`, { signal: abortController.signal }),
   component: Plans,
 })
 
 function Plans() {
   const { plans, pagination } = Route.useLoaderData()
   const navigate = Route.useNavigate()
+  const search = Route.useSearch()
   const router = useRouter()
   const [panel, setPanel] = useState<{ mode: "create" } | { mode: "view" | "edit"; plan: PlatformPlan } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -74,7 +80,7 @@ function Plans() {
     <WorkspaceSheetRoot open={panel !== null} busy={busy} onClose={() => setPanel(null)}>
       <PlatformTabs page="Plans" actions={
         <SheetTrigger render={<Button />} onClick={() => { setPanel({ mode: "create" }) }}>
-          <Plus aria-hidden data-icon="inline-start" /> Create plan
+          <BizlyIcon name="plus" aria-hidden data-icon="inline-start" /> Create plan
         </SheetTrigger>
       } />
       {panel && (
@@ -132,21 +138,40 @@ function Plans() {
           )}
         </WorkspaceSheet>
       )}
-      <div className="mt-5">
-        <WorkspaceTable label="Subscription plans" rows={plans} rowKey={item => item.id} emptyMessage="No plans yet."
-          columns={[
-            { key: "name", label: "Plan", cell: item => <div><h2 className="font-semibold">{item.name}</h2><span className="text-xs text-muted-foreground">{item.code}</span></div> },
-            { key: "rate", label: "Rate", cell: item => planRate(item) },
-            { key: "staff", label: "Staff limit", className: "hidden sm:table-cell", cell: item => item.staff_limit },
-            { key: "location", label: "Location limit", className: "hidden sm:table-cell", cell: item => item.location_limit },
-            { key: "availability", label: "Availability", cell: item => <Badge variant="status" data-status={item.is_active ? "active" : "retired"}>{item.is_active ? "Active" : "Retired"} · {item.billing_period}</Badge> },
-            { key: "actions", label: "Actions", className: "w-px text-right", cell: item => <ButtonGroup aria-label={`Actions for ${item.name}`}>
-                <SheetTrigger render={<Button size="xs" variant="outline" />} onClick={() => { setPanel({ mode: "view", plan: item }) }}>View plan</SheetTrigger>
-                <SheetTrigger render={<Button size="xs" variant="outline" />} onClick={() => { setPanel({ mode: "edit", plan: item }) }}>Edit plan</SheetTrigger>
-              </ButtonGroup> },
-          ]} />
-      </div>
-      <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { page } })} />
+      <div className="mt-4"><WorkspaceSearch label="Search plans" query={search.q} placeholder="Plan name or code"
+        onSearch={(q, fields) => void navigate({ search: { q, page: 1, status: String(fields.get("status") ?? "") } })}>
+        <Field><FieldLabel htmlFor="plan-status-filter">Status</FieldLabel>
+          <WorkspaceCombobox key={search.status} id="plan-status-filter" name="status" defaultValue={search.status}
+            options={[{ value: "", label: "All statuses" }, { value: "active", label: "Active" }, { value: "retired", label: "Retired" }]} />
+        </Field>
+      </WorkspaceSearch></div>
+      {plans.length > 0 ? <ul aria-label="Subscription plans" className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {plans.map(item => <li key={item.id} className="min-w-0">
+          <Card className="h-full rounded-xl">
+            <CardHeader>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 className="font-[family-name:var(--hospitality-display)] text-2xl wrap-anywhere">{item.name}</h2>
+                <Badge variant="status" data-status={item.is_active ? "active" : "retired"}>{item.is_active ? "Active" : "Retired"}</Badge>
+              </div>
+              <p className="text-sm text-muted-foreground">{item.code}</p>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <p className="font-bold text-primary tabular-nums">{planRate(item)} <span className="text-sm font-normal text-muted-foreground">{item.billing_period}</span></p>
+              <dl className="grid grid-cols-2 gap-3 border-t pt-3 text-sm">
+                <div><dt className="text-muted-foreground">Staff limit</dt><dd>{item.staff_limit}</dd></div>
+                <div><dt className="text-muted-foreground">Location limit</dt><dd>{item.location_limit}</dd></div>
+              </dl>
+            </CardContent>
+            <CardFooter className="mt-auto">
+              <ButtonGroup aria-label={`Actions for ${item.name}`}>
+                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => setPanel({ mode: "view", plan: item })}>View plan</SheetTrigger>
+                <SheetTrigger render={<Button size="sm" variant="outline" />} onClick={() => setPanel({ mode: "edit", plan: item })}>Edit plan</SheetTrigger>
+              </ButtonGroup>
+            </CardFooter>
+          </Card>
+        </li>)}
+      </ul> : <Empty><EmptyHeader><EmptyDescription>No plans yet.</EmptyDescription></EmptyHeader></Empty>}
+      <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { ...search, page } })} />
     </WorkspaceSheetRoot>
   )
 }

@@ -1,4 +1,5 @@
 import RestController, { auditActor, isObject, isRecordReference, RequestError } from "@/helper/rest.controller.ts";
+import { sql } from "drizzle-orm";
 import { menus } from "../../drizzle/schema.ts";
 import { recordCatalogCreation } from "../db/catalog-notifications.ts";
 import { requireAvailableMenuItem, unpublishMenu } from "../db/menu-catalog.ts";
@@ -9,6 +10,10 @@ export default new RestController(menus, {
   order: ["name"],
   writable: ["name", "description", "is_active", "is_published", "public_token", "items", "schedule"],
   softDelete: menus.is_deleted,
+  summary: {
+    published: sql<number>`count(*) filter (where ${menus.is_published})::integer`,
+    drafts: sql<number>`count(*) filter (where not ${menus.is_published})::integer`,
+  },
   preSave(values) {
     const schedule = values.schedule;
     const isTime = (value: unknown) => typeof value === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
