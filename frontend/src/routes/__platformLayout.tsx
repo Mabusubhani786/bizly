@@ -1,6 +1,8 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
 import { BizlyIcon } from "@/components/bizly-icon"
+import { LogoutConfirmation } from "@/components/logout-confirmation"
 import { WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
+import { AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader,
@@ -26,6 +28,7 @@ export const Route = createFileRoute("/__platformLayout")({
 
 function PlatformLayout() {
   const account = Route.useLoaderData()
+  const session = readPlatformSession()
   const navigate = useNavigate()
   const signOut = async () => {
     try { await signOutPlatform() } catch { /* The browser session was cleared. */ }
@@ -50,7 +53,11 @@ function PlatformLayout() {
             <p className="truncate font-medium">{account.user_name}</p>
             <p className="truncate text-sidebar-muted">{account.email}</p>
           </div>
-          <Button variant="ghost" className="border-sidebar-border text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring" onClick={() => void signOut()}><BizlyIcon name="logout" />Sign out</Button>
+          <LogoutConfirmation onLogout={signOut} name={account.user_name} email={account.email} expiresAt={session?.access_expires_at}>
+            <AlertDialogTrigger render={<Button variant="ghost" className="border-sidebar-border text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring" />}>
+              <BizlyIcon name="logout" aria-hidden data-icon="inline-start" />Log out
+            </AlertDialogTrigger>
+          </LogoutConfirmation>
         </SidebarFooter>
       </Sidebar>
     }><Outlet /></WorkspaceShell>
