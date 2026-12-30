@@ -21,8 +21,10 @@ export const Route = createFileRoute("/bill/$code")({
       throw redirect({ to: signInPath() })
     }
   },
-  loader: ({ params }) => getVendorReceipt(params.code),
-  pendingComponent: () => <main className="mx-auto max-w-xl p-6"><Skeleton className="h-48" /></main>,
+  loader: ({ params, abortController }) => getVendorReceipt(params.code, abortController.signal),
+  pendingComponent: () => <main className="mx-auto max-w-xl p-6">
+    <div role="status" aria-label="Loading bill"><Skeleton aria-hidden="true" className="h-48" /></div>
+  </main>,
   errorComponent: () => <main className="mx-auto max-w-xl space-y-4 p-6">
     <h1 className="text-xl font-semibold">Bill unavailable</h1>
     <p>Check the vendor workspace or try again after the sale has synced.</p>

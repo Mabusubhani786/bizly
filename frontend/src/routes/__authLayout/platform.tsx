@@ -28,7 +28,7 @@ function PlatformSignIn() {
       <h1 className="font-display text-4xl leading-tight">Platform admin sign-in</h1>
       {checkFailed && <p role="status" className="text-sm text-muted-foreground">We couldn’t verify your session. You can try signing in again.</p>}
       <SignInForm extraFields={<Collapsible>
-        <CollapsibleTrigger render={<Button variant="link" size="xs" />}>Set up or recover a passkey</CollapsibleTrigger>
+        <CollapsibleTrigger render={<Button variant="link" size="sm" />}>Set up or recover a passkey</CollapsibleTrigger>
         <CollapsibleContent>
           <Field className="mt-2"><FieldLabel htmlFor="platform-passkey-setup">Administrator setup code</FieldLabel>
             <Input id="platform-passkey-setup" type="password" autoComplete="off" maxLength={72}

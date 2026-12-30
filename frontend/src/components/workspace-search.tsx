@@ -47,7 +47,7 @@ export function WorkspaceSearch({ label, query, placeholder, children, actions, 
               }} />
             <InputGroupAddon><BizlyIcon name="search" /></InputGroupAddon>
             {(draft.value || query) && <InputGroupAddon align="inline-end" className="py-0">
-              <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={event => {
+              <InputGroupButton size="icon-sm" aria-label="Clear search" onClick={event => {
                 const form = event.currentTarget.form
                 clearTimeout(timer.current)
                 setDraft({ query, value: "", pending: query && form ? "" : undefined })

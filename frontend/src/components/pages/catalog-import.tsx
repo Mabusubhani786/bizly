@@ -92,10 +92,11 @@ export function CatalogImport({ locations, onImported }: {
         ? previousSaved : previousSaved + result.total - result.failed
       setOutcomes(current => ({ ...current, [stepIndex]: { kind: "imported", result, saved } }))
       setCorrecting(false)
+      const type = result.failed === 0 ? "success" : result.failed === result.total ? "error" : "warning"
       toast.add({
         title: `${step.label} import finished.`,
         description: `${result.total - result.failed} saved · ${result.failed} failed.`,
-        type: result.failed ? "warning" : "success",
+        type,
       })
       onImported()
     } catch (error) {

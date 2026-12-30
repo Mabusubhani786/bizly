@@ -186,7 +186,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
       </ToggleGroup>}
     </div>
     <Collapsible className="chart-data">
-      <CollapsibleTrigger render={<Button variant="link" size="xs" className="group" />}>
+      <CollapsibleTrigger render={<Button variant="link" size="sm" className="group" />}>
         <BizlyIcon name="chev" data-icon="inline-start" className="group-data-[panel-open]:rotate-90" />View chart data
       </CollapsibleTrigger>
       <CollapsibleContent>
@@ -196,7 +196,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
           </TableRow></TableHeader>
           <TableBody>{rows.map(row => <TableRow key={row.label}>
             <TableCell>{kind === "trend"
-              ? <Button variant="link" size="xs" aria-pressed={selected === row.label}
+              ? <Button variant="link" size="sm" aria-pressed={selected === row.label}
                 onClick={() => setSelected(value => value === row.label ? undefined : row.label)}>{row.label}</Button>
               : row.label}</TableCell>
             <TableCell className="text-right tabular-nums">{format(row.value)}</TableCell>

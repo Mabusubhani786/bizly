@@ -194,6 +194,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const [ledgerSummary, setLedgerSummary] = useState<Record<string, number>>()
   const [cashReview, setCashReview] = useState<{ id: string; result?: RecordRow; error?: string }>()
   const [revision, setRevision] = useState(0)
+  const [availabilityRevision, setAvailabilityRevision] = useState(0)
   const [result, setResult] = useState<{ key: string; rows: RecordRow[]; pagination?: PageInfo; details?: RecordRow; error?: string }>()
   const [panel, setPanel] = useState<RecordPanel | null>(orderPage && currentFilters.newOrder ? { mode: "create" } : null)
   const orderActivity = useOrderActivity(orderPage ? "today" : analytics ? period : "", analytics ? location : "", revision)
@@ -267,11 +268,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           details: response.key_value })
       },
       error => {
-        if (!abort.signal.aborted) setResult({ key, rows: [], error: errorText(error) })
+        if (!abort.signal.aborted) setResult(current => current?.key === key
+          ? current : { key, rows: [], error: errorText(error) })
       },
     )
     return () => abort.abort()
-  }, [key, url])
+  }, [availabilityRevision, key, url])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -351,7 +353,8 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         ...current,
         rows: current.rows.map(row => row.uuid === record.uuid ? { ...row, ...saved } : row),
       })
-      setRevision(current => current + 1)
+      if (field === "is_available") setAvailabilityRevision(current => current + 1)
+      else setRevision(current => current + 1)
       toast.add({
         title: field === "is_available" ? "Availability updated." : `${recordLabel(config.singular)} ${active ? "activated" : "deactivated"}.`,
         type: "success",
@@ -454,12 +457,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     cell: recordActions,
   })
 
-  function recordActions(record: RecordRow, size: "xs" | "sm" = "xs") {
+  function recordActions(record: RecordRow) {
     return <div className="inline-flex items-center gap-1">
-      <SheetTrigger render={<Button variant="outline" size={size} />} onClick={() => show({ mode: "view", row: record })}>
+      <SheetTrigger render={<Button variant="outline" size="sm" />} onClick={() => show({ mode: "view", row: record })}>
         View<ArrowUpRight aria-hidden data-icon="inline-end" />
       </SheetTrigger>
-      {canDelete && <SheetTrigger disabled={busy} render={<Button variant="outline" size={size}
+      {canDelete && <SheetTrigger disabled={busy} render={<Button variant="outline" size="sm"
         className="text-destructive hover:text-destructive" aria-label={`Delete ${String(record.name ?? config.singular)}`} />}
         onClick={() => show({ mode: "delete", row: record })}>
         <Trash2 aria-hidden data-icon="inline-start" />Delete
@@ -499,10 +502,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
     }
   }
 
-  const productViewControl = <ToggleGroup aria-label="Product catalog view" className="view-switch" variant="outline" value={[productGallery ? "gallery" : "list"]}
+  const productViewControl = <ToggleGroup aria-label="Product catalog view" className="view-switch" variant="outline" size="sm" spacing={1} value={[productGallery ? "gallery" : "list"]}
         onValueChange={values => { if (values[0] === "list" || values[0] === "gallery") setProductView(values[0]) }}>
-        <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" /><span>List</span></ToggleGroupItem>
-        <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" /><span>Gallery</span></ToggleGroupItem>
+        <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" aria-hidden data-icon="inline-start" /><span>List</span></ToggleGroupItem>
+        <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" aria-hidden data-icon="inline-start" /><span>Gallery</span></ToggleGroupItem>
       </ToggleGroup>
 
   const search = config.searchPlaceholder && <WorkspaceSearch key={config.endpoint} live={!audit} label={`Search ${workspace.label.toLowerCase()}`}
@@ -702,7 +705,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
               </div>
               {typeof record.is_available === "boolean" && <ActivityBadge active={record.is_available} availability />}
             </div>
-            <div className="workspace-product-actions">{recordActions(record, "sm")}</div>
+            <div className="workspace-product-actions [&>div]:flex-wrap">{recordActions(record)}</div>
           </li>)}
         </ul>
       ) : (
@@ -844,10 +847,10 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                     <Badge variant="status" data-status={String(panel.row.status)}>{recordLabel(String(panel.row.status))}</Badge>
                   </div>}
                   {activityField && <Field orientation="horizontal" data-disabled={busy || undefined}
-                    className="justify-between rounded-lg border px-3 py-2">
-                    <FieldLabel htmlFor="workspace-record-status">{activityField === "is_available" ? "Availability" : "Status"}</FieldLabel>
+                    className={activityField === "is_available" ? undefined : "justify-between rounded-lg border px-3 py-2"}>
+                    <FieldLabel htmlFor="workspace-record-status">{activityField === "is_available" ? "Available" : "Status"}</FieldLabel>
                     <span className="flex items-center gap-2">
-                      <span aria-hidden="true">{activityLabel(panel.row[activityField] === true, activityField === "is_available")}</span>
+                      {activityField === "is_active" && <span aria-hidden="true">{activityLabel(panel.row.is_active === true, false)}</span>}
                       <Switch id="workspace-record-status" disabled={busy} checked={panel.row[activityField] === true}
                         onCheckedChange={active => {
                           if (!active && workspace.id === "menus" && panel.row.is_published === true) {

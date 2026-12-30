@@ -93,6 +93,7 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly", pass
             <InputGroupAddon align="inline-end">
               <InputGroupButton
                 type="button"
+                size="icon-sm"
                 // aria-pressed, not just an icon swap: a screen reader user needs
                 // to know the field is currently exposed.
                 aria-pressed={revealed}

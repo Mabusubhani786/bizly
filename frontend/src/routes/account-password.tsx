@@ -37,7 +37,7 @@ function AccountPassword() {
     try {
       if (request) {
         await requestVendorPasswordReset(workspace.trim(), String(form.get("email")))
-        toast.add({ title: "If this account can be reset, an email will be sent.", type: "success" })
+        toast.add({ title: "If this account can be reset, an email will be sent.", type: "info" })
       } else {
         if (changing) {
           await changeAccountPassword(String(form.get("current")), password)

@@ -54,8 +54,10 @@ export const Route = createFileRoute("/__mainLayout")({
     }
     const page = workspacePage(vendorPages, location.pathname)
     const fresh = session.user_data.role_code === "VENDOR_STAFF" && !!page && !page.roles.includes("VENDOR_STAFF")
-    const account = await getUserById(session.user_uuid, { fresh }).catch(() => session.user_data)
-    const profile = page?.id === "dashboard" ? await readVendorProfile().catch(() => null) : null
+    const [account, profile] = await Promise.all([
+      getUserById(session.user_uuid, { fresh }).catch(() => session.user_data),
+      page?.id === "dashboard" ? readVendorProfile().catch(() => null) : null,
+    ])
     if (account.role_code === "VENDOR_OWNER" && profile?.setup_required && !profile.setup_completed) {
       throw redirect({ to: "/settings", replace: true })
     }
@@ -127,7 +129,7 @@ function AppSidebar() {
                 const pages = "children" in item ? item.children : [item]
                 const selected = pages.some(active)
                 return <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton render={<Link to={pages[0].path} aria-label={item.label} aria-current={selected ? "true" : undefined} />}
+                  <SidebarMenuButton render={<Link to={pages[0].path} preload="intent" aria-label={item.label} aria-current={selected ? "true" : undefined} />}
                     onClick={() => setOpenMobile(false)} tooltip={item.label} isActive={selected}>
                     <BizlyIcon name={workspaceIcon(item)} /><span>{item.label}</span>
                   </SidebarMenuButton>

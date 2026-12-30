@@ -160,7 +160,7 @@ function Vendors() {
 
   const columns: WorkspaceColumn<PlatformVendor>[] = [
     { key: "vendor", label: "Vendor", cell: vendor => (
-      <SheetTrigger render={<Button variant="ghost" size="xs" disabled={busy} />} onClick={() => openVendor(vendor)}>
+      <SheetTrigger render={<Button variant="ghost" size="sm" disabled={busy} />} onClick={() => openVendor(vendor)}>
         {vendor.business_name}
       </SheetTrigger>
     ) },
@@ -274,10 +274,10 @@ function Vendors() {
       <section className="mt-5 flex flex-col gap-3" aria-labelledby="vendor-directory-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="vendor-directory-title" className="text-lg font-semibold tracking-tight">Vendor directory</h2>
-          <ToggleGroup aria-label="Vendor directory view" className="view-switch" variant="outline" value={[view]}
+          <ToggleGroup aria-label="Vendor directory view" className="view-switch" variant="outline" size="sm" spacing={1} value={[view]}
             onValueChange={selection => setView(selection[0] ?? view)}>
-            <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" /><span>List</span></ToggleGroupItem>
-            <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" /><span>Gallery</span></ToggleGroupItem>
+            <ToggleGroupItem value="list" aria-label="List"><BizlyIcon name="list" aria-hidden data-icon="inline-start" /><span>List</span></ToggleGroupItem>
+            <ToggleGroupItem value="gallery" aria-label="Gallery"><BizlyIcon name="grid" aria-hidden data-icon="inline-start" /><span>Gallery</span></ToggleGroupItem>
           </ToggleGroup>
         </div>
         {view === "gallery" && vendors.length > 0 ? <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

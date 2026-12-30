@@ -1465,13 +1465,11 @@ body {
   .hospitality-feature-actions :is(a, button) { min-height: 41px; font-size: 11px; }
 }
 
-.view-switch { display: inline-flex; flex-shrink: 0; gap: 3px; padding: 3px; border: 1px solid var(--atelier-edge); border-radius: 10px; background: var(--atelier-soft); }
-.view-switch button { min-height: 31px; padding: 6px 9px; gap: 5px; border-radius: 7px; border: 1px solid transparent; background: transparent; font-size: 11px; font-weight: 700; color: var(--muted-foreground); }
-.view-switch button svg { width: 16px; height: 16px; }
+.view-switch { flex-shrink: 0; padding: 2px; border: 1px solid var(--atelier-edge); border-radius: 10px; background: var(--atelier-soft); }
+.view-switch button { border-color: transparent; color: var(--muted-foreground); }
 .view-switch button[aria-pressed="true"] { background: var(--card); color: var(--primary); border-color: var(--atelier-edge); box-shadow: 0 2px 5px #00000009; }
 @media (max-width: 520px) {
   .workspace-search [data-slot="field-group"]:has(> [data-slot="field"]:nth-child(3)) > [data-slot="field"]:first-child { flex-basis: 100%; }
-  .view-switch button { padding: 6px 8px; }
   .view-switch button span { display: none; }
 }
 
@@ -1548,10 +1546,6 @@ body {
 .order-detail-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .order-detail-summary strong { font-family: var(--font-display); font-size: clamp(33px, 3vw, 45px); line-height: 1.1; font-weight: 400; }
 
-/* The reference toast stays clear of record controls beneath it. */
-[data-slot="toast"] { pointer-events: none; }
-[data-slot="toast"] :is([data-slot="toast-close"], [data-slot="toast-action"]) { pointer-events: auto; }
-
 .records-toolbar { padding: 14px 16px; border-bottom: 1px solid var(--atelier-edge); }
 .checkout-fields { padding: 13px; border: 1px solid var(--atelier-edge); border-radius: 13px; background: var(--atelier-soft); }
 @media (max-width: 520px) { .records-toolbar { padding: 11px; } }
@@ -1581,7 +1575,7 @@ body {
   --atelier-stat-y: 14px;
   --atelier-stat-icon: 30px;
   --atelier-card-radius: 11px;
-  --atelier-control: 20px;
+  --atelier-control: 1.75rem;
   --atelier-control-small: 18px;
   --atelier-input-height: 26px;
   --atelier-chart-height: 240px;
@@ -1611,7 +1605,7 @@ body {
     --atelier-edge-space: 14px; --atelier-stack: 16px; --atelier-panel-gap: 12px;
     --atelier-panel-x: 14px; --atelier-panel-y: 12px; --atelier-sheet-inset: 12px;
     --atelier-stat-x: 12px; --atelier-stat-icon: 26px;
-    --atelier-control: 24px; --atelier-control-small: 22px; --atelier-input-height: 28px;
+    --atelier-control-small: 22px; --atelier-input-height: 28px;
     --atelier-chart-height: 218px;
   }
 }
@@ -1794,16 +1788,9 @@ body { font-size: 12px; }
 .report-options [role="checkbox"] { width: 12px; height: 12px; }
 
 :is(.workspace-content, .workspace-sheet, .hospitality-page, .workspace-header, .workspace-appearance, .workspace-command)
-  :is([data-slot="button"], [data-slot="sheet-trigger"], [data-slot="sheet-close"], [data-slot="sidebar-trigger"], .command-trigger):not(.checkout-product, .theme-tile, [role="tab"]) {
-  min-height: var(--atelier-control); height: auto; gap: 3px; padding: 2px 5px;
-  border-radius: 4px; font-size: 10px; line-height: 12px; white-space: normal;
+  :is([data-slot="button"], [data-slot="sheet-trigger"], [data-slot="sheet-close"]):not(.checkout-product, .theme-tile, [role="tab"]) {
+  border-radius: 4px;
 }
-:is(.workspace-header, .workspace-content, .workspace-sheet, .hospitality-page, .workspace-appearance)
-  [data-slot="button"]:is([data-size="icon"], [data-size="icon-sm"], [data-size="icon-xs"]) {
-  width: var(--atelier-control); min-width: var(--atelier-control); padding: 0;
-}
-:is(.workspace-content, .workspace-sheet, .hospitality-page, .workspace-header, .workspace-appearance, .workspace-command)
-  :is([data-slot="button"], [data-slot="sheet-trigger"], [data-slot="sheet-close"]):not(.checkout-product, .theme-tile) > svg { width: 12px; height: 12px; flex-shrink: 0; }
 :is(.workspace-content, .workspace-sheet, .hospitality-page, .workspace-appearance, .workspace-command)
   :is([data-slot="input"], [data-slot="input-group"], [data-slot="select-trigger"], .workspace-combobox) {
   min-height: var(--atelier-input-height); height: var(--atelier-input-height);

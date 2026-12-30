@@ -95,7 +95,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
     </FieldGroup></form>
     {(account.role_code === "VENDOR_OWNER" || account.permissions.includes("tenant.inventory.adjust")) && !!tracked.length &&
       <Collapsible className="border-t pt-3">
-        <CollapsibleTrigger render={<Button variant="link" size="xs" />}>Record a stock change</CollapsibleTrigger>
+        <CollapsibleTrigger render={<Button variant="link" size="sm" />}>Record a stock change</CollapsibleTrigger>
         <CollapsibleContent>
           <form onSubmit={event => {
             event.preventDefault()

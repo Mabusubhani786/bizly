@@ -40,7 +40,7 @@ function ActivityHeatmap({ rows }: { rows: AnalyticsChartData["heat"] }) {
         <span key={day} className="self-center font-medium">{day}</span>,
         ...hours.map(hour => {
           const count = counts.get(index + 1 + ":" + hour) ?? 0
-          return <Button key={day + hour} type="button" variant="outline" size="xs" className="heat-cell"
+          return <Button key={day + hour} type="button" variant="outline" size="sm" className="heat-cell"
             style={{ "--heat": `${Math.round(count / max * 45)}%` } as React.CSSProperties}
             aria-label={`${day} from ${hourLabel(hour)}: ${count} orders`} aria-pressed={selected?.day === index + 1 && selected.hour === hour}
             onClick={() => setSelected({ day: index + 1, hour })}>{count}</Button>

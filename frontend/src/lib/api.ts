@@ -420,7 +420,7 @@ export type VendorReceipt = {
   paymentMethods: string[]
 }
 
-export const getVendorReceipt = (code: string) => request<VendorReceipt>("/receipts/" + encodeURIComponent(code))
+export const getVendorReceipt = (code: string, signal?: AbortSignal) => request<VendorReceipt>("/receipts/" + encodeURIComponent(code), { signal })
 
 export const retryVendorUpload = (id: string, note: string) =>
   request<{ reference: string; status: string }>(`/vendor/held-uploads/${encodeURIComponent(id)}/retry`,
