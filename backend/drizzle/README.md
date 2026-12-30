@@ -16,6 +16,8 @@ The Owner and Staff of one vendor share its database. The parent directory store
 | [parent.sql](./parent.sql) | Platform users and sessions, vendor registry and sites, plans and subscriptions, activation, images, lifecycle, and platform jobs |
 | [vendor.sql](./vendor.sql) | The schema shared by every vendor, including users, locations, catalog, orders, payments, inventory, devices, cash sessions, reporting, and audit |
 
+Vendor migrations also reserve the `auth`, `extensions`, `graphql`, `graphql_public`, `pgbouncer`, `realtime`, `storage`, and `vault` namespaces. They are empty on new vendors. The managed Supabase services use the project's default `postgres` database. `vendor.sql` exports these namespaces and the `drizzle` schema without Drizzle's migration history table. Run `npm run db:migrate` to add them to existing ready vendor databases.
+
 Each file contains the current table definitions, types, defaults, indexes, and row-level security settings. Primary keys, unique constraints, checks, and foreign keys appear inside their `CREATE TABLE` definitions. Tables are ordered so referenced tables exist before their foreign keys are declared. To regenerate the files after a Drizzle migration, run these commands from `backend/` with PostgreSQL 19 tools. Set `PG_BIN` if the binaries are outside the path returned by `pg_config --bindir`.
 
 ```sh
@@ -62,7 +64,9 @@ npm run db:setup
 
 `db:setup` creates or migrates `bizly` using [the parent migrations](./parent/migrations), seeds Starter, Growth, and Business, and provisions configured vendor databases using [the trading migrations](./migrations). [parent.sql](./parent.sql) and [vendor.sql](./vendor.sql) are generated schema exports for inspection.
 
-Set `POST_INSTALL_USER_PASSWORD` to enable password sign-in for the Owner and Staff accounts seeded by `db:setup`. Setup stores a separately salted bcrypt hash for each account and requires a password change at first sign-in. Rerunning setup preserves passwords for active users. When the setting is empty, the seeded accounts remain invited.
+For new plans, `post-install.json` accepts `monthly_price_minor`, `quarterly_price_minor`, and `yearly_price_minor`. Supply `rate_currency` when a price is set. Discount and tax use basis points, where 100 bps is 1%. Rerunning setup preserves the pricing already saved for existing plans.
+
+Set `POST_INSTALL_USER_PASSWORD` to prepare password sign-in for the Owner and Staff accounts seeded by `db:setup`. New vendors remain Pending until manually activated in the platform vendor directory. Setup stores a separately salted bcrypt hash for each account and requires a password change at first sign-in. Rerunning setup preserves passwords for active users. When the setting is empty, the seeded accounts remain invited.
 
 Setup generates and stores a separate encrypted password for each vendor login. It keeps stored passwords on repeat runs. If a dedicated login survived a reset and its credential is missing, setup assigns a new password and verifies the connection before marking the vendor ready. Recovery checks that the login has no unrelated database dependencies and that any existing vendor database belongs to the matching registry organization.
 
@@ -70,7 +74,7 @@ Supavisor can temporarily reject the saved password after rotation. Setup backs 
 
 Post-installation also creates and verifies the private `bizly` bucket when Supabase Storage is configured. Database-only installs skip bucket setup. Run `npm run storage:setup` from `backend/` to set up just the bucket.
 
-For a local demo, set `DATABASE_URL` to a loopback PostgreSQL server and `SUPER_ADMIN_EMAIL` to the demo admin email, then run `npm run db:setup -- --local-demo`. The installer activates the sample vendors and configures the Super Admin and sample Owner and Staff accounts with the shared password `Bizly_786!`, stored as bcrypt hashes. Vendor sign-in takes the organization code and a username such as `roastery_coffee_house_owner` or `roastery_coffee_house_staff`. The parent account's database username is `super_admin`.
+For a local demo, set `DATABASE_URL` to a loopback PostgreSQL server and `SUPER_ADMIN_EMAIL` to the demo admin email, then run `npm run db:setup -- --local-demo`. The installer leaves a newly seeded vendor Pending and configures the Super Admin and sample Owner and Staff accounts with the shared password `Bizly_786!`, stored as bcrypt hashes. After activation, vendor sign-in takes the organization code and the username `chutneys_owner` or `chutneys_staff`. The parent account's database username is `bizly`.
 
 To reset an existing marked demo vendor, run `node --import tsx src/db/reset-demo-user-passwords.ts --organization <code> --confirm <code>` from `backend/`.
 
@@ -80,7 +84,7 @@ The Super Admin signs in at `/platform` in the browser or posts `password` and e
 
 [post-install.json](./post-install.json) defines the plan catalog, the default plan for new vendors, shared setup defaults, and the vendors to provision or migrate. Starter is the default. Rerunning setup preserves existing plan settings and vendor assignments. Edit the `vendors` array to choose the targets. Each entry has a business name, optional description, and Owner email and phone. Override the shared regional defaults with an entry's `organization_details`, or supply its existing `organization_code` when an earlier installation used a different database name. The installer validates the complete JSON before applying trading migrations to the listed targets. Existing vendors outside the list are skipped.
 
-Roastery Coffee House, Chutneys, and MSR Supermarket each get an invited Vendor Owner and Vendor Staff account in their own database. Staff start with no optional permissions, a zero discount limit, and revenue visibility off. `bizly.public.user` holds the single Super Admin account. Vendor accounts use the PRD roles in their own databases. The installer prints each organization code, database name, and runtime role. The operator needs `CREATEDB` and permission to create missing login roles. Rerunning preserves existing passwords and permissions.
+Chutneys is the only seeded vendor and gets a Vendor Owner and Vendor Staff account in its database. Staff start with no optional permissions, a zero discount limit, and revenue visibility off. `bizly.public.user` holds the single Super Admin account. Vendor accounts use the PRD roles in their own databases. The installer prints each organization code, database name, and runtime role. The operator needs `CREATEDB` and permission to create missing login roles. Rerunning preserves existing passwords and permissions.
 
 The registry's `vendor_name` is the PostgreSQL database name. New names use lowercase words separated by underscores, such as `roastery_coffee_house`. Provisioning generates a separate unique eight-character `organization_code` with lowercase letters, digits, and at least one underscore. The migration preserves existing database names and codes. The parent stores Owner contacts in `vendor_owner` and the encrypted database password in `vendor_database_credential`. Listing and provisioning commands print no passwords.
 

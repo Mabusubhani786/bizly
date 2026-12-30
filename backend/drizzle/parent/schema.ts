@@ -18,7 +18,7 @@ export const platformSite = pgTable("site", {
 
 export const platformAdmins = pgTable("user", {
   id: recordId(),
-  user_name: text().default("super_admin").notNull().unique(),
+  user_name: text().default("bizly").notNull().unique(),
   email: varchar({ length: 320 }).notNull().unique(),
   password: text().notNull(),
   role_code: text({ enum: ["SUPER_ADMIN"] }).default("SUPER_ADMIN").notNull().unique(),
@@ -46,12 +46,30 @@ export const plans = pgTable("plan", {
   price_minor: bigint({ mode: "number" }),
   price_currency: varchar({ length: 3 }),
   billing_period: text().default("monthly").notNull(),
+  monthly_price_minor: bigint({ mode: "number" }),
+  quarterly_price_minor: bigint({ mode: "number" }),
+  yearly_price_minor: bigint({ mode: "number" }),
+  rate_currency: varchar({ length: 3 }),
+  discount_bps: integer().default(0).notNull(),
+  tax_bps: integer().default(0).notNull(),
   ...auditFields(),
 }, (t) => [
   check("plans_staff_limit_check", sql`${t.staff_limit} >= 0`),
   check("plans_location_limit_check", sql`${t.location_limit} >= 1`),
   check("plans_price_check", sql`(${t.price_minor} is null and ${t.price_currency} is null) or (${t.price_minor} >= 0 and ${t.price_currency} ~ '^[A-Z]{3}$' and ${t.price_minor} is not null and ${t.price_currency} is not null)`),
   check("plans_billing_period_check", sql`${t.billing_period} in ('monthly', 'yearly')`),
+  check("plans_period_prices_check", sql`
+    ${t.monthly_price_minor} >= 0 and
+    ${t.quarterly_price_minor} >= 0 and
+    ${t.yearly_price_minor} >= 0
+  `),
+  check("plans_rate_currency_check", sql`
+    (num_nonnulls(${t.monthly_price_minor}, ${t.quarterly_price_minor}, ${t.yearly_price_minor}) = 0 and ${t.rate_currency} is null)
+    or (num_nonnulls(${t.monthly_price_minor}, ${t.quarterly_price_minor}, ${t.yearly_price_minor}) > 0
+      and ${t.rate_currency} is not null and ${t.rate_currency} ~ '^[A-Z]{3}$')
+  `),
+  check("plans_discount_bps_check", sql`${t.discount_bps} between 0 and 10000`),
+  check("plans_tax_bps_check", sql`${t.tax_bps} between 0 and 10000`),
 ]).enableRLS();
 
 export type OrganizationDetails = {

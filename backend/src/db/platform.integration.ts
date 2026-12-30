@@ -235,7 +235,7 @@ try {
   const invalidPassword = "Wrong fixture password";
   const failures = await Promise.all(Array.from({ length: 5 }, (_, attempt) => check(401, "POST", signin,
     attempt % 2 ? { email: adminEmail, password: invalidPassword }
-      : { user_name: "super_admin", password: invalidPassword })));
+      : { user_name: "bizly", password: invalidPassword })));
   assert.equal(failures.length, 5);
   const [attemptedAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
   assert.equal(attemptedAdmin?.failed_login_count, 5);
@@ -246,7 +246,7 @@ try {
   const [signedInAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
   assert.equal(signedInAdmin?.failed_login_count, 0);
   assert.equal(signedInAdmin?.locked_until, null);
-  const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
+  const separate = await check(200, "POST", signin, { user_name: "BIZLY", password: adminPassword });
   const refreshed = await check(200, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
   assert.equal(refreshed.logged_in_at, separate.logged_in_at);
   await check(401, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
@@ -516,6 +516,14 @@ try {
   const pricingUpload = { entity: "pricing_rules", filename: "04-pricing-rules.json", content: pricingFile.toString("base64") };
   const vendorOperator = connections.connect(stored!.database_name);
   try {
+    const namespaces = ["auth", "drizzle", "extensions", "graphql", "graphql_public", "pgbouncer", "public", "realtime", "storage", "vault"];
+    const vendorSchemas = await vendorOperator<{ name: string; runtimeUsage: boolean }[]>`
+      select nspname as name, has_schema_privilege(${stored!.runtime_role}, oid, 'USAGE') as "runtimeUsage"
+      from pg_namespace where nspname = any(${namespaces}::text[]) order by nspname
+    `;
+    assert.deepEqual(vendorSchemas.map(schema => schema.name), namespaces);
+    assert.deepEqual(vendorSchemas.filter(schema => schema.runtimeUsage).map(schema => schema.name), ["public"]);
+
     await vendorOperator`
       alter table public.import_batch drop constraint import_batches_entity_check,
       add constraint import_batches_entity_check check (entity in ('categories', 'products', 'menus', 'inventory'))

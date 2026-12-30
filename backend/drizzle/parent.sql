@@ -77,15 +77,25 @@ CREATE TABLE public.plan (
     price_minor bigint,
     price_currency character varying(3),
     billing_period text DEFAULT 'monthly'::text CONSTRAINT plan_billing_period_not_null1 NOT NULL,
+    monthly_price_minor bigint,
+    quarterly_price_minor bigint,
+    yearly_price_minor bigint,
+    rate_currency character varying(3),
+    discount_bps integer DEFAULT 0 NOT NULL,
+    tax_bps integer DEFAULT 0 NOT NULL,
     created_time timestamp with time zone DEFAULT now() NOT NULL,
     updated_time timestamp with time zone DEFAULT now() NOT NULL,
     created_by text DEFAULT 'system'::text NOT NULL,
     updated_by text DEFAULT 'system'::text NOT NULL,
     uuid uuid DEFAULT gen_random_uuid() NOT NULL,
     CONSTRAINT plans_billing_period_check CHECK ((billing_period = ANY (ARRAY['monthly'::text, 'yearly'::text]))),
+    CONSTRAINT plans_discount_bps_check CHECK (((discount_bps >= 0) AND (discount_bps <= 10000))),
     CONSTRAINT plans_location_limit_check CHECK ((location_limit >= 1)),
+    CONSTRAINT plans_period_prices_check CHECK (((monthly_price_minor >= 0) AND (quarterly_price_minor >= 0) AND (yearly_price_minor >= 0))),
     CONSTRAINT plans_price_check CHECK ((((price_minor IS NULL) AND (price_currency IS NULL)) OR ((price_minor >= 0) AND ((price_currency)::text ~ '^[A-Z]{3}$'::text) AND (price_minor IS NOT NULL) AND (price_currency IS NOT NULL)))),
+    CONSTRAINT plans_rate_currency_check CHECK ((((num_nonnulls(monthly_price_minor, quarterly_price_minor, yearly_price_minor) = 0) AND (rate_currency IS NULL)) OR ((num_nonnulls(monthly_price_minor, quarterly_price_minor, yearly_price_minor) > 0) AND (rate_currency IS NOT NULL) AND ((rate_currency)::text ~ '^[A-Z]{3}$'::text)))),
     CONSTRAINT plans_staff_limit_check CHECK ((staff_limit >= 0)),
+    CONSTRAINT plans_tax_bps_check CHECK (((tax_bps >= 0) AND (tax_bps <= 10000))),
     CONSTRAINT plan_code_unique UNIQUE (code),
     CONSTRAINT plan_name_unique UNIQUE (name),
     CONSTRAINT plan_pkey PRIMARY KEY (id),
@@ -189,7 +199,7 @@ CREATE TABLE public.site (
 
 CREATE TABLE public."user" (
     id integer NOT NULL,
-    user_name text DEFAULT 'super_admin'::text CONSTRAINT user_user_name_not_null1 NOT NULL,
+    user_name text DEFAULT 'bizly'::text CONSTRAINT user_user_name_not_null1 NOT NULL,
     email character varying(320) NOT NULL,
     password text NOT NULL,
     role_code text DEFAULT 'SUPER_ADMIN'::text NOT NULL,
@@ -1177,10 +1187,10 @@ ALTER TABLE public.vendor_template ENABLE ROW LEVEL SECURITY;
 
 -- Default plans from drizzle/post-install.json.
 
-INSERT INTO public.plan (code, name, staff_limit, location_limit) VALUES
-    ('starter', 'Starter', 5, 1),
-    ('growth', 'Growth', 25, 5),
-    ('business', 'Business', 100, 20)
+INSERT INTO public.plan (code, name, staff_limit, location_limit, monthly_price_minor, quarterly_price_minor, yearly_price_minor, rate_currency, discount_bps, tax_bps) VALUES
+    ('starter', 'Starter', 5, 1, NULL, NULL, NULL, NULL, 0, 0),
+    ('growth', 'Growth', 25, 5, NULL, NULL, NULL, NULL, 0, 0),
+    ('business', 'Business', 100, 20, NULL, NULL, NULL, NULL, 0, 0)
 ON CONFLICT DO NOTHING;
 
 --

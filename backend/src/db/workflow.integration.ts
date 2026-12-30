@@ -116,7 +116,7 @@ try {
     ]);
     assert.equal(alphaLogin.statusCode, 200, alphaLogin.body);
     assert.equal(bravoLogin.statusCode, 200, bravoLogin.body);
-    await db.update(platformAdmins).set({ user_name: "Bizly" }).where(eq(platformAdmins.uuid, admin.uuid));
+    assert.equal(admin.user_name, "bizly");
     const platformSignIn = (identifier: { user_name: string } | { email: string }) => api.inject({
       method: "POST", url: "/api/v1/platform/auth/sign-in",
       payload: { ...identifier, password: process.env.SUPER_ADMIN_PASSWORD },

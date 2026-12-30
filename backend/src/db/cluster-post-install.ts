@@ -14,28 +14,8 @@ import { provisionVendor, setupParent, type VendorRegistration } from "./tenant-
 import { storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
 import { activateVendorOwner, issueOwnerActivation } from "./vendor-lifecycle.ts";
 import { ensureVendorImageBucket, imageBucket, isVendorStorageConfigured } from "./vendor-storage.ts";
+import { configInteger, configObject, configText, readPostInstallPlans } from "./post-install-plans.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
-
-function configObject(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new DatabaseSetupError("Expected an object at post-install.json " + path + ".");
-  }
-  return value as Record<string, unknown>;
-}
-
-function configText(value: unknown, path: string, max: number) {
-  if (typeof value !== "string" || !value.trim() || value.trim().length > max) {
-    throw new DatabaseSetupError("Invalid text at post-install.json " + path + ".");
-  }
-  return value.trim();
-}
-
-function configInteger(value: unknown, path: string, min: number, max = 2147483647) {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
-    throw new DatabaseSetupError("Invalid integer at post-install.json " + path + ".");
-  }
-  return value;
-}
 
 async function readPostInstallConfig() {
   let document: unknown;
@@ -45,25 +25,9 @@ async function readPostInstallConfig() {
     throw new DatabaseSetupError("Could not read valid JSON from drizzle/post-install.json.");
   }
   const config = configObject(document, "root");
-  if (!Array.isArray(config.plans) || !config.plans.length) {
-    throw new DatabaseSetupError("List at least one plan in drizzle/post-install.json.");
-  }
-  const planList = config.plans.map((input: unknown, index) => {
-    const path = "plans[" + index + "]";
-    const entry = configObject(input, path);
-    return {
-      code: validateVendorCode(configText(entry.code, path + ".code", 24)),
-      name: configText(entry.name, path + ".name", 150),
-      staff_limit: configInteger(entry.staff_limit, path + ".staff_limit", 0),
-      location_limit: configInteger(entry.location_limit, path + ".location_limit", 1),
-    };
-  });
-  const planCodes = new Set(planList.map(plan => plan.code));
-  if (planCodes.size !== planList.length || new Set(planList.map(plan => plan.name)).size !== planList.length) {
-    throw new DatabaseSetupError("Post-install plan codes and names must be unique.");
-  }
+  const planList = readPostInstallPlans(config.plans);
   const defaultPlan = configText(config.default_plan, "default_plan", 24);
-  if (!planCodes.has(defaultPlan)) throw new DatabaseSetupError("The default plan must appear in plans.");
+  if (!planList.some(plan => plan.code === defaultPlan)) throw new DatabaseSetupError("The default plan must appear in plans.");
   const defaults = configObject(config.vendor_defaults, "vendor_defaults");
   if (!Array.isArray(config.vendors) || !config.vendors.length) {
     throw new DatabaseSetupError("List at least one vendor in drizzle/post-install.json.");
@@ -137,7 +101,10 @@ async function initializeVendorAccounts(
   if (invitedOwner && (vendor.status === "pending" || vendor.status === "active")) {
     const token = randomUUID();
     await issueOwnerActivation(parent, admin.uuid, owner.uuid, hashToken(token));
-    await activateVendorOwner(parent, token, await hashPassword(password), credentials, { mustChangePassword: !localDemo });
+    await activateVendorOwner(parent, token, await hashPassword(password), credentials, {
+      mustChangePassword: !localDemo,
+      activateWorkspace: false,
+    });
   }
 
   if (!localDemo) {

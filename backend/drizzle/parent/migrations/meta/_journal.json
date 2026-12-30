@@ -113,6 +113,20 @@
       "when": 1797501873995,
       "tag": "0015_platform_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798631911023,
+      "tag": "0016_bizly_admin_username",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798635214578,
+      "tag": "0017_plan_period_prices",
+      "breakpoints": true
     }
   ]
 }

@@ -50,7 +50,7 @@ export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, 
 export async function activateVendorOwner(
   parent: ParentDb, token: string, passwordHash: string,
   credentials: Parameters<typeof withVendorDatabase>[2],
-  { mustChangePassword = false } = {},
+  { mustChangePassword = false, activateWorkspace = true } = {},
 ) {
   if (!isPasswordHashed(passwordHash)) throw new DatabaseSetupError("A password hash is required.");
   const digest = hashToken(token);
@@ -85,7 +85,7 @@ export async function activateVendorOwner(
     });
     await tx.update(ownerActivations).set({ consumed_at: new Date(), updated_by: owner.uuid })
       .where(eq(ownerActivations.id, activation.id));
-    if (vendor.status === "pending") {
+    if (activateWorkspace && vendor.status === "pending") {
       await tx.update(vendors).set({ status: "active", updated_by: owner.uuid }).where(eq(vendors.id, vendor.id));
       await tx.insert(vendorLifecycleEvents).values({
         vendor_id: vendor.id, from_status: "pending", to_status: "active", reason: "Owner activation", created_by: owner.uuid,

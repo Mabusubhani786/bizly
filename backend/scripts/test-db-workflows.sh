@@ -200,7 +200,7 @@ if maintenance db:drop postgres "drop postgres"; then exit 1; fi
 maintenance db:clear postgres
 test "$(query "$DATABASE_URL" "select count(*) from business")" = 1
 query "$DATABASE_URL" "create table unrelated (id integer); insert into unrelated values (42)"
-query "$DATABASE_URL" "create schema auth; create table auth.fixture (id integer); insert into auth.fixture values (42)"
+query "$DATABASE_URL" "create schema if not exists auth; create table auth.fixture (id integer); insert into auth.fixture values (42)"
 default_migrations=$(query "$DATABASE_URL" "select count(*) from drizzle.__drizzle_migrations")
 maintenance db:clear postgres "clear postgres"
 test "$(query "$DATABASE_URL" "select count(*) from counter")" = 0
@@ -269,20 +269,20 @@ query "$DATABASE_URL" "revoke connect on database unrelated_business from bizly_
 mv "$scratch/pg_hba-next.conf" "$scratch/data/pg_hba.conf"
 "$pg/pg_ctl" -D "$scratch/data" reload
 npm run db:setup
-test "$(query "$parent" "select count(*) from vendor where status='pending' and database_status='ready'")" = 3
+test "$(query "$parent" 'select count(*) from vendor')" = 1
+test "$(query "$parent" "select count(*) from vendor where status='pending' and database_status='ready'")" = 1
 test "$(query "$parent" "select string_agg(code || ':' || staff_limit || ':' || location_limit, ',' order by code) from plan where code in ('starter','growth','business')")" = 'business:100:20,growth:25:5,starter:5:1'
-test "$(query "$parent" "select count(*) from vendor join plan on plan.id=vendor.plan_id where plan.code='starter'")" = 3
+test "$(query "$parent" "select count(*) from plan where code in ('starter','growth','business') and num_nonnulls(monthly_price_minor, quarterly_price_minor, yearly_price_minor, rate_currency) = 0 and discount_bps = 0 and tax_bps = 0")" = 3
+test "$(query "$parent" "select count(*) from vendor join plan on plan.id=vendor.plan_id where plan.code='starter'")" = 1
 chutneys="${DATABASE_URL%/*}/chutneys"
 chutneys_login="postgresql://bizly_app_chutneys@127.0.0.1:$port/chutneys"
 if PGPASSWORD='OrphanVendorFixture!2026' query "$chutneys_login" 'select 1' > "$scratch/old-password.log" 2>&1; then exit 1; fi
 grep -q 'password authentication failed' "$scratch/old-password.log"
 query "$parent" "update plan set staff_limit=30 where code='growth'; update vendor set plan_id=(select id from plan where code='growth') where vendor_name='chutneys'"
 POST_INSTALL_USER_PASSWORD='InitialFixture!2026' npm run db:setup
-test "$(query "$parent" "select count(*) from vendor where status='active' and database_status='ready'")" = 3
+test "$(query "$parent" "select count(*) from vendor where status='pending' and database_status='ready'")" = 1
 test "$(query "$parent" "select plan.code || ':' || plan.staff_limit from vendor join plan on plan.id=vendor.plan_id where vendor_name='chutneys'")" = 'growth:30'
-for child in chutneys msr_supermarket roastery_coffee_house; do
-  trading="${DATABASE_URL%/*}/$child"
-  query "$trading" "select password from \"user\" where status='active' and must_change_password" | node --input-type=module -e '
+query "$chutneys" "select password from \"user\" where status='active' and must_change_password" | node --input-type=module -e '
     import assert from "node:assert/strict";
     import { readFileSync } from "node:fs";
     import bcrypt from "bcryptjs";
@@ -291,22 +291,17 @@ for child in chutneys msr_supermarket roastery_coffee_house; do
     assert.notEqual(hashes[0], hashes[1]);
     for (const hash of hashes) assert(await bcrypt.compare("InitialFixture!2026", hash));
   '
-done
 staff_hash=$(query "$chutneys" "select password from \"user\" where role_code='VENDOR_STAFF'")
 POST_INSTALL_USER_PASSWORD='DifferentFixture!2026' npm run db:setup
 test "$(query "$chutneys" "select password from \"user\" where role_code='VENDOR_STAFF'")" = "$staff_hash"
-preserved=$(query "$parent" "select password_encrypted from vendor_database_credential c join vendor v on v.id=c.vendor_id where v.vendor_name='msr_supermarket'")
 identity=$(query "$chutneys" 'select uuid from business')
 query "$parent" "delete from vendor_database_credential where vendor_id=(select id from vendor where vendor_name='chutneys')"
 npm run db:setup -- --local-demo
-test "$(query "$parent" "select count(*) from vendor where status='active' and database_status='ready'")" = 3
+test "$(query "$parent" "select count(*) from vendor where status='pending' and database_status='ready'")" = 1
 test "$(query "$chutneys" 'select uuid from business')" = "$identity"
-test "$(query "$parent" "select password_encrypted from vendor_database_credential c join vendor v on v.id=c.vendor_id where v.vendor_name='msr_supermarket'")" = "$preserved"
-for child in chutneys msr_supermarket roastery_coffee_house; do
-  trading="${DATABASE_URL%/*}/$child"
-  test "$(query "$trading" "select to_regclass('public.vendor') is null and to_regclass('public.product') is not null")" = t
-  test "$(query "$trading" "select count(*) from \"user\" where status='active' and role_code in ('VENDOR_OWNER','VENDOR_STAFF')")" = 2
-done
+test "$(query "$chutneys" "select to_regclass('public.vendor') is null and to_regclass('public.product') is not null")" = t
+test "$(query "$chutneys" "select count(*) from \"user\" where status='active' and role_code in ('VENDOR_OWNER','VENDOR_STAFF')")" = 2
 npm run db:migrate
 npm run db:migrate -- chutneys
-echo 'Verified combined setup, vendor password recovery, local demo activation and registry migrations.'
+test "$(query "$parent" "select count(*) from vendor_lifecycle_event where to_status='active'")" = 0
+echo 'Verified single pending-vendor setup, vendor password recovery, local demo credentials and registry migrations.'
