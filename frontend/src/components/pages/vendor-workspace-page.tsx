@@ -45,6 +45,7 @@ import { useOrderActivity } from "@/hooks/use-order-activity"
 import { ReportControls } from "@/components/pages/report-controls"
 import { referenceDescriptions, referenceMetrics } from "@/config/reference-record-metrics"
 import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
+import { WorkspaceFormSection } from "@/components/pages/workspace-form-section"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 function errorText(error: unknown) {
@@ -153,6 +154,50 @@ function RecordDetails({ columns, row, identityKey, activityField, pricing, curr
         <dd className="min-w-0 font-medium tabular-nums wrap-anywhere">{showValue(row, column, currency)}</dd>
       </div>)}
     </dl>
+  </div>
+}
+
+function StaffMemberDetails({ row }: { row: RecordRow }) {
+  const permissions = Array.isArray(row.permissions)
+    ? [...new Set(row.permissions.filter((permission): permission is string => typeof permission === "string")
+      .map(permission => permission.replace(/^tenant\./, "")))]
+    : []
+  const locations = Array.isArray(row.locations) ? row.locations : []
+  const discount = typeof row.discount_limit_bps === "number"
+    ? new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 }).format(row.discount_limit_bps / 10_000)
+    : "—"
+  const sections = [
+    { title: "Staff details", rows: [
+      ["Username", showValue(row, { key: "user_name", label: "Username" })],
+      ["Email", showValue(row, { key: "email", label: "Email" })],
+      ["Status", typeof row.status === "string"
+        ? <Badge variant="status" data-status={row.status}>{recordLabel(row.status)}</Badge> : "—"],
+    ] },
+    { title: "Account & access", rows: [
+      ["Discount limit", discount],
+      ["Revenue access", typeof row.revenue_visible === "boolean" ? row.revenue_visible ? "Allowed" : "Restricted" : "—"],
+      ["Assigned locations", locations.length ? <ul className="grid gap-0.5">
+        {locations.map((location, index) => <li key={index}>{showValue({ location }, { key: "location", label: "Location", format: "reference" })}</li>)}
+      </ul> : "No locations assigned"],
+    ] },
+  ]
+  return <div className="staff-record-details">
+    {sections.map(({ title, rows }, index) => <WorkspaceFormSection key={title} title={title} muted={index === 1}>
+      <dl className="divide-y rounded-lg border bg-card">
+        {rows.map(([label, detail]) => <div key={String(label)}
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-2 px-2.5 py-1.5">
+          <dt className="font-semibold text-muted-foreground">{label}</dt>
+          <dd className="text-right font-semibold tabular-nums wrap-anywhere">{detail}</dd>
+        </div>)}
+      </dl>
+    </WorkspaceFormSection>)}
+    <WorkspaceFormSection title="Staff permissions">
+      {permissions.length ? <ul className="divide-y rounded-lg border bg-card">
+        {permissions.map(permission => <li key={permission} className="px-2.5 py-1.5 font-semibold">
+          {recordLabel(permission.replace(".", " "))}
+        </li>)}
+      </ul> : <p className="text-muted-foreground">No additional permissions assigned.</p>}
+    </WorkspaceFormSection>
   </div>
 }
 
@@ -397,6 +442,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   const structuredKind: StructuredEditorKind | undefined = workspace.id === "products" || workspace.id === "categories" ||
     workspace.id === "menus" || workspace.id === "pricing" || workspace.id === "staff" ? workspace.id : undefined
   const structuredEditor = (panel?.mode === "create" || panel?.mode === "edit") ? structuredKind : undefined
+  const staffDetails = workspace.id === "staff" && panel?.mode === "view"
   const editorNote = structuredEditor === "products" && currency
     ? `${(10 ** currency.exponent).toLocaleString()} minor units = 1 ${currency.code}`
     : structuredEditor === "categories" ? "Lower order appears first"
@@ -754,7 +800,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           {body}
         </div>
       </WorkspaceSheet>} /> : panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
-      className={structuredEditor ? "workspace-record-form-sheet" : undefined} footerNote={editorNote}
+      className={structuredEditor || staffDetails ? "workspace-record-form-sheet" : undefined} footerNote={editorNote}
       closeLabel={panel.mode === "view" ? "Close" : undefined}
       onCancel={panel.mode === "deactivate" ? () => show({ mode: "view", row: panel.row }) : undefined}
       actions={panel.mode === "view" ? viewActions : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
@@ -846,7 +892,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                   options={["Cash", "UPI", "Card"].map(method => ({ value: method, label: method }))} />
                 <p className="text-sm text-muted-foreground">Record a payment already made to your business.</p>
               </form>
-                : <div className="flex flex-col gap-4">
+                : staffDetails ? <StaffMemberDetails row={panel.row} /> : <div className="flex flex-col gap-4">
                   {orderPage && <div className="order-detail-summary">
                     <strong>{showValue(panel.row, { key: "totals", label: "Total", format: "order-total" }, currency)}</strong>
                     <Badge variant="status" data-status={String(panel.row.status)}>{recordLabel(String(panel.row.status))}</Badge>
