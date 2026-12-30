@@ -1,6 +1,6 @@
 import { Link, Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
 import { BizlyIcon } from "@/components/bizly-icon"
-import { BizlyBrand, WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
+import { WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
 import { Button } from "@/components/ui/button"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader,
@@ -35,8 +35,9 @@ function PlatformLayout() {
     <WorkspaceShell account={account} sidebar={
       <Sidebar collapsible="icon">
         <SidebarHeader className="workspace-sidebar-header">
-          <BizlyBrand home="/platform/overview" />
-          <WorkspaceIdentity platform name="Bizly Platform" detail="Platform administration" />
+          <Link to="/platform/overview" className="rounded-control" aria-label="Bizly Platform overview">
+            <WorkspaceIdentity platform name="Bizly Platform" detail="Platform administration" />
+          </Link>
         </SidebarHeader>
         <SidebarContent>
           <PlatformNavigation roleCode={account.role_code} />

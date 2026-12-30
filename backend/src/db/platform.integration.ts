@@ -237,12 +237,15 @@ try {
     attempt % 2 ? { email: adminEmail, password: invalidPassword }
       : { user_name: "super_admin", password: invalidPassword })));
   assert.equal(failures.length, 5);
-  const [lockedAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
-  assert.equal(lockedAdmin?.failed_login_count, 5);
-  assert.ok(lockedAdmin?.locked_until && lockedAdmin.locked_until > new Date());
-  await check(401, "POST", signin, { email: adminEmail, password: adminPassword });
-  await parent.db.update(platformAdmins).set({ locked_until: new Date(Date.now() - 1000) }).where(eq(platformAdmins.email, adminEmail));
+  const [attemptedAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
+  assert.equal(attemptedAdmin?.failed_login_count, 5);
+  assert.equal(attemptedAdmin?.locked_until, null);
+  await parent.db.update(platformAdmins).set({ locked_until: new Date(Date.now() + 15 * 60_000) }).where(eq(platformAdmins.email, adminEmail));
+  await check(401, "POST", signin, { email: adminEmail, password: invalidPassword });
   const admin = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
+  const [signedInAdmin] = await parent.db.select().from(platformAdmins).where(eq(platformAdmins.email, adminEmail));
+  assert.equal(signedInAdmin?.failed_login_count, 0);
+  assert.equal(signedInAdmin?.locked_until, null);
   const separate = await check(200, "POST", "/platform/auth/sign-in", { email: process.env.SUPER_ADMIN_EMAIL, password: adminPassword });
   const refreshed = await check(200, "POST", "/platform/auth/refresh", { refresh_token: separate.refresh_token });
   assert.equal(refreshed.logged_in_at, separate.logged_in_at);

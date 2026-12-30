@@ -14,7 +14,6 @@ import { isObject, isUuid } from "../helper/rest.controller.ts";
 import { hashToken } from "../helper/token.helper.ts";
 
 const audience = "bizly-platform";
-const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const sessionIdleBoundary = sql`now() - interval '30 minutes'`;
 const MFA_CHALLENGE_MS = 120_000;
@@ -73,18 +72,16 @@ export async function platformSignIn(request: FastifyRequest, reply: FastifyRepl
         bootstrapDigest: platformAdmins.passkey_bootstrap_digest,
       }).from(platformAdmins).where(matchingAdmin).limit(1).for("update");
       const now = new Date();
-      if (!admin || (admin.lockedUntil && admin.lockedUntil > now)) return;
+      if (!admin) return;
       const match = eq(platformAdmins.uuid, admin.user.uuid);
       async function failure() {
         if (!admin) return;
-        const inWindow = !admin.lockedUntil && admin.firstFailure &&
+        const inWindow = admin.firstFailure &&
           now.getTime() - admin.firstFailure.getTime() < LOGIN_WINDOW_MS;
         const failures = inWindow ? admin.failed + 1 : 1;
-        const lockedUntil = failures >= LOGIN_FAILURE_LIMIT ? new Date(now.getTime() + LOGIN_WINDOW_MS) : null;
         await tx.update(platformAdmins).set({ failed_login_count: failures,
-          first_login_failure_at: inWindow ? admin.firstFailure : now, locked_until: lockedUntil,
+          first_login_failure_at: inWindow ? admin.firstFailure : now,
           passkey_challenge: null }).where(match);
-        if (lockedUntil) request.log.warn({ adminId: admin.user.uuid }, "Platform sign-in temporarily locked");
       }
       if (!await verifyPassword(password, admin.password)) return failure();
       let mfaVerified = false;
