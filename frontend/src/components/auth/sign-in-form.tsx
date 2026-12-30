@@ -24,6 +24,9 @@ export function SignInForm({ authenticate, identifierPlaceholder = "Enter email 
 }) {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
+  // Chrome can ignore autocomplete="off" for saved sign-in credentials.
+  const [identifierEditable, setIdentifierEditable] = useState(false)
+  const [passwordEditable, setPasswordEditable] = useState(false)
   const [revealed, setRevealed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -53,7 +56,7 @@ export function SignInForm({ authenticate, identifierPlaceholder = "Enter email 
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form onSubmit={onSubmit} autoComplete="off" noValidate>
       <FieldGroup className="gap-4">
         <Field data-disabled={pending}>
           <FieldLabel htmlFor="identifier" className="text-sm">
@@ -62,12 +65,14 @@ export function SignInForm({ authenticate, identifierPlaceholder = "Enter email 
           <Input
             id="identifier"
             name="identifier"
-            autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
             required
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
+            readOnly={!identifierEditable}
+            onPointerDown={() => setIdentifierEditable(true)}
+            onFocus={() => setIdentifierEditable(true)}
             placeholder={identifierPlaceholder}
             disabled={pending}
           />
@@ -82,14 +87,14 @@ export function SignInForm({ authenticate, identifierPlaceholder = "Enter email 
             <InputGroupInput
               id="password"
               name="password"
-              // Toggled, never forced to one state: `autocomplete` and paste stay
-              // available either way, which is what password managers need.
               type={revealed ? "text" : "password"}
-              autoComplete="current-password"
               required
               value={password}
               placeholder={passwordPlaceholder}
               onChange={(event) => setPassword(event.target.value)}
+              readOnly={!passwordEditable}
+              onPointerDown={() => setPasswordEditable(true)}
+              onFocus={() => setPasswordEditable(true)}
               disabled={pending}
             />
             <InputGroupAddon align="inline-end">

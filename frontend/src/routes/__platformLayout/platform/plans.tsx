@@ -49,11 +49,11 @@ function formatPlanRate(minor: number | null, currency: string | null) {
 function PlanForm({ plan, submit }: { plan: PlatformPlan | null; submit: (event: FormEvent<HTMLFormElement>) => void }) {
   const [values, setValues] = useState({
     name: plan?.name ?? "", code: plan?.code ?? "",
-    staff_limit: String(plan?.staff_limit ?? 5), location_limit: String(plan?.location_limit ?? 1),
+    staff_limit: String(plan?.staff_limit ?? ""), location_limit: String(plan?.location_limit ?? ""),
     price_minor: String(plan?.price_minor ?? ""), price_currency: plan?.price_currency ?? "",
   })
-  const [period, setPeriod] = useState(plan?.billing_period ?? "monthly")
-  const [available, setAvailable] = useState(plan?.is_active ?? true)
+  const [period, setPeriod] = useState<PlatformPlan["billing_period"] | "">(plan?.billing_period ?? "")
+  const [available, setAvailable] = useState(plan?.is_active ?? false)
   const price = formatPlanRate(values.price_minor === "" ? null : Number(values.price_minor), values.price_currency.trim().toUpperCase())
 
   function field(key: keyof typeof values, label: string, { placeholder, ...options }: {
@@ -86,7 +86,7 @@ function PlanForm({ plan, submit }: { plan: PlatformPlan | null; submit: (event:
         {field("price_currency", "Price currency", { required: values.price_minor !== "", placeholder: "INR", maxLength: 3 })}
         <Field>
           <FieldLabel htmlFor="billing_period">Billing period</FieldLabel>
-          <WorkspaceSelect id="billing_period" placeholder="Choose a billing period" name="billing_period" value={period} onValueChange={value => {
+          <WorkspaceSelect id="billing_period" placeholder="Choose a billing period" name="billing_period" value={period} required onValueChange={value => {
             if (value === "monthly" || value === "yearly") setPeriod(value)
           }} options={[{ value: "monthly", label: "Monthly" }, { value: "yearly", label: "Yearly" }]} />
         </Field>
@@ -104,7 +104,7 @@ function PlanForm({ plan, submit }: { plan: PlatformPlan | null; submit: (event:
               <p className="text-sm font-semibold wrap-anywhere">{values.name.trim() || "Untitled plan"}</p>
               {values.code.trim() && <p className="font-mono text-xs break-all text-muted-foreground">{values.code.trim().toLowerCase()}</p>}
             </div>
-            <p className="text-sm font-semibold text-primary">{price} <span className="text-xs font-normal text-muted-foreground">/ {period}</span></p>
+            <p className="text-sm font-semibold text-primary">{price}{period && <span className="text-xs font-normal text-muted-foreground"> / {period}</span>}</p>
           </div>
           <div className="flex flex-wrap gap-1.5">
             <Badge variant="outline">{values.staff_limit || "—"} staff</Badge>
