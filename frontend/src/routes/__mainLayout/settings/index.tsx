@@ -7,7 +7,7 @@ import { VendorImages } from "@/components/pages/vendor-images"
 import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
 import { WorkspaceCardsSkeleton } from "@/components/pages/platform-page-state"
 import { SheetTrigger } from "@/components/ui/sheet"
-import { Skeleton } from "@/components/ui/skeleton"
+import { LoadingLayout, SkeletonFields, SkeletonRows } from "@/components/loading-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
@@ -171,7 +171,7 @@ function Settings() {
                     })
                   }}>
                     <Field><FieldLabel htmlFor="vendor-template">Starter template</FieldLabel>
-                      <WorkspaceCombobox id="vendor-template" name="template" required defaultValue={templates[0]?.code}
+                      <WorkspaceCombobox id="vendor-template" placeholder="Choose a starter template" name="template" required defaultValue={templates[0]?.code}
                         options={templates.map(template => ({ value: template.code, label: template.defaults.label }))} /></Field>
                   </form>}
                 </> : panel === "profile" ? profile ? (
@@ -182,18 +182,18 @@ function Settings() {
                   </form>
                 ) : error ? (
                   <Button className="self-start" variant="outline" onClick={() => void loadProfile()}>Retry</Button>
-                ) : <Skeleton className="h-28" />
+                ) : <LoadingLayout label="Loading business profile"><SkeletonFields count={3} /></LoadingLayout>
                 : panel === "images" ? targets ? (
                   <VendorImages load={readVendorImages} upload={uploadVendorImage} sign={readVendorImageUrl} targets={targets} />
                 ) : error ? (
                   <Button className="self-start" variant="outline" onClick={() => void loadImageTargets()}>Retry</Button>
-                ) : <Skeleton className="h-28" />
+                ) : <LoadingLayout label="Loading vendor images"><SkeletonFields count={2} /></LoadingLayout>
                 : panel === "deletion" ? (
                   <form id="vendor-deletion-form" onSubmit={submitDeletion}>
                     <FieldGroup>
                       <Field>
                         <FieldLabel htmlFor="deletion-reason">Reason</FieldLabel>
-                        <Input id="deletion-reason" name="reason" required maxLength={500} />
+                        <Input id="deletion-reason" placeholder="Describe why you’re deleting this workspace" name="reason" required maxLength={500} />
                       </Field>
                     </FieldGroup>
                   </form>
@@ -224,10 +224,7 @@ function Settings() {
                 ) : error ? (
                   <Button className="self-start" variant="outline" onClick={() => void loadUploads()}>Retry</Button>
                 ) : (
-                  <div role="status">
-                    <span className="sr-only">Loading held uploads…</span>
-                    <Skeleton className="h-20 w-full" aria-hidden="true" />
-                  </div>
+                  <LoadingLayout label="Loading held uploads"><SkeletonRows count={2} /></LoadingLayout>
                 )}
                 {panel === "uploads" && <WorkspacePagination pagination={uploads?.pagination} pageParameter="uploadPage" onPageChange={loadUploads} />}
               </div>

@@ -6,14 +6,15 @@ import { ArrowUpRight, Pencil, Trash2 } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/buttonVariants"
 import { Checkbox } from "@/components/ui/checkbox"
 import { SheetTrigger } from "@/components/ui/sheet"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
-import { Skeleton } from "@/components/ui/skeleton"
+import { WorkspaceSelect } from "@/components/workspace-combobox"
+import { LoadingLayout, SkeletonCards, SkeletonRows } from "@/components/loading-layout"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { ShareQr } from "@/components/ui/share-qr"
@@ -23,7 +24,7 @@ import { VendorOrderForm } from "@/components/pages/vendor-order-form"
 import { AnalyticsCharts, ReportChart, type AnalyticsChartData } from "@/components/pages/analytics-charts"
 import { DashboardChart } from "@/components/pages/dashboard-chart"
 import { DashboardOrderMix } from "@/components/pages/dashboard-order-mix"
-import { VendorRecordEditor } from "@/components/pages/vendor-record-editor"
+import { StructuredRecordEditor, VendorRecordEditor, type StructuredEditorKind } from "@/components/pages/vendor-record-editor"
 import { CashDeviceWorkflow } from "@/components/pages/cash-device-workflow"
 import { CatalogImport } from "@/components/pages/catalog-import"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
@@ -393,6 +394,14 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
   }
 
   const row = panel && "row" in panel ? panel.row : undefined
+  const structuredKind: StructuredEditorKind | undefined = workspace.id === "products" || workspace.id === "categories" ||
+    workspace.id === "menus" || workspace.id === "pricing" || workspace.id === "staff" ? workspace.id : undefined
+  const structuredEditor = (panel?.mode === "create" || panel?.mode === "edit") ? structuredKind : undefined
+  const editorNote = structuredEditor === "products" && currency
+    ? `${(10 ** currency.exponent).toLocaleString()} minor units = 1 ${currency.code}`
+    : structuredEditor === "categories" ? "Lower order appears first"
+      : structuredEditor === "menus" ? "Empty schedule = all hours"
+        : structuredEditor === "pricing" ? "10,000 bps = 100%" : undefined
   const orderItems = orderPage && Array.isArray(row?.items) ? row.items as OrderLine[] : []
   const returnable = orderItems.filter(item => item.qty > item.returned_qty)
   const pendingRefunds = orderPage && owner && row ? [
@@ -517,14 +526,15 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       if (!audit) return setFilters({ q, page: 1 })
       setFilters({ q, page: 1, ...Object.fromEntries(auditFields.map(({ name }) => [name, String(fields.get(name) ?? "").trim()])) })
     }}>
-    {audit && auditFields.map(({ name, label, type, ...props }) => <Field key={name} className="min-w-0">
-      <FieldLabel htmlFor={`audit-${name}`}>{label}</FieldLabel>
-      <Input key={currentFilters[name]} id={`audit-${name}`} name={name} type={type}
-        defaultValue={currentFilters[name]} maxLength={type === "text" ? 160 : undefined} {...props} />
+    {audit && auditFields.map(field => <Field key={field.name} className="min-w-0">
+      <FieldLabel htmlFor={`audit-${field.name}`}>{field.label}</FieldLabel>
+      <Input key={currentFilters[field.name]} id={`audit-${field.name}`} name={field.name} type={field.type}
+        defaultValue={currentFilters[field.name]} maxLength={field.type === "text" ? 160 : undefined}
+        placeholder={"placeholder" in field ? field.placeholder : undefined} />
     </Field>)}
     {orderPage && <Field className="min-w-0 sm:w-44">
       <FieldLabel htmlFor="workspace-order-status" className="sr-only">Status</FieldLabel>
-      <WorkspaceCombobox id="workspace-order-status" value={status}
+      <WorkspaceSelect id="workspace-order-status" placeholder="All statuses" value={status}
         onValueChange={value => setFilters({ status: value, page: 1 })}
         options={[{ value: "", label: "All statuses" },
           ...["draft", "confirmed", "completed", "cancelled", "partially_returned", "fully_returned"]
@@ -659,9 +669,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
         {search}
       </>}
       {workspace.id === "notifications" && !loaded ? (
-        <div className="divide-y rounded-lg border bg-card" role="status" aria-label="Loading notifications">
-          {[0, 1, 2].map(row => <div className="p-4" key={row}><Skeleton className="h-4 w-2/3" /></div>)}
-        </div>
+        <LoadingLayout label="Loading notifications"><SkeletonRows count={3} /></LoadingLayout>
       ) : workspace.id === "notifications" && loaded && !loaded.error ? (
         loaded.rows.length ? <Accordion className="gap-2" aria-label="Notifications" aria-busy={refreshing}>
           {loaded.rows.map(record => <AccordionItem key={String(record.uuid)} value={String(record.uuid)} className="rounded-lg border bg-card">
@@ -682,12 +690,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           {query ? "No notifications match your search." : "No notifications on this page."}
         </EmptyDescription></EmptyHeader></Empty>
       ) : productPage && productGallery && !loaded ? (
-        <div className="flex flex-col gap-2" role="status" aria-label="Loading products">
-          {[0, 1, 2].map(row => <div key={row} aria-hidden="true" className="space-y-2 rounded-lg border bg-card p-3">
-            <Skeleton className="h-4 w-2/5" />
-            <Skeleton className="h-3 w-1/4" />
-          </div>)}
-        </div>
+        <LoadingLayout label="Loading products"><SkeletonCards image columns="workspace-record-gallery" count={6} /></LoadingLayout>
       ) : productPage && productGallery && !!loaded?.rows.length && !loaded.error ? (
         <ul aria-label="Products" aria-busy={refreshing} className="workspace-record-gallery grid">
           {loaded.rows.map(record => <li key={String(record.uuid)} className="workspace-product-card grid overflow-hidden border bg-card">
@@ -751,6 +754,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
           {body}
         </div>
       </WorkspaceSheet>} /> : panel && <WorkspaceSheet title={title} description={dialogDescription} busy={busy}
+      className={structuredEditor ? "workspace-record-form-sheet" : undefined} footerNote={editorNote}
       closeLabel={panel.mode === "view" ? "Close" : undefined}
       onCancel={panel.mode === "deactivate" ? () => show({ mode: "view", row: panel.row }) : undefined}
       actions={panel.mode === "view" ? viewActions : <Button key="submit" disabled={busy} type="submit" form="vendor-record-form"
@@ -761,8 +765,9 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
       </Button>}>
       <div className="flex flex-col gap-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
-        {panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" onSubmit={save}>
-            <VendorRecordEditor fields={config.fields ?? []} row={row} staff={workspace.id === "staff"} />
+        {panel.mode === "create" || panel.mode === "edit" ? <form id="vendor-record-form" key={String(row?.uuid ?? "new")} onSubmit={save}>
+            {structuredEditor ? <StructuredRecordEditor kind={structuredEditor} fields={config.fields ?? []} row={row} currency={currency} />
+              : <VendorRecordEditor fields={config.fields ?? []} row={row} />}
           </form>
             : panel.mode === "adjust" ? <form id="vendor-record-form" className="space-y-4" onSubmit={event => {
               event.preventDefault()
@@ -777,9 +782,9 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
               <WorkspaceRadioField name="kind" label="Adjustment type" defaultValue="count"
                 options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Increase or decrease" }]} />
               <Field><FieldLabel htmlFor="stock-adjust-quantity">Quantity in stock units</FieldLabel>
-                <Input id="stock-adjust-quantity" name="quantity" type="number" step={1} required /></Field>
+                <Input id="stock-adjust-quantity" placeholder="Enter stock units" name="quantity" type="number" step={1} required /></Field>
               <Field><FieldLabel htmlFor="stock-adjust-reason">Reason</FieldLabel>
-                <Input id="stock-adjust-reason" name="reason" maxLength={200} required /></Field>
+                <Input id="stock-adjust-reason" placeholder="e.g. Stocktake correction" name="reason" maxLength={200} required /></Field>
             </form>
             : panel.mode === "resolve" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
@@ -787,7 +792,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                 { note: new FormData(event.currentTarget).get("note") })
             }}>
               <Field><FieldLabel htmlFor="workspace-resolution-note">Resolution note</FieldLabel>
-                <Input id="workspace-resolution-note" name="note" maxLength={500} required /></Field>
+                <Input id="workspace-resolution-note" placeholder="Describe how it was resolved" name="note" maxLength={500} required /></Field>
             </form>
             : panel.mode === "deactivate" ? <form id="vendor-record-form" onSubmit={event => {
               event.preventDefault()
@@ -803,7 +808,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                 runRowAction(panel.row, "/cancel", "POST", "Order cancelled.", { reason_code: "other", reason_note: reason })
               }}>
                 <Field><FieldLabel htmlFor="workspace-cancellation-reason">Cancellation reason</FieldLabel>
-                  <Textarea id="workspace-cancellation-reason" name="reason" maxLength={500} required /></Field>
+                  <Textarea id="workspace-cancellation-reason" placeholder="Describe why the order was cancelled" name="reason" maxLength={500} required /></Field>
               </form>
                 : panel.mode === "return" ? <form id="vendor-record-form" onSubmit={event => {
                   event.preventDefault()
@@ -818,12 +823,12 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                 }} className="flex flex-col gap-4">
                   {returnable.map(item => <div key={item.id} className="grid items-end gap-x-3 gap-y-2 rounded-lg border bg-card p-3 sm:grid-cols-[1fr_auto]">
                     <Field><FieldLabel htmlFor={"return-" + item.id}>{item.name}</FieldLabel>
-                      <Input className="w-24 tabular-nums" id={"return-" + item.id} name={"qty-" + item.id} type="number" min={0} max={item.qty - item.returned_qty} defaultValue={0} required /></Field>
+                      <Input className="w-24 tabular-nums" id={"return-" + item.id} placeholder="Enter return quantity" name={"qty-" + item.id} type="number" min={0} max={item.qty - item.returned_qty} defaultValue={0} required /></Field>
                     <Field orientation="horizontal" className="w-auto pb-1"><Checkbox id={"restock-" + item.id} name={"restock-" + item.id} />
                       <FieldLabel htmlFor={"restock-" + item.id}>Restock {item.name}</FieldLabel></Field>
                   </div>)}
                   <Field><FieldLabel htmlFor="workspace-return-reason">Return reason</FieldLabel>
-                    <Textarea id="workspace-return-reason" name="reason" maxLength={500} /></Field>
+                    <Textarea id="workspace-return-reason" placeholder="Describe why the items were returned" name="reason" maxLength={500} /></Field>
                   {owner && <Field><FieldLabel htmlFor="workspace-refund-override">Adjusted refund in minor units</FieldLabel>
                     <Input id="workspace-refund-override" name="refund_minor" type="number" min={0} step={1}
                       placeholder="Use the proportional refund" />
@@ -864,7 +869,7 @@ export function VendorWorkspacePage({ workspace, account, filters: currentFilter
                     activityField={activityField}
                     pricing={workspace.id === "pricing"} currency={currency} />
                   {cashReviewId && (cashReview?.id !== cashReviewId
-                    ? <Skeleton className="h-10" />
+                    ? <LoadingLayout label="Loading cash review"><SkeletonRows count={2} /></LoadingLayout>
                     : cashReview.error
                       ? <Alert variant="destructive"><AlertDescription>{cashReview.error}</AlertDescription></Alert>
                       : <dl className="grid grid-cols-2 gap-3 text-sm">

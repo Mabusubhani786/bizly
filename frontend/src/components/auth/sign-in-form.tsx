@@ -15,9 +15,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
 
-export function SignInForm({ authenticate, identifierPlaceholder = "bizly", passwordAction, extraFields }: {
+export function SignInForm({ authenticate, identifierPlaceholder = "Enter email or username", passwordPlaceholder = "Enter your password", passwordAction, extraFields }: {
   authenticate: (identifier: string, password: string) => Promise<void>
   identifierPlaceholder?: string
+  passwordPlaceholder?: string
   passwordAction?: ReactNode
   extraFields?: ReactNode
 }) {
@@ -87,6 +88,7 @@ export function SignInForm({ authenticate, identifierPlaceholder = "bizly", pass
               autoComplete="current-password"
               required
               value={password}
+              placeholder={passwordPlaceholder}
               onChange={(event) => setPassword(event.target.value)}
               disabled={pending}
             />

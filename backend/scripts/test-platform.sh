@@ -16,5 +16,5 @@ export JWT_SECRET=disposable-platform-jwt-secret BCRYPT_SALT_ROUNDS=5
 export SUPER_ADMIN_EMAIL=admin@example.test SUPER_ADMIN_PASSWORD='FixtureAdmin!2026'
 export VENDOR_DB_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 export PLATFORM_VENDOR_FILES_ROOT="$scratch/vendor-files"
-npm run db:parent:setup
+node --import tsx src/db/tenant-setup.ts parent
 node --import tsx src/db/platform.integration.ts

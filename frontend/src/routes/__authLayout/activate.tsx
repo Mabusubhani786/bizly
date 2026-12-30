@@ -44,11 +44,11 @@ function Activate() {
             <FieldGroup className="gap-3">
               <Field>
                 <FieldLabel htmlFor="owner-password">Password</FieldLabel>
-                <Input id="owner-password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+                <Input id="owner-password" placeholder="At least 8 characters" name="password" type="password" autoComplete="new-password" minLength={8} required />
               </Field>
               <Field>
                 <FieldLabel htmlFor="owner-confirmation">Confirm password</FieldLabel>
-                <Input id="owner-confirmation" name="confirmation" type="password" autoComplete="new-password" minLength={8} required />
+                <Input id="owner-confirmation" placeholder="Re-enter password" name="confirmation" type="password" autoComplete="new-password" minLength={8} required />
               </Field>
               {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
               <Button className="w-full" disabled={busy} type="submit">{busy ? "Activating…" : "Activate account"}</Button>

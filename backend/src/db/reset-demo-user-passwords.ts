@@ -61,7 +61,7 @@ async function main() {
     help: { type: "boolean" }, organization: { type: "string" }, confirm: { type: "string" },
   } });
   if (values.help) {
-    console.log("npm run db:passwords:demo -- --organization CODE --confirm CODE resets a marked local demo organization.");
+    console.log("node --import tsx src/db/reset-demo-user-passwords.ts --organization CODE --confirm CODE resets a marked local demo organization.");
     return;
   }
   if (!values.organization || values.confirm !== values.organization) {

@@ -7,7 +7,7 @@ import { DashboardChart } from "@/components/pages/dashboard-chart"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceSelect } from "@/components/workspace-combobox"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
@@ -70,7 +70,7 @@ function Overview() {
           <div className="report-controls">
             <Field>
               <FieldLabel htmlFor="platform-order-period">Period</FieldLabel>
-              <WorkspaceCombobox id="platform-order-period" ariaLabel="Platform order period" value={period} onValueChange={setPeriod}
+              <WorkspaceSelect id="platform-order-period" placeholder="Choose a date range" ariaLabel="Platform order period" value={period} onValueChange={setPeriod}
                 options={[{ value: "1", label: "Today" }, { value: "7", label: "Last 7 days" }, { value: "30", label: "Last 30 days" }]} />
             </Field>
           </div>

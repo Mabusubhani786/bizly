@@ -1,16 +1,16 @@
 import "dotenv/config";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { ClusterConnections, databaseErrorCode, DatabaseSetupError, validateVendorCode } from "./database-address.ts";
-import { createPlan, listVendors, migrateRegisteredVendor, provisionVendor, setupParent } from "./tenant-provisioning.ts";
 
 const usage = `Bizly PostgreSQL database setup
 
-  db:parent:setup
-  db:vendor:list
-  db:vendor:migrate -- --database <database_name>
-  db:parent:plan -- --code starter --name Starter --staff-limit 5 --location-limit 1
-  db:vendor:provision -- --name "Coffee Shop" --plan starter \
+  db:setup
+  db:list
+  db:migrate [-- bizly | -- <vendor_database>]
+  db:push -- parent | vendor
+  db:child:add -- --name "Coffee Shop" --plan starter \
     --owner-email owner@example.com --owner-name "Business Owner" --owner-phone "+919876543210" \
     --country IN --timezone Asia/Kolkata --currency INR --currency-exponent 2
 
@@ -53,6 +53,23 @@ async function main() {
     return;
   }
 
+  if (command === "push") {
+    const [schema = "vendor"] = args;
+    if (args.length > 1 || (schema !== "parent" && schema !== "vendor")) {
+      throw new DatabaseSetupError("Use npm run db:push -- parent or npm run db:push -- vendor.");
+    }
+    const url = URL.parse(process.env.DATABASE_MIGRATION_URL?.trim() ?? "");
+    if (!url || !["postgres:", "postgresql:"].includes(url.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.pathname === "/" || !url.pathname) {
+      throw new DatabaseSetupError("Set DATABASE_MIGRATION_URL to an explicit local scratch database for db:push.");
+    }
+    const config = schema === "parent" ? "drizzle.parent.config.ts" : "drizzle.config.ts";
+    const result = spawnSync(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", "--config", config, "--strict"], { stdio: "inherit" });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+
+  const { createPlan, listVendors, migrateRegisteredVendor, provisionVendor, setupParent } = await import("./tenant-provisioning.ts");
   const connections = ClusterConnections.fromEnv(process.env);
   switch (command) {
     case "list-vendors": {
@@ -60,11 +77,18 @@ async function main() {
       console.table(await listVendors(connections));
       return;
     }
-    case "migrate-vendor": {
-      const { values } = parseArgs({ args, options: { database: { type: "string" } } });
-      const database = required(values.database, "vendor database name", 63);
-      const code = await migrateRegisteredVendor(connections, database);
-      console.log(`Vendor schema is current for ${database} (${code}).`);
+    case "migrate": {
+      const [target] = args;
+      if (args.length > 1 || target?.startsWith("-")) throw new DatabaseSetupError("Use db:migrate with at most one database name.");
+      if (!target || target === connections.parentDatabase) await setupParent(connections);
+      if (target === connections.parentDatabase) return;
+      const databases = target ? [target] : (await listVendors(connections))
+        .filter(vendor => vendor.database_status === "ready" && vendor.status !== "purged")
+        .map(vendor => vendor.vendor_name);
+      for (const database of databases) {
+        const code = await migrateRegisteredVendor(connections, database);
+        console.log(`Vendor schema is current for ${database} (${code}).`);
+      }
       return;
     }
     case "parent": {

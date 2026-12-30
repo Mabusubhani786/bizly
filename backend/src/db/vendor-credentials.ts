@@ -1,8 +1,20 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { vendorDatabaseCredentials, vendors } from "../../drizzle/parent/schema.ts";
-import { ClusterConnections, DatabaseSetupError } from "./database-address.ts";
+import { ClusterConnections, databaseErrorCode, DatabaseSetupError } from "./database-address.ts";
 import type { ParentDb } from "./workflow-connections.ts";
+
+export async function retryPoolerAuthentication<T>(hostname: string, connect: () => Promise<T>, wait: (ms: number) => Promise<void> = delay) {
+  try {
+    return await connect();
+  } catch (error) {
+    if (!hostname.endsWith(".pooler.supabase.com") || databaseErrorCode(error) !== "28P01") throw error;
+    // Supavisor can briefly cache the old verifier after a role password changes.
+    await wait(16_000);
+    return connect();
+  }
+}
 
 export function vendorCredentialKey() {
   const key = process.env.VENDOR_DB_ENCRYPTION_KEY?.trim() ?? "";

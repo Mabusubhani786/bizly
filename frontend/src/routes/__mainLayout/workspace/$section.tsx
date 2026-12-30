@@ -4,6 +4,7 @@ import { PlatformPageError, WorkspaceCardsSkeleton } from "@/components/pages/pl
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceTable } from "@/components/workspace-table"
 import { WorkspaceTabs } from "@/components/workspace-tabs"
+import { LoadingLayout, SkeletonRows } from "@/components/loading-layout"
 import { vendorPages, vendorTabs } from "@/config/menu"
 import { vendorRecords } from "@/config/vendor-records"
 
@@ -51,9 +52,10 @@ function PendingVendorWorkspace() {
   return <div className="flex flex-col gap-4">
     <WorkspaceTabs {...tabs} label={workspace.label} activePath={workspace.path} toolbar={searchInTabs ? search : undefined} />
     {!searchInTabs && search}
-    <WorkspaceTable label={workspace.label}
-      columns={config.columns.map(({ key, label, className }) => ({ key, label, className, cell: () => null }))}
-      rowKey={(_, index) => index} />
+    {section === "notifications" ? <LoadingLayout label="Loading notifications"><SkeletonRows count={3} /></LoadingLayout>
+      : <WorkspaceTable label={workspace.label}
+        columns={config.columns.map(({ key, label, className }) => ({ key, label, className, cell: () => null }))}
+        rowKey={(_, index) => index} />}
   </div>
 }
 

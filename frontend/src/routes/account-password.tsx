@@ -60,19 +60,19 @@ function AccountPassword() {
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {!submitted && <form onSubmit={submit} className="space-y-4">
         {!changing && <Field><FieldLabel htmlFor="account-customer">Customer code</FieldLabel>
-          <Input id="account-customer" value={workspace} onChange={event => setWorkspace(event.target.value)} required />
+          <Input id="account-customer" placeholder="Enter customer code" value={workspace} onChange={event => setWorkspace(event.target.value)} required />
         </Field>}
         {request ? <Field><FieldLabel htmlFor="account-email">Email</FieldLabel>
-          <Input id="account-email" name="email" type="email" autoComplete="email" required />
+          <Input id="account-email" placeholder="name@example.com" name="email" type="email" autoComplete="email" required />
         </Field> : <>
           {changing && <Field><FieldLabel htmlFor="account-current">Current password</FieldLabel>
-            <Input id="account-current" name="current" type="password" autoComplete="current-password" required />
+            <Input id="account-current" placeholder="Enter current password" name="current" type="password" autoComplete="current-password" required />
           </Field>}
           <Field><FieldLabel htmlFor="account-new">New password</FieldLabel>
-            <Input id="account-new" name="password" type="password" minLength={8} autoComplete="new-password" required />
+            <Input id="account-new" placeholder="At least 8 characters" name="password" type="password" minLength={8} autoComplete="new-password" required />
           </Field>
           <Field><FieldLabel htmlFor="account-confirmation">Confirm password</FieldLabel>
-            <Input id="account-confirmation" name="confirmation" type="password" minLength={8} autoComplete="new-password" required />
+            <Input id="account-confirmation" placeholder="Re-enter new password" name="confirmation" type="password" minLength={8} autoComplete="new-password" required />
           </Field>
         </>}
         <Button type="submit" className="w-full" disabled={busy}>{request ? "Send reset link" : "Save password"}</Button>

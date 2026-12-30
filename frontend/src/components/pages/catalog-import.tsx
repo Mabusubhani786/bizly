@@ -188,7 +188,7 @@ export function CatalogImport({ locations, onImported }: {
             </Field>
             {needsLocation && <Field>
               <FieldLabel htmlFor="catalog-import-location">Stock location</FieldLabel>
-              <WorkspaceCombobox id="catalog-import-location" value={location} disabled={Boolean(busy || result)}
+              <WorkspaceCombobox id="catalog-import-location" placeholder="Choose an import location" value={location} disabled={Boolean(busy || result)}
                 onValueChange={value => { setLocation(value); setReview(undefined) }}
                 options={[{ value: "", label: "Default location" }, ...locations.map(site => ({ value: site.uuid, label: site.name }))]} />
               <FieldDescription>{step.entity === "inventory" ? "Counts replace the on-hand quantity. Opening counts in a catalog JSON only apply where stock history is empty." : "Applies when your file includes opening stock."}</FieldDescription>

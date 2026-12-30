@@ -1,3 +1,4 @@
+import { LoadingLayout, SkeletonCards } from "@/components/loading-layout"
 import { createFileRoute, type SearchSchemaInput } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { getPublicMenu } from "@/lib/api"
@@ -41,7 +42,17 @@ function PublicMenuPage({ token, page, q, category, onSearch }: {
     )
     return () => abort.abort()
   }, [token, page, q, category])
-  if (menu === undefined) return <main aria-busy="true" aria-label="Loading menu" className="mx-auto max-w-3xl p-6"><Skeleton className="h-48" /></main>
+  if (menu === undefined) return <main className="hospitality-page min-h-svh">
+    <LoadingLayout label="Loading menu" className="menu-public mx-auto">
+      <BizlyBrand />
+      <div className="flex flex-col gap-2 rounded-card border bg-card p-4">
+        <Skeleton className="h-4 w-36" />
+        <Skeleton className="h-3 w-2/3 max-w-64" />
+      </div>
+      <Skeleton className="h-7 w-full max-w-xs" />
+      <SkeletonCards image columns="grid-cols-2 lg:grid-cols-3" count={6} />
+    </LoadingLayout>
+  </main>
   if (!menu) return <main className="mx-auto max-w-3xl p-6"><h1 className="text-xl font-semibold">Menu unavailable</h1></main>
   const currency = /^[A-Z]{3}$/.test(menu.currency) ? new Intl.NumberFormat(undefined, { style: "currency", currency: menu.currency }) : null
   const items = menu.items
@@ -50,7 +61,7 @@ function PublicMenuPage({ token, page, q, category, onSearch }: {
       <BizlyBrand />
       <HospitalityFeature title={menu.name} description={menu.description ?? undefined} artwork="menu" />
       <div className="menu-toolkit">
-        {!!menu.categories.length && <ToggleGroup aria-label="Menu category" className="menu-categories flex-wrap" variant="outline"
+        {!!menu.categories.length && <ToggleGroup aria-label="Menu category" size="sm" className="menu-categories flex-wrap" variant="outline"
           value={[category ? "category:" + category : "all"]} onValueChange={values => onSearch({ page: 1, category: values[0] === "all" ? "" : values[0]?.slice("category:".length) ?? category })}>
           <ToggleGroupItem value="all">All</ToggleGroupItem>
           {menu.categories.map(name => <ToggleGroupItem key={name} value={"category:" + name}>{name}</ToggleGroupItem>)}

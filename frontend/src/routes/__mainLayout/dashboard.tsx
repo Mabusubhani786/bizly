@@ -15,7 +15,7 @@ import { ReportControls } from "@/components/pages/report-controls"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { useOrderActivity } from "@/hooks/use-order-activity"
 import { WorkspaceCombobox } from "@/components/workspace-combobox"
-import { Skeleton } from "@/components/ui/skeleton"
+import { LoadingLayout, SkeletonRows } from "@/components/loading-layout"
 import { canOpenPage, vendorPages, workspaceIcon } from "@/config/menu"
 import { BizlyIcon } from "@/components/bizly-icon"
 import { analyticsPeriods, recordLabel, vendorRecords } from "@/config/vendor-records"
@@ -180,7 +180,7 @@ function SalesOverview({ account, financial, businessName, revision, retry }: {
       onLocation={setLocation} metric={metric} onMetric={financial ? setMetric : undefined} compare={compare} onCompare={setCompare}
       exportRows={charts?.timeline.filter(row => !selected || currencyKey(row) === currencyKey(selected))}>
       {visibleRows.length > 1 && <Field><FieldLabel htmlFor="dashboard-currency">Currency</FieldLabel>
-        <WorkspaceCombobox id="dashboard-currency" value={selected ? currencyKey(selected) : ""} onValueChange={setCurrency}
+        <WorkspaceCombobox id="dashboard-currency" placeholder="Choose a currency" value={selected ? currencyKey(selected) : ""} onValueChange={setCurrency}
           options={visibleRows.map(row => ({ value: currencyKey(row), label: row.currency_code }))} /></Field>}
     </ReportControls>
     {locationResult?.failed && <p role="status" className="text-sm text-muted-foreground">Location filters are unavailable.</p>}
@@ -310,12 +310,7 @@ function Shortcuts({ account, owner }: { account: User; owner: boolean }) {
 }
 
 function PanelSkeleton({ label }: { label: string }) {
-  return <div className="grid gap-3" role="status">
-    <span className="sr-only">{label}</span>
-    <Skeleton className="h-14 w-full" />
-    <Skeleton className="h-14 w-full" />
-    <Skeleton className="h-14 w-full" />
-  </div>
+  return <LoadingLayout label={label}><SkeletonRows count={3} /></LoadingLayout>
 }
 
 function PanelError({ message, retry }: { message: string; retry: () => void }) {

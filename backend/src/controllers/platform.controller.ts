@@ -24,7 +24,7 @@ import { imageBodyLimit, readVendorLogoUpload } from "../db/vendor-images.ts";
 import { readPlatformVendorImages, signPlatformVendorImage, updatePlatformVendorProfile, uploadPlatformVendorImage } from "./vendor-media.controller.ts";
 
 const platformStatuses = ["pending", "active", "suspended", "pending_deletion", "purged"] as const satisfies readonly (typeof vendors.$inferSelect)["status"][];
-const lifecycleActions = ["suspend", "resume", "delete", "restore"] as const;
+const lifecycleActions = ["activate", "suspend", "resume", "delete", "restore"] as const;
 const responseWindow: { status: number; milliseconds: number; time: number }[] = [];
 const activationAttempts = new Map<string, { count: number; reset: number }>();
 

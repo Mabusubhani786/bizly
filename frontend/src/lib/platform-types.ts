@@ -61,8 +61,9 @@ export interface PlatformVendor {
 }
 
 export interface VendorDetail extends PlatformVendor {
+  database_connection?: { database: string; role: string; host: string | null; port: number | null } | null
   activation: { expires_at: string; consumed_at: string | null } | null
-  jobs: { kind: string; status: string; attempts: number; failure: string | null }[]
+  jobs: { kind: string; status: string; attempts: number; failure: string | null; updated_time?: string }[]
   payments: {
     id: number; reference: string; amount_minor: number; payment_status: string; recorded_at: string; expires_at: string
     currency_code: string | null; currency_exponent: number | null

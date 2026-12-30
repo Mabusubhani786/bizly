@@ -2,18 +2,24 @@ import { BizlyIcon } from "@/components/bizly-icon"
 import { WorkspaceMetrics } from "@/components/pages/workspace-metrics"
 import { toast } from "@/components/ui/toast"
 import { useCallback, useState } from "react"
+import { Building2, ImageIcon, Pencil, Trash2 } from "lucide-react"
 import { createFileRoute, stripSearchParams, useNavigate, useRouter, type SearchSchemaInput } from "@tanstack/react-router"
 import { PlatformPageError, PlatformPageSkeleton, PlatformTabs } from "@/components/pages/platform-page-state"
+import { WorkspaceFormSection } from "@/components/pages/workspace-form-section"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
-import { VendorProfileFields } from "@/components/pages/vendor-profile-fields"
+import { VendorBusinessFields, VendorLogoFields, VendorProfileFields } from "@/components/pages/vendor-profile-fields"
 import { VendorImages } from "@/components/pages/vendor-images"
+import { VendorDirectoryOverview, VendorDirectorySheet } from "@/components/pages/vendor-directory-sheet"
 import { SheetTrigger } from "@/components/ui/sheet"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Badge } from "@/components/ui/badge"
@@ -22,10 +28,10 @@ import { WorkspaceSearch } from "@/components/workspace-search"
 import { WorkspaceTable, type WorkspaceColumn } from "@/components/workspace-table"
 import { ApiError, platformOptions, platformRequest, type PageInfo } from "@/lib/api"
 import { WorkspacePagination } from "@/components/workspace-pagination"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
 import { WorkspaceDateTime } from "@/components/workspace-date-time"
 import { WorkspaceRadioField } from "@/components/workspace-radio-field"
-import { businessTypeLabel, businessTypeOptions, platformDate, readableStatus, type PlatformPlan, type PlatformVendor, type VendorDetail, type VendorImage } from "@/lib/platform-types"
+import { businessTypeLabel, businessTypeOptions, readableStatus, type PlatformPlan, type PlatformVendor, type VendorDetail, type VendorImage } from "@/lib/platform-types"
 import { vendorProfilePayload } from "@/lib/vendor-media"
 
 const statuses = ["pending", "active", "suspended", "pending_deletion", "purged"] as const
@@ -60,14 +66,81 @@ export const Route = createFileRoute("/__platformLayout/platform/vendors")({
   component: Vendors,
 })
 
-function FormField({ name, label, type = "text", initial, min }: { name: string; label: string; type?: string; initial?: string; min?: number }) {
-  return <Field><FieldLabel htmlFor={name}>{label}</FieldLabel><Input id={name} name={name} type={type} min={min} defaultValue={initial} required /></Field>
+function FormField({ name, label, placeholder, type = "text", min }: { name: string; label: string; placeholder: string; type?: string; min?: number }) {
+  return <Field><FieldLabel htmlFor={name}>{label}</FieldLabel><Input id={name} name={name} type={type} min={min} placeholder={placeholder} required /></Field>
 }
 
 function PlansSelect({ id, plans, initial }: { id: string; plans: PlatformPlan[]; initial?: number }) {
   return <WorkspaceCombobox id={id} name="plan_id" required defaultValue={initial === undefined ? undefined : String(initial)}
     placeholder="Choose a plan" options={plans.filter(plan => plan.is_active || plan.id === initial)
       .map(plan => ({ value: String(plan.id), label: plan.name + (plan.is_active ? "" : " (retired)"), disabled: !plan.is_active }))} />
+}
+
+const parseInitialSites = (value: string) => value.split(/\r?\n/).map(site => site.trim()).filter(Boolean)
+
+function CreateVendorForm({ countries, plans, submit }: {
+  countries: { code: string; name: string; currency: string }[]
+  plans: PlatformPlan[]
+  submit: (event: React.FormEvent<HTMLFormElement>) => void
+}) {
+  const [country, setCountry] = useState("IN")
+  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const [sites, setSites] = useState("")
+  const currency = countries.find(item => item.code === country)?.currency ?? ""
+  const siteNames = parseInitialSites(sites)
+
+  return <form id="platform-vendor-form" onSubmit={submit}>
+    <WorkspaceFormSection title="Business identity">
+      <FieldGroup className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 [&>[data-slot=field]:last-child]:col-span-full">
+        <FormField name="business_name" label="Business name" placeholder="e.g. Main Street Market" />
+        <VendorBusinessFields />
+      </FieldGroup>
+    </WorkspaceFormSection>
+    <WorkspaceFormSection title="Branding & Vendor Logo" muted>
+      <VendorLogoFields preview />
+    </WorkspaceFormSection>
+    <WorkspaceFormSection title="Owner account & contact">
+      <FieldGroup className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
+        <FormField name="owner_name" label="Owner name" placeholder="Enter full name" />
+        <FormField name="owner_email" label="Owner email" type="email" placeholder="owner@example.com" />
+        <FormField name="owner_phone" label="Owner phone" type="tel" placeholder="Include country calling code" />
+        <Field>
+          <FieldLabel htmlFor="country">Country code</FieldLabel>
+          <WorkspaceCombobox id="country" placeholder="Choose a country" name="country" value={country} onValueChange={setCountry} required
+            options={countries.map(item => ({ value: item.code, label: `${item.name} (${item.code})` }))} />
+        </Field>
+      </FieldGroup>
+    </WorkspaceFormSection>
+    <WorkspaceFormSection title="Regional & provisioning settings" muted>
+      <FieldGroup className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
+        <Field><FieldLabel htmlFor="timezone">Time zone</FieldLabel>
+          <Input id="timezone" placeholder="e.g. Asia/Kolkata" name="timezone" required value={timezone} onChange={event => setTimezone(event.target.value)} />
+        </Field>
+        <Field><FieldLabel htmlFor="currency_code">Currency code</FieldLabel>
+          <Input id="currency_code" placeholder="Set by country" name="currency_code" value={currency} readOnly />
+        </Field>
+        <Field><FieldLabel htmlFor="initial-sites">Initial sites</FieldLabel>
+          <Textarea id="initial-sites" name="initial_sites" value={sites} onChange={event => setSites(event.target.value)}
+            placeholder="One per line. The first becomes the default." />
+          <p className="text-xs text-muted-foreground">{siteNames.length} {siteNames.length === 1 ? "site" : "sites"} entered</p>
+        </Field>
+        <Field><FieldLabel htmlFor="vendor-plan">Plan</FieldLabel><PlansSelect id="vendor-plan" plans={plans} /></Field>
+      </FieldGroup>
+    </WorkspaceFormSection>
+    <WorkspaceFormSection title="Provisioning preview">
+      <dl className="grid grid-cols-3 gap-1.5">
+        {[
+          ["Workspace code", "Assigned on creation"],
+          ["Default site", siteNames[0] ?? "Main"],
+          ["Locale", [currency, timezone].filter(Boolean).join(" · ") || "—"],
+        ].map(([label, value]) => <div key={label} className="min-w-0 rounded-control border bg-card p-2">
+          <dt className="text-2xs font-medium text-muted-foreground">{label}</dt>
+          <dd className="mt-0.5 text-xs font-semibold wrap-anywhere">{value}</dd>
+        </div>)}
+      </dl>
+      <p className="text-xs text-muted-foreground">The vendor’s sign-in URL and database details appear after provisioning.</p>
+    </WorkspaceFormSection>
+  </form>
 }
 
 function Vendors() {
@@ -77,10 +150,10 @@ function Vendors() {
   const router = useRouter()
   const [view, setView] = useState("list")
   const [createKey, setCreateKey] = useState("")
-  const [country, setCountry] = useState("IN")
   const [viewId, setViewId] = useState("")
   const [detail, setDetail] = useState<VendorDetail | null>(null)
   const [mode, setMode] = useState<VendorMode>(null)
+  const [activationTarget, setActivationTarget] = useState<PlatformVendor | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -133,7 +206,7 @@ function Vendors() {
   function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const initialSites = String(form.get("initial_sites") ?? "").split(/\r?\n/).map(site => site.trim()).filter(Boolean)
+    const initialSites = parseInitialSites(String(form.get("initial_sites") ?? ""))
     form.delete("initial_sites")
     void run(async () => {
       const values = await vendorProfilePayload(form)
@@ -158,6 +231,24 @@ function Vendors() {
     void run(() => loadVendor(vendor.uuid))
   }
 
+  function activateVendor(vendor: PlatformVendor) {
+    void run(async () => {
+      await platformRequest(detailPath(vendor.uuid) + "/lifecycle", {
+        method: "POST", body: { action: "activate", reason: "Activated by a platform administrator" },
+      })
+      setActivationTarget(null)
+      await router.invalidate()
+    }, "Vendor activated.")
+  }
+
+  function activateTrigger(vendor: PlatformVendor) {
+    if (vendor.status !== "pending" || vendor.database_status !== "ready") return null
+    return <AlertDialogTrigger render={<Button size="sm" variant="outline" disabled={busy}
+      aria-label={`Activate ${vendor.business_name}`} />} onClick={() => setActivationTarget(vendor)}>
+      Activate
+    </AlertDialogTrigger>
+  }
+
   const columns: WorkspaceColumn<PlatformVendor>[] = [
     { key: "vendor", label: "Vendor", cell: vendor => (
       <SheetTrigger render={<Button variant="ghost" size="sm" disabled={busy} />} onClick={() => openVendor(vendor)}>
@@ -170,78 +261,55 @@ function Vendors() {
     { key: "status", label: "Status", cell: vendor => <Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge> },
     { key: "plan", label: "Plan", cell: vendor => vendor.plan_name },
     { key: "database", label: "Provisioning", className: "hidden lg:table-cell", cell: vendor => <Badge variant="outline">{readableStatus(vendor.database_status)}</Badge> },
+    { key: "actions", label: "Actions", cell: vendor => <div className="flex items-center justify-end gap-1">
+      {activateTrigger(vendor)}
+      <SheetTrigger render={<Button variant="outline" size="icon-sm" disabled={busy}
+        aria-label={`View ${vendor.business_name}`} title={`View ${vendor.business_name}`} />} onClick={() => openVendor(vendor)}>
+        <BizlyIcon name="eye" aria-hidden />
+      </SheetTrigger>
+    </div> },
   ]
 
   return (
     <WorkspaceSheetRoot open={sheetOpen} busy={busy} onClose={closeSheet}>
       <PlatformTabs page="Vendors" actions={
         <SheetTrigger render={<Button disabled={busy || !plans.some(plan => plan.is_active)} />}
-          onClick={() => { closeSheet(); setCountry("IN"); setCreateKey(crypto.randomUUID()) }}>
+          onClick={() => { closeSheet(); setCreateKey(crypto.randomUUID()) }}>
           <BizlyIcon name="plus" aria-hidden data-icon="inline-start" /> Create vendor
         </SheetTrigger>
       } />
       {!plans.some(plan => plan.is_active) && <p className="text-sm text-muted-foreground">Create an active plan before adding a vendor.</p>}
       {!sheetOpen && error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      {sheetOpen && (
-        <WorkspaceSheet
-          title={createKey ? "Create vendor" : detail?.business_name ?? "Vendor details"}
-          description={createKey ? "Set up a vendor and its owner account." : "Review and manage this vendor’s workspace."}
-          closeLabel={createKey || editing ? "Cancel" : "Close"}
-          onCancel={editing ? () => setMode(null) : undefined}
-          className={createKey ? undefined : "data-[side=right]:sm:max-w-2xl"}
-          busy={busy}
-          actions={createKey ? <Button type="submit" form="platform-vendor-form" disabled={busy}>
+      {createKey ? (
+        <WorkspaceSheet title="Create vendor" description="Set up a vendor and its owner account." className="workspace-create-sheet"
+          icon={<Building2 />} footerNote="Workspace access is provisioned after creation."
+          closeLabel="Cancel" busy={busy} actions={<Button type="submit" form="platform-vendor-form" disabled={busy}>
             {busy && <Spinner aria-hidden data-icon="inline-start" />}Create vendor
-          </Button> : editing ? <Button type="submit" form="platform-vendor-detail-form" disabled={busy}
-            variant={mode === "delete" ? "destructive" : "default"}>
-            {busy && <Spinner aria-hidden data-icon="inline-start" />}{mode === "profile" || mode === "plan" ? "Update" : "Confirm"}
-          </Button> : detail && detail.status !== "purged"
-            ? <VendorActions vendor={detail} busy={busy} action={action} setMode={setMode} />
-            : undefined}
-        >
-          <div className="flex flex-col gap-4">
-            {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-            {createKey ? (
-              <form id="platform-vendor-form" onSubmit={create}>
-                <FieldGroup className="grid gap-4 sm:grid-cols-2">
-                  <FormField name="business_name" label="Business name" />
-                  <VendorProfileFields />
-                  <FormField name="owner_name" label="Owner name" />
-                  <FormField name="owner_email" label="Owner email" type="email" />
-                  <FormField name="owner_phone" label="Owner phone" type="tel" />
-                  <Field>
-                    <FieldLabel htmlFor="country">Country code</FieldLabel>
-                    <WorkspaceCombobox id="country" name="country" value={country} onValueChange={setCountry} required
-                      options={countries.map(item => ({ value: item.code, label: `${item.name} (${item.code})` }))} />
-                  </Field>
-                  <FormField name="timezone" label="Time zone" initial={Intl.DateTimeFormat().resolvedOptions().timeZone} />
-                  <Field>
-                    <FieldLabel htmlFor="currency_code">Currency code</FieldLabel>
-                    <Input id="currency_code" name="currency_code" value={countries.find(item => item.code === country)?.currency ?? ""} readOnly />
-                  </Field>
-                  <Field><FieldLabel htmlFor="initial-sites">Initial sites</FieldLabel>
-                    <Textarea id="initial-sites" name="initial_sites" placeholder="One per line. The first becomes the default." />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="vendor-plan">Plan</FieldLabel>
-                    <PlansSelect id="vendor-plan" plans={plans} />
-                  </Field>
-                </FieldGroup>
-              </form>
-            ) : detail ? (
-              <VendorPanel key={detail.uuid} vendor={detail} plans={plans} action={action} mode={mode}
-                reload={() => void run(refresh)} />
-            ) : error ? (
-              <Button className="self-start" variant="outline" onClick={() => void run(() => loadVendor(viewId))}>Retry</Button>
-            ) : (
-              <div role="status" className="flex flex-col gap-3">
-                <span className="sr-only">Loading vendor details…</span>
-                <Skeleton className="h-8 w-1/2" aria-hidden="true" />
-                <Skeleton className="h-28 w-full" aria-hidden="true" />
-              </div>
-            )}
-          </div>
+          </Button>}>
+          {error && <Alert variant="destructive" className="mb-4"><AlertDescription>{error}</AlertDescription></Alert>}
+          <CreateVendorForm countries={countries} plans={plans} submit={create} />
         </WorkspaceSheet>
+      ) : viewId && (
+        <VendorDirectorySheet vendor={detail} preview={vendors.find(vendor => vendor.uuid === viewId)} busy={busy}
+          loading={!detail && !error}
+          actions={editing ? <>
+            <Button variant="outline" disabled={busy} onClick={() => setMode(null)}>Cancel</Button>
+            <Button type="submit" form="platform-vendor-detail-form" disabled={busy}
+              variant={mode === "delete" ? "destructive" : "default"}>
+              {busy && <Spinner aria-hidden data-icon="inline-start" />}{mode === "profile" || mode === "plan" ? "Update" : "Confirm"}
+            </Button>
+          </> : detail && detail.status !== "purged" ? <>
+            {mode === "images" && <Button variant="outline" disabled={busy} onClick={() => setMode(null)}>Back to details</Button>}
+            <VendorActions vendor={detail} busy={busy} action={action} setMode={setMode} />
+          </> : undefined}>
+          {error && <Alert variant="destructive" className="m-4"><AlertDescription>{error}</AlertDescription></Alert>}
+          {detail ? (
+            <VendorPanel key={detail.uuid} vendor={detail} plans={plans} action={action} mode={mode}
+              reload={() => void run(refresh)} />
+          ) : error ? (
+            <Button className="mx-4" variant="outline" onClick={() => void run(() => loadVendor(viewId))}>Retry</Button>
+          ) : null}
+        </VendorDirectorySheet>
       )}
       <div className="mt-4 flex flex-col gap-3">
         <WorkspaceMetrics compact label="Vendor summary" metrics={[
@@ -261,7 +329,7 @@ function Vendors() {
           </Field>
           <Field className="min-w-0 sm:w-36">
             <FieldLabel htmlFor="status-filter">Status</FieldLabel>
-            <WorkspaceCombobox key={search.status} id="status-filter" name="status" defaultValue={search.status}
+            <WorkspaceSelect key={search.status} id="status-filter" name="status" defaultValue={search.status}
               placeholder="All statuses" options={[{ value: "", label: "All statuses" }, ...statuses.map(value => ({ value, label: readableStatus(value) }))]} />
           </Field>
           <Field className="min-w-0 sm:w-36">
@@ -271,6 +339,7 @@ function Vendors() {
           </Field>
         </WorkspaceSearch>
       </div>
+      <AlertDialog open={Boolean(activationTarget)} onOpenChange={open => { if (!open && !busy) setActivationTarget(null) }}>
       <section className="mt-5 flex flex-col gap-3" aria-labelledby="vendor-directory-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="vendor-directory-title" className="text-lg font-semibold tracking-tight">Vendor directory</h2>
@@ -282,7 +351,7 @@ function Vendors() {
         </div>
         {view === "gallery" && vendors.length > 0 ? <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {vendors.map(vendor => <li key={vendor.uuid} className="min-w-0">
-            <Card className="h-full overflow-hidden rounded-xl">
+            <Card className="h-full overflow-hidden">
               <div className="grid aspect-[3/1] place-items-center bg-secondary text-primary">
                 {vendor.organization_details.background_image_url
                   ? <img src={vendor.organization_details.background_image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
@@ -293,8 +362,10 @@ function Vendors() {
                 <Badge variant="status" data-status={vendor.status}>{readableStatus(vendor.status)}</Badge>
                 <span>{vendor.plan_name}</span>
               </CardContent>
-              <CardFooter className="mt-auto">
+              <CardFooter className="mt-auto gap-2">
+                {activateTrigger(vendor)}
                 <SheetTrigger render={<Button variant="outline" disabled={busy} />} onClick={() => openVendor(vendor)}>
+                  <BizlyIcon name="eye" data-icon="inline-start" aria-hidden />
                   View <span className="sr-only">{vendor.business_name}</span>
                 </SheetTrigger>
               </CardFooter>
@@ -303,6 +374,22 @@ function Vendors() {
         </ul> : <WorkspaceTable label="Vendors" columns={columns} rows={vendors} rowKey={vendor => vendor.uuid}
           emptyMessage="No vendors match these filters." />}
       </section>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Activate vendor?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Change {activationTarget?.business_name} from Pending to Active. The owner still needs to set their password if they haven’t accepted their invitation.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <Button disabled={busy || !activationTarget} onClick={() => { if (activationTarget) activateVendor(activationTarget) }}>
+            {busy && <Spinner aria-hidden data-icon="inline-start" />}
+            {busy ? "Activating…" : "Activate vendor"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+      </AlertDialog>
       <WorkspacePagination pagination={pagination} onPageChange={page => void navigate({ search: { ...search, page } })} />
     </WorkspaceSheetRoot>
   )
@@ -321,14 +408,18 @@ function VendorActions({ vendor, busy, action, setMode }: {
       : vendor.status === "pending" ? ["delete"] as const
         : vendor.status === "pending_deletion" && vendor.purge_after && Date.parse(vendor.purge_after) > openedAt ? ["restore"] as const : []
   return <>
-    {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("profile")}>Edit business profile</Button>}
-    {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("images")}>Manage images</Button>}
+    {canEdit && <Button disabled={busy} onClick={() => setMode("profile")}><Pencil data-icon="inline-start" aria-hidden />Edit business profile</Button>}
+    {canEdit && <Button variant="outline" disabled={busy} onClick={() => setMode("images")}><ImageIcon data-icon="inline-start" aria-hidden />Manage images</Button>}
     {vendor.status === "pending" && vendor.jobs.some(job => job.kind === "provision" && job.status === "failed") && <Button variant="outline" disabled={busy} onClick={() => action("/retry", undefined, "Provisioning retry queued.")}>Retry provisioning</Button>}
-    {vendor.status === "pending" && vendor.database_status === "ready" && <Button variant="outline" disabled={busy} onClick={() => action("/invite", undefined, "Activation email queued.")}>Resend activation</Button>}
+    {canEdit && !vendor.activation?.consumed_at && <Button variant="outline" disabled={busy} onClick={() => action("/invite", undefined, "Activation email queued.")}>Resend activation</Button>}
     <Button variant="outline" disabled={busy} onClick={() => setMode("plan")}>Change plan</Button>
     <Button variant="outline" disabled={busy} onClick={() => setMode("payment")}>Record payment</Button>
-    {actions.map(value => <Button key={value} variant={value === "delete" ? "destructive" : "outline"} className="capitalize"
-      disabled={busy} onClick={() => setMode(value)}>{value === "delete" ? "Schedule deletion" : value}</Button>)}
+    {!!actions.length && <div className="ml-auto flex flex-wrap items-center gap-1.5">
+      {actions.map(value => <Button key={value} variant={value === "delete" ? "destructive" : "outline"} className="capitalize"
+        disabled={busy} onClick={() => setMode(value)}>
+        {value === "delete" ? <><Trash2 data-icon="inline-start" aria-hidden />Schedule deletion</> : value}
+      </Button>)}
+    </div>}
   </>
 }
 
@@ -340,7 +431,6 @@ function VendorPanel({ vendor, plans, action, reload, mode }: {
   const loadImages = useCallback((page: number) =>
     platformRequest<{ images: VendorImage[]; pagination: PageInfo }>(`${imagePath}?page=${page}&limit=25`), [imagePath])
   const canEdit = vendor.database_status === "ready" && (vendor.status === "pending" || vendor.status === "active")
-  const zone = vendor.organization_details.timezone
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -358,64 +448,37 @@ function VendorPanel({ vendor, plans, action, reload, mode }: {
   }
 
   return (
-    <section aria-label="Vendor details" className="flex flex-col gap-5">
-      <p className="capitalize text-muted-foreground">{readableStatus(vendor.status)} · Database {vendor.database_status}</p>
-      <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          ["Customer code", vendor.customer_code], ["Owner", vendor.owner_name ?? "—"], ["Owner email", vendor.owner_email ?? "—"],
-          ["Owner phone", vendor.owner_phone ?? "—"], ["Plan", vendor.plan_name], ["Plan expiry", platformDate(vendor.plan_expires_at, zone)],
-          ["Activation expiry", platformDate(vendor.activation?.expires_at ?? null, zone)], ["Purge due", platformDate(vendor.purge_after, zone)],
-        ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}
-      </dl>
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted-foreground">Business type</dt>
-          <dd>{businessTypeLabel(vendor.organization_details.business_type, vendor.organization_details.business_type_label)}</dd></div>
-        <div><dt className="text-muted-foreground">Business description</dt>
-          <dd className="wrap-break-word whitespace-pre-wrap">{vendor.organization_details.business_description || "—"}</dd></div>
-        <div className="sm:col-span-2"><dt className="text-muted-foreground">Vendor logo URL</dt>
-          <dd className="wrap-break-word">{vendor.organization_details.logo_url || "—"}</dd></div>
-      </dl>
-      {vendor.deletion_request && <Alert role="status"><AlertDescription>Owner requested deletion: {vendor.deletion_request.reason}</AlertDescription></Alert>}
-      {mode === "images" && canEdit && <VendorImages load={loadImages}
-        upload={body => platformRequest<VendorImage>(imagePath, { method: "POST", body })}
-        sign={uuid => platformRequest<{ url: string }>(imagePath + "/" + encodeURIComponent(uuid) + "/url")}
-        onUploaded={reload} />}
-      {mode === "profile" && canEdit && <form id="platform-vendor-detail-form" className="max-w-md" onSubmit={submit}>
-        <FieldGroup className="gap-3">
-          <VendorProfileFields key={vendor.organization_details.logo_url ?? ""} profile={vendor.organization_details} />
-        </FieldGroup>
-      </form>}
-      {mode && mode !== "profile" && mode !== "images" && <form key={mode} id="platform-vendor-detail-form" className="max-w-md" onSubmit={submit}>
-        <FieldGroup className="gap-3">
-          <h3 className="font-medium capitalize">{mode === "payment" ? "Record subscription payment" : mode === "plan" ? "Change plan" : mode + " vendor"}</h3>
-          {mode === "plan" ? <Field><FieldLabel htmlFor="assigned-plan">Plan</FieldLabel><PlansSelect id="assigned-plan" plans={plans} initial={vendor.plan_id} /></Field>
-            : mode === "payment" ? <>
-              <FormField name="reference" label="Payment reference" />
-              <FormField name="amount_minor" label={`Amount in ${vendor.organization_details.currency_code} minor units`} type="number" min={0} />
-              <WorkspaceRadioField name="payment_status" label="Payment status" defaultValue="paid"
-                options={[{ value: "paid", label: "Paid" }, { value: "unpaid", label: "Unpaid" }]} />
-              <WorkspaceDateTime name="recorded_at" label="Payment date and time (your time zone)" calendarLabel="Open payment calendar" />
-              <WorkspaceDateTime name="expires_at" label="Expiry date and time (your time zone)" calendarLabel="Open expiry calendar" />
-            </> : <>
-              <FormField name="reason" label="Reason" />
-              {mode === "delete" && <FormField name="confirmation" label={`Type ${vendor.business_name} to confirm`} />}
-            </>}
-        </FieldGroup>
-      </form>}
-      <div className="grid gap-4 text-sm sm:grid-cols-2">
-        <section><h3 className="font-semibold">Provisioning and delivery</h3>
-          {vendor.jobs.length ? <ul className="mt-2 space-y-1">{vendor.jobs.map((job, index) => <li key={index} className="capitalize">{job.kind} · {job.status}{job.failure ? " · delivery or processing failed" : ""}</li>)}</ul>
-            : <p className="mt-2 text-muted-foreground">No jobs recorded.</p>}</section>
-        <section><h3 className="font-semibold">Subscription history</h3>
-          {vendor.payments.length ? <ul className="mt-2 space-y-1">{vendor.payments.map(payment => <li key={payment.id}>
-            {payment.reference} · {payment.payment_status} · {payment.currency_code
-              ? new Intl.NumberFormat(undefined, { style: "currency", currency: payment.currency_code }).format(payment.amount_minor / 10 ** (payment.currency_exponent ?? 0))
-              : String(payment.amount_minor)} · expires {platformDate(payment.expires_at, zone)}</li>)}</ul>
-            : <p className="mt-2 text-muted-foreground">No payments recorded.</p>}</section>
-        <section><h3 className="font-semibold">Activity</h3>
-          {vendor.history.length ? <ul className="mt-2 space-y-1">{vendor.history.map((event, index) => <li key={index}>{readableStatus(event.action.replace("vendor.", ""))} · {platformDate(event.created_time, zone)}{event.detail.reason ? ` · ${event.detail.reason}` : ""}</li>)}</ul>
-            : <p className="mt-2 text-muted-foreground">No activity recorded.</p>}</section>
-      </div>
-    </section>
+    <>
+      {vendor.deletion_request && <Alert role="status" className="m-4"><AlertDescription>Owner requested deletion: {vendor.deletion_request.reason}</AlertDescription></Alert>}
+      {!mode && <VendorDirectoryOverview vendor={vendor} />}
+      {mode && <div className="p-4">
+        {mode === "images" && canEdit && <VendorImages load={loadImages}
+          upload={body => platformRequest<VendorImage>(imagePath, { method: "POST", body })}
+          sign={uuid => platformRequest<{ url: string }>(imagePath + "/" + encodeURIComponent(uuid) + "/url")}
+          onUploaded={reload} />}
+        {mode === "profile" && canEdit && <form id="platform-vendor-detail-form" className="max-w-md" onSubmit={submit}>
+          <FieldGroup className="gap-3">
+            <VendorProfileFields key={vendor.organization_details.logo_url ?? ""} profile={vendor.organization_details} />
+          </FieldGroup>
+        </form>}
+        {mode !== "profile" && mode !== "images" && <form key={mode} id="platform-vendor-detail-form" className="max-w-md" onSubmit={submit}>
+          <FieldGroup className="gap-3">
+            <h3 className="font-medium capitalize">{mode === "payment" ? "Record subscription payment" : mode === "plan" ? "Change plan" : mode + " vendor"}</h3>
+            {mode === "plan" ? <Field><FieldLabel htmlFor="assigned-plan">Plan</FieldLabel><PlansSelect id="assigned-plan" plans={plans} initial={vendor.plan_id} /></Field>
+              : mode === "payment" ? <>
+                <FormField name="reference" label="Payment reference" placeholder="Enter transaction or invoice reference" />
+                <FormField name="amount_minor" label={`Amount in ${vendor.organization_details.currency_code} minor units`} type="number" min={0} placeholder="e.g. 1500" />
+                <WorkspaceRadioField name="payment_status" label="Payment status" defaultValue="paid"
+                  options={[{ value: "paid", label: "Paid" }, { value: "unpaid", label: "Unpaid" }]} />
+                <WorkspaceDateTime name="recorded_at" label="Payment date and time (your time zone)" calendarLabel="Open payment calendar" />
+                <WorkspaceDateTime name="expires_at" label="Expiry date and time (your time zone)" calendarLabel="Open expiry calendar" />
+              </> : <>
+                <FormField name="reason" label="Reason" placeholder={`Describe why you’re choosing to ${mode} this vendor`} />
+                {mode === "delete" && <FormField name="confirmation" label={`Type ${vendor.business_name} to confirm`} placeholder={vendor.business_name} />}
+              </>}
+          </FieldGroup>
+        </form>}
+      </div>}
+    </>
   )
 }

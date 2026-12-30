@@ -23,10 +23,10 @@ cp -n frontend/.env.example frontend/.env
 | Worker settings in `backend/.env` | Set `PLATFORM_FRONTEND_ORIGIN` to the frontend URL, plus `PLATFORM_SMTP_URL` and `PLATFORM_SMTP_FROM` for activation and invitation mail. Set `PLATFORM_WORKER_DATABASE_URL` if the worker uses a separate operator connection. |
 
 ```sh
-npm --prefix backend run db:parent:setup
+npm --prefix backend run db:setup
 ```
 
-For pre-activated sample vendors on loopback PostgreSQL, run `npm --prefix backend run db:post-install -- --local-demo` in place of the parent setup command. Use `npm --prefix backend run db:vendor:list` to find the generated organization codes. See the demo sign-in details, hosted database setup, and optional Storage configuration in the [database guide](backend/drizzle/README.md#parent-and-vendor-provisioning).
+`db:setup` initializes the `bizly` parent and provisions the vendors listed in `backend/drizzle/post-install.json`. For pre-activated sample vendors on loopback PostgreSQL, run `npm --prefix backend run db:setup -- --local-demo`. Use `npm --prefix backend run db:list` to find the organization codes. See the [database guide](backend/drizzle/README.md#parent-and-vendor-provisioning) for migrations, child provisioning, and maintenance.
 
 ### 2. Start the services
 

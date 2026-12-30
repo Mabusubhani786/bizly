@@ -1,12 +1,13 @@
 import "dotenv/config";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { getTableName, is, sql, Table } from "drizzle-orm";
+import { and, eq, getTableName, is, isNotNull, sql, Table } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as parentSchema from "../../drizzle/parent/schema.ts";
 import * as tradingSchema from "../../drizzle/schema.ts";
 import * as workflowSchema from "../../drizzle/workflow-schema.ts";
-import { legacyParentTables, legacyTradingTables } from "../../drizzle/legacy-table-names.ts";
-import { ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, validateVendorCode, withClusterLock } from "./database-address.ts";
+import { legacyTradingTables } from "../../drizzle/legacy-table-names.ts";
+import { ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, withClusterLock } from "./database-address.ts";
 
 type Database = { name: string; owned: boolean; marker: string | null };
 type Organization = { code: string; business: string; database: string };
@@ -20,6 +21,14 @@ const tradingLegacyNames = new Map<string, string>(
 );
 const legacyTradingNames = tradingTables.filter((name) => name !== roleTable).map((name) => tradingLegacyNames.get(name) ?? name);
 const legacyCoreNames = coreTables.map((name) => tradingLegacyNames.get(name) ?? name);
+const operationalTables = [
+  tradingSchema.orders, tradingSchema.stockLedger, tradingSchema.auditEvents, tradingSchema.notifications, tradingSchema.counters,
+  workflowSchema.workspaceSnapshots, workflowSchema.devices, workflowSchema.deviceUsers, workflowSchema.syncReceipts,
+  workflowSchema.reconciliationExceptions, workflowSchema.stockMovements, workflowSchema.stockBalances, workflowSchema.receiptOrders,
+  workflowSchema.cashSessions, workflowSchema.paymentRecords, workflowSchema.reversals, workflowSchema.cashMovements,
+  workflowSchema.dailySales, workflowSchema.notificationOutbox, workflowSchema.realtimeOutbox, workflowSchema.importBatches,
+  workflowSchema.importRows,
+].map(getTableName);
 
 function isMarked(database: Database) {
   return isManagedDatabaseName(database.name) && database.marker === "bizly-managed:" + database.name;
@@ -35,7 +44,13 @@ async function findTables(db: Catalog, names: string[]) {
   `);
 }
 
-async function editDefaultDatabase(connections: ClusterConnections, action: "inspect" | "clear" | "drop") {
+async function truncateTables(db: Catalog, tables: string[]) {
+  if (!tables.length) return;
+  const targets = tables.map(name => sql`only public.${sql.identifier(name)}`);
+  await db.execute(sql`truncate table ${sql.join(targets, sql`, `)} restart identity restrict`);
+}
+
+async function editDefaultDatabase(connections: ClusterConnections, action: "inspect" | "inspect-clear" | "clear" | "drop") {
   const client = connections.connect("postgres");
   try {
     return await drizzle(client).transaction(async (tx) => {
@@ -53,15 +68,17 @@ async function editDefaultDatabase(connections: ClusterConnections, action: "ins
         )
       `);
       const verified = signature?.matches === 4 && current !== legacy;
-      if (!verified && action === "clear") {
+      const clearing = action === "clear" || action === "inspect-clear";
+      if (!verified && clearing) {
         throw new DatabaseSetupError("The default database does not contain the expected Bizly trading schema.");
       }
-      const layout = current ? tradingTables : legacyTradingNames;
+      const layout = clearing ? operationalTables.map(name => current ? name : tradingLegacyNames.get(name) ?? name)
+        : current ? tradingTables : legacyTradingNames;
       const targets = verified ? layout.filter((name) => found.has(name)) : [];
-      if (action === "inspect") return targets;
+      if (action === "inspect" || action === "inspect-clear") return targets;
       await tx.execute(sql`set local lock_timeout = '5s'`);
       if (action === "clear") {
-        await tx.execute(sql`truncate table ${sql.join(targets.map((name) => sql`only public.${sql.identifier(name)}`), sql`, `)} restart identity restrict`);
+        await truncateTables(tx, targets);
       } else {
         if (targets.length) {
           await tx.execute(sql`drop table ${sql.join(targets.map((name) => sql`public.${sql.identifier(name)}`), sql`, `)} restrict`);
@@ -75,18 +92,34 @@ async function editDefaultDatabase(connections: ClusterConnections, action: "ins
   }
 }
 
-async function clearDatabase(connections: ClusterConnections, name: string) {
-  const client = connections.connect(name);
+async function clearVendorData(connections: ClusterConnections, vendor: Organization) {
+  const client = connections.connect(vendor.database);
   try {
-    const names = name === PARENT_DATABASE
-      ? [...Object.values(parentSchema).filter((value) => is(value, Table)).map(getTableName), ...Object.keys(legacyParentTables), "platform_admins"]
-      : [...new Set([...tradingTables, ...legacyTradingNames])];
     await drizzle(client).transaction(async (tx) => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
-      const tables = await findTables(tx, names);
-      if (!tables.length) throw new DatabaseSetupError("No Bizly application tables exist in " + name + ".");
-      const targets = tables.map((table) => sql`only public.${sql.identifier(table.name)}`);
-      await tx.execute(sql`truncate table ${sql.join(targets, sql`, `)} restart identity restrict`);
+      const [profile] = await tx.select({ code: tradingSchema.business.organization_code }).from(tradingSchema.business)
+        .where(eq(tradingSchema.business.business_key, "business"));
+      if (!profile || profile.code !== vendor.code) throw new DatabaseSetupError("The vendor database organization does not match the registry.");
+      await truncateTables(tx, operationalTables);
+    });
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+}
+
+async function clearParentHistory(connections: ClusterConnections, database?: string) {
+  const { vendors, platformAuditEvents, vendorLifecycleEvents, vendorDeletionRequests } = parentSchema;
+  const client = connections.connect(PARENT_DATABASE);
+  try {
+    await drizzle(client).transaction(async tx => {
+      await tx.execute(sql`set local lock_timeout = '5s'`);
+      const [vendor] = database ? await tx.select({ id: vendors.id, uuid: vendors.uuid }).from(vendors)
+        .where(eq(vendors.database_name, database)).for("update") : [];
+      if (database && !vendor) throw new DatabaseSetupError("The vendor no longer exists in the parent registry.");
+      await tx.delete(platformAuditEvents).where(vendor ? eq(platformAuditEvents.vendor_uuid, vendor.uuid) : undefined);
+      await tx.delete(vendorLifecycleEvents).where(vendor ? eq(vendorLifecycleEvents.vendor_id, vendor.id) : undefined);
+      await tx.delete(vendorDeletionRequests).where(and(isNotNull(vendorDeletionRequests.resolved_at),
+        vendor ? eq(vendorDeletionRequests.vendor_id, vendor.id) : undefined));
     });
   } finally {
     await client.end({ timeout: 5 });
@@ -131,140 +164,153 @@ async function disableVendorRouting(connections: ClusterConnections, name: strin
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
-  const { values } = parseArgs({
-    args,
-    options: {
-      database: { type: "string" }, organization: { type: "string" }, confirm: { type: "string" },
-      force: { type: "boolean" }, help: { type: "boolean" },
-    },
-  });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { help: { type: "boolean" } } });
   if (values.help) {
-    console.log("db:drop -- (--database <name> | --organization <code>) [--confirm <name-or-code>] [--force]\ndb:clear -- (--database <name> | --organization <code>) [--confirm <name-or-code>]\ndb:drop:all -- [--confirm all] [--force]\nOmit --confirm to preview. --force lets PostgreSQL disconnect sessions from the target databases.");
+    console.log("npm run db:drop -- [database, organization code, or all]\nnpm run db:clear -- [database, organization code, or all]");
     return;
   }
-  if (action !== "drop" && action !== "drop-all" && action !== "clear") {
-    throw new DatabaseSetupError("Unknown database maintenance command.");
-  }
-  if (action === "clear" && values.force) throw new DatabaseSetupError("--force is only available for database drops.");
+  if (action !== "drop" && action !== "clear") throw new DatabaseSetupError("Unknown database maintenance command.");
+  if (positionals.length > 1) throw new DatabaseSetupError("Choose exactly one maintenance target.");
 
-  const name = values.database;
-  const organizationCode = values.organization === undefined ? undefined : validateVendorCode(values.organization);
-  const all = action === "drop-all";
-  const legacyClear = action === "clear" && name === "postgres";
-  if (all && (name !== undefined || organizationCode !== undefined)) {
-    throw new DatabaseSetupError("Drop-all does not take --database or --organization.");
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const lines = input[Symbol.asyncIterator]();
+  async function ask(prompt: string) {
+    process.stdout.write(prompt);
+    return (await lines.next()).value?.trim();
   }
-  if (!all && (name === undefined) === (organizationCode === undefined)) {
-    throw new DatabaseSetupError("Specify one target with --database or --organization.");
-  }
-  if (name !== undefined && !legacyClear && !isManagedDatabaseName(name)) {
-    throw new DatabaseSetupError("Set --database to an exact Bizly-managed name, or use db:clear with postgres.");
-  }
-  const confirmation = all ? "all" : organizationCode ?? name!;
-  if (values.confirm !== undefined && values.confirm !== confirmation) {
-    throw new DatabaseSetupError("Confirmation must match " + confirmation + ".");
-  }
-  const connections = ClusterConnections.fromEnv(process.env);
 
-  await withClusterLock(connections, null, async (cluster) => {
-    if (legacyClear) {
-      const tables = await editDefaultDatabase(connections, values.confirm ? "clear" : "inspect");
-      if (values.confirm) {
-        console.log("Cleared Bizly application data in postgres.");
-      } else {
-        if (!tables.length) throw new DatabaseSetupError("The default database does not contain the expected Bizly trading schema.");
+  try {
+    const name = positionals[0] ?? await ask("Database name, organization code, or all: ");
+    if (!name) return;
+    const all = name === "all";
+    const legacyClear = action === "clear" && name === "postgres";
+    if (!all && !legacyClear && !isManagedDatabaseName(name)) {
+      throw new DatabaseSetupError("Choose a Bizly-managed database or organization code.");
+    }
+    const connections = ClusterConnections.fromEnv(process.env);
+    async function confirm() {
+      const phrase = action + " " + name;
+      const answer = await ask('Type "' + phrase + '" to continue: ');
+      if (!answer) return false;
+      if (answer !== phrase) throw new DatabaseSetupError("Confirmation did not match. No changes made.");
+      return true;
+    }
+
+    await withClusterLock(connections, null, async (cluster) => {
+      if (legacyClear) {
+        const tables = await editDefaultDatabase(connections, "inspect-clear");
         console.log("Preview clear on " + connections.address + "/postgres");
         for (const table of tables) console.log("  public." + table);
+        if (!await confirm()) return;
+        await editDefaultDatabase(connections, "clear");
+        console.log("Cleared Bizly application data in postgres.");
+        return;
       }
-      return;
-    }
-    const databases = await cluster<Database[]>`
-      select datname as name, pg_catalog.pg_get_userbyid(datdba) = current_user as owned,
-        shobj_description(oid, 'pg_database') as marker
-      from pg_catalog.pg_database
-      order by (datname = ${PARENT_DATABASE}), datname
-    `;
-    const marked = databases.filter(isMarked);
-    const parent = marked.find((database) => database.name === PARENT_DATABASE);
-    if (organizationCode && !parent?.owned) {
-      throw new DatabaseSetupError("The current role must own the managed bizly parent to resolve an organization code.");
-    }
-    const directory = parent?.owned && (organizationCode || !values.confirm)
-      ? await readOrganizationDirectory(connections) : [];
-    const organization = directory.find((entry) => entry.code === organizationCode);
-    if (organizationCode && !organization) throw new DatabaseSetupError("No registered organization has code " + organizationCode + ".");
-    if (organization && (organization.database === PARENT_DATABASE || !isManagedDatabaseName(organization.database))) {
-      throw new DatabaseSetupError("The organization registry does not point to a managed vendor database.");
-    }
-    const targetName = organization?.database ?? name;
-    const targets = all ? marked : databases.filter((database) => database.name === targetName);
-    if (targets.some((database) => !database.owned || !isMarked(database))) {
-      throw new DatabaseSetupError("Each target must be marked and owned by the current Bizly provisioning role.");
-    }
-    if (targetName === PARENT_DATABASE && marked.some((database) => database.name !== PARENT_DATABASE)) {
-      throw new DatabaseSetupError("Remove the managed vendor databases before dropping or clearing bizly.");
-    }
-    if (!all && !targets.length) {
-      if (action === "clear") throw new DatabaseSetupError("The target database does not exist.");
-      console.log(targetName + " is not present on " + connections.address + ".");
-      return;
-    }
-    console.log((values.confirm ? "Executing " : "Preview ") + action + " on " + connections.address);
-    if (targets.length) {
-      const organizations = new Map(directory.map((entry) => [entry.database, entry]));
-      console.table(targets.map(({ name: database }) => ({
-        "Organization code": organizations.get(database)?.code ?? "",
-        "Business": organizations.get(database)?.business ?? (database === PARENT_DATABASE ? "Parent" : ""),
-        "Database name": database,
-      })));
-    }
-    if (values.force && targets.length) console.log("  Force drop may disconnect sessions on the listed databases.");
-    if (all) {
-      const legacyTables = await editDefaultDatabase(connections, "inspect");
-      for (const table of legacyTables) console.log("  postgres.public." + table);
-      if (!targets.length && !legacyTables.length) console.log("No matching Bizly databases or legacy tables.");
-      console.log("  PostgREST schema cache reload");
-    }
-    if (!values.confirm) return;
-
-    if (!values.force) {
-      const active = await cluster<{ name: string }[]>`
-        select distinct datname as name from pg_catalog.pg_stat_activity
-        where datname = any(${targets.map((database) => database.name)})
-        order by name
+      const databases = await cluster<Database[]>`
+        select datname as name, pg_catalog.pg_get_userbyid(datdba) = current_user as owned,
+          shobj_description(oid, 'pg_database') as marker
+        from pg_catalog.pg_database
+        order by (datname = ${PARENT_DATABASE}), datname
       `;
-      if (active.length) {
-        const next = action === "clear" ? "." : ", or retry the drop with --force.";
-        throw new DatabaseSetupError("Disconnect clients from: " + active.map((database) => database.name).join(", ") + next);
+      const marked = databases.filter(isMarked);
+      const parent = marked.find((database) => database.name === PARENT_DATABASE);
+      const directory = parent?.owned ? await readOrganizationDirectory(connections) : [];
+      const organization = directory.find(entry => entry.code === name);
+      if (!all && organization && organization.database !== name && databases.some(database => database.name === name)) {
+        throw new DatabaseSetupError("That name matches both a database and an organization. Choose an unambiguous target.");
       }
-    }
-    if (all) {
-      try {
-        const dropped = await editDefaultDatabase(connections, "drop");
-        if (dropped.length) console.log("Dropped " + dropped.length + " legacy Bizly tables in postgres.");
-        console.log("Sent PostgREST schema cache reload.");
-      } catch (error) {
-        throw new DatabaseSetupError("Could not drop the legacy Bizly tables or reload the schema cache. Check for dependent objects, locks, and permissions.", { cause: error });
+      const targetName = all ? undefined : organization?.database ?? name;
+      if (organization && !all && (targetName === PARENT_DATABASE || !isManagedDatabaseName(organization.database))) {
+        throw new DatabaseSetupError("The organization registry does not point to a managed vendor database.");
       }
-    }
-    for (const database of targets) {
-      try {
-        if (database.name !== PARENT_DATABASE && parent?.owned) {
-          await disableVendorRouting(connections, database.name);
+      const targets = all ? marked : databases.filter((database) => database.name === targetName);
+      if (targets.some((database) => !database.owned || !isMarked(database))) {
+        throw new DatabaseSetupError("Each target must be marked and owned by the current Bizly provisioning role.");
+      }
+      if (action === "drop" && targetName === PARENT_DATABASE && marked.some((database) => database.name !== PARENT_DATABASE)) {
+        throw new DatabaseSetupError("Remove the managed vendor databases before dropping bizly.");
+      }
+      if (!all && !targets.length) {
+        if (action === "clear") throw new DatabaseSetupError("The target database does not exist.");
+        console.log(targetName + " is not present on " + connections.address + ".");
+        return;
+      }
+      const organizations = new Map(directory.map((entry) => [entry.database, entry]));
+      if (action === "clear" && (!parent?.owned || targets.some(database =>
+        database.name !== PARENT_DATABASE && !organizations.get(database.name)?.code))) {
+        throw new DatabaseSetupError("Clearing data requires an owned parent and a registry entry for each target vendor.");
+      }
+      console.log("Preview " + action + " on " + connections.address);
+      if (targets.length) {
+        console.table(targets.map(({ name: database }) => ({
+          "Organization code": organizations.get(database)?.code ?? "",
+          "Business": organizations.get(database)?.business ?? (database === PARENT_DATABASE ? "Parent" : ""),
+          "Database name": database,
+        })));
+      }
+      if (action === "drop" && targets.length) console.log("  Dropping will attempt to disconnect clients from these databases.");
+      if (action === "clear") {
+        console.log("  Parent: clear audit and lifecycle history and resolved deletion requests for the selected scope.");
+        if (targetName !== PARENT_DATABASE) console.log("  Vendors: clear orders, stock, cash, device registrations, and other operational records.");
+        console.log("  Keep the vendor, plan, business, accounts, billing and catalog records.");
+      }
+      if (action === "drop" && all) {
+        const legacyTables = await editDefaultDatabase(connections, "inspect");
+        for (const table of legacyTables) console.log("  postgres.public." + table);
+        if (!targets.length && !legacyTables.length) console.log("No matching Bizly databases or legacy tables.");
+        console.log("  PostgREST schema cache reload");
+      }
+      if (!await confirm()) return;
+
+      if (action === "clear") {
+        const active = await cluster<{ name: string }[]>`
+          select distinct datname as name from pg_catalog.pg_stat_activity
+          where datname = any(${[...new Set([PARENT_DATABASE, ...targets.map(database => database.name)])]})
+            and backend_type = 'client backend' and state is distinct from 'idle'
+          order by name
+        `;
+        if (active.length) {
+          throw new DatabaseSetupError("Disconnect clients from: " + active.map((database) => database.name).join(", ") + ".");
         }
-        if (action === "clear") await clearDatabase(connections, database.name);
-        else if (values.force) await cluster`drop database ${cluster(database.name)} with (force)`;
-        else await cluster`drop database ${cluster(database.name)}`;
-      } catch (error) {
-        const code = (error as { code?: unknown })?.code;
-        const suffix = typeof code === "string" && /^[A-Z\d_]+$/.test(code) ? " (" + code + ")" : "";
-        const hint = values.force && (code === "42501" || code === "55006")
-          ? " Close any remaining clients and retry. PostgreSQL must be able to terminate the blocking sessions." : "";
-        throw new DatabaseSetupError("Failed to " + action + " " + database.name + suffix + "." + hint, { cause: error });
+        for (const { name } of targets) {
+          if (name === PARENT_DATABASE) continue;
+          const vendor = organizations.get(name);
+          if (!vendor) throw new DatabaseSetupError("Missing registry entry for " + name + ".");
+          await clearVendorData(connections, vendor);
+          console.log("Cleared operational data in " + name + ".");
+        }
+        await clearParentHistory(connections, targetName === PARENT_DATABASE ? undefined : targetName);
+        console.log("Cleared matching history in " + PARENT_DATABASE + ".");
+        return;
       }
-      console.log((action === "clear" ? "Cleared " : "Dropped ") + database.name + ".");
-    }
-  });
+      if (all) {
+        try {
+          const dropped = await editDefaultDatabase(connections, "drop");
+          if (dropped.length) console.log("Dropped " + dropped.length + " legacy Bizly tables in postgres.");
+          console.log("Sent PostgREST schema cache reload.");
+        } catch (error) {
+          throw new DatabaseSetupError("Could not drop the legacy Bizly tables or reload the schema cache. Check for dependent objects, locks, and permissions.", { cause: error });
+        }
+      }
+      for (const database of targets) {
+        try {
+          if (database.name !== PARENT_DATABASE && parent?.owned) {
+            await disableVendorRouting(connections, database.name);
+          }
+          await cluster`drop database ${cluster(database.name)} with (force)`;
+        } catch (error) {
+          const code = (error as { code?: unknown })?.code;
+          const suffix = typeof code === "string" && /^[A-Z\d_]+$/.test(code) ? " (" + code + ")" : "";
+          const hint = code === "42501" || code === "55006"
+            ? " Close any remaining clients and retry. PostgreSQL must be able to terminate the blocking sessions." : "";
+          throw new DatabaseSetupError("Failed to " + action + " " + database.name + suffix + "." + hint, { cause: error });
+        }
+        console.log("Dropped " + database.name + ".");
+      }
+    });
+  } finally {
+    input.close();
+  }
 }
 
 main().catch((error) => {

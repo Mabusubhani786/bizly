@@ -6,10 +6,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
 import { WorkspaceRadioField } from "@/components/workspace-radio-field"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
+import { LoadingLayout, SkeletonFields } from "@/components/loading-layout"
 import { Spinner } from "@/components/ui/spinner"
 import { workspaceApi } from "@/lib/api"
 import { productLabel, type RecordRow } from "@/config/vendor-records"
@@ -97,9 +97,10 @@ export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
   if (loadFailed) return renderSheet(<Alert variant="destructive"><AlertDescription>Could not load the order form.
     <Button type="button" variant="link" onClick={() => { setLoadFailed(false); setAttempt(current => current + 1) }}>Retry</Button>
   </AlertDescription></Alert>)
-  if (!sources) return renderSheet(<div role="status" aria-label="Loading order form" className="grid gap-4">
-    {[0, 1, 2, 3].map(field => <Skeleton key={field} className="h-9 motion-reduce:animate-none" />)}
-  </div>)
+  if (!sources) return renderSheet(<LoadingLayout label="Loading order form">
+    <SkeletonFields count={4} className="sm:grid-cols-2" />
+    <SkeletonFields count={2} />
+  </LoadingLayout>)
   if (!sources.products.length || !sources.locations.length) {
     return renderSheet(<Empty><EmptyHeader><EmptyDescription>An order needs an available product and an assigned active location.</EmptyDescription></EmptyHeader></Empty>)
   }
@@ -185,7 +186,7 @@ export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
       <FieldGroup className="checkout-fields">
         <h3 className="checkout-field-heading"><BizlyIcon name="settings" />Order details</h3>
         <Field><FieldLabel htmlFor="checkout-order-type">Order type</FieldLabel>
-          <WorkspaceCombobox id="checkout-order-type" name="order_type" value={orderType} required
+          <WorkspaceSelect id="checkout-order-type" placeholder="Choose an order type" name="order_type" value={orderType} required
             onValueChange={value => { if (value) setOrderType(value) }}
             options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} />
         </Field>
@@ -196,7 +197,7 @@ export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
         </Field>
       <Field>
         <FieldLabel htmlFor="order-customer">Customer name</FieldLabel>
-        <Input id="order-customer" name="customer_name" maxLength={150} defaultValue={String(draft?.customer_name ?? "")} />
+        <Input id="order-customer" placeholder="Enter customer name" name="customer_name" maxLength={150} defaultValue={String(draft?.customer_name ?? "")} />
       </Field>
       <FieldGroup className="checkout-discount">
         <WorkspaceRadioField name="discount_mode" label="Order discount" value={discountMode}
@@ -206,12 +207,13 @@ export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
           {discountMode === "percent" ? "Discount in basis points (100 = 1%)" : "Discount in minor units"}
         </FieldLabel>
           <Input id="order-discount" type="number" min={0} step={1} max={discountMode === "percent" ? 10000 : undefined}
+            placeholder={discountMode === "percent" ? "e.g. 500 for 5%" : "e.g. 500"}
             value={discountValue} onChange={event => setDiscountValue(event.target.value)} />
         </Field>
       </FieldGroup>
       <Field>
         <FieldLabel htmlFor="order-menu">Menu</FieldLabel>
-        <WorkspaceCombobox id="order-menu" value={menuChoice} onValueChange={value => setMenuChoice(value || "regular")}
+        <WorkspaceCombobox id="order-menu" placeholder="Choose a menu" value={menuChoice} onValueChange={value => setMenuChoice(value || "regular")}
           options={[{ value: "regular", label: "Regular catalog" }, ...menus.map(menu => ({ value: menu.uuid, label: menu.name })),
             ...(draftMenu && !menus.some(menu => menu.uuid === draftMenu.id)
               ? [{ value: draftMenu.id, label: `${draftMenu.name} (unavailable)`, disabled: true }] : [])]} />
@@ -270,7 +272,7 @@ export function VendorOrderForm({ formId, draft, busy, onSave, renderSheet }: {
           <div className="flex items-center gap-1">
             <Button type="button" variant="outline" size="icon-sm" aria-label={`Decrease quantity for item ${index + 1}`}
               disabled={Number(line.quantity) <= 1} onClick={() => updateLine(line.id, { quantity: String(Number(line.quantity) - 1) })}><Minus aria-hidden /></Button>
-            <Input id={"qty-" + line.id} name={"qty-" + line.id} className="w-14 text-center tabular-nums" type="number" min={1} step={1}
+            <Input id={"qty-" + line.id} placeholder="Qty" name={"qty-" + line.id} className="w-14 text-center tabular-nums" type="number" min={1} step={1}
               value={line.quantity} onChange={event => updateLine(line.id, { quantity: event.target.value })} required />
             <Button type="button" variant="outline" size="icon-sm" aria-label={`Increase quantity for item ${index + 1}`}
               onClick={() => updateLine(line.id, { quantity: String(Number(line.quantity) + 1) })}><BizlyIcon name="plus" aria-hidden /></Button>

@@ -8,7 +8,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ShareQr } from "@/components/ui/share-qr"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
 import { deviceMenus, deviceProducts, recordDeviceSale, recordDeviceStock, updateDeviceSale, type DeviceBill, type DeviceStore } from "@/lib/device-sale"
 import type { DeviceOperator } from "@/lib/offline-device"
 
@@ -68,7 +68,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
       })
     }}><FieldGroup className="gap-3">
       <Field><FieldLabel htmlFor="device-sale-type">Order type</FieldLabel>
-        <WorkspaceCombobox id="device-sale-type" name="order_type" defaultValue="dine_in"
+        <WorkspaceSelect id="device-sale-type" placeholder="Choose an order type" name="order_type" defaultValue="dine_in"
           options={[{ value: "dine_in", label: "Dine-in" }, { value: "take_away", label: "Take-away" }]} required />
       </Field>
       {!!menus.length && <Field><FieldLabel htmlFor="device-sale-menu">Menu</FieldLabel>
@@ -77,12 +77,12 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
       </Field>}
       {lines.map((line, index) => <div key={line.id} className="grid items-end gap-2 sm:grid-cols-[2fr_1fr_auto]">
         <Field><FieldLabel htmlFor={"device-product-" + line.id}>Product {index + 1}</FieldLabel>
-          <WorkspaceCombobox id={"device-product-" + line.id} value={line.product} required
+          <WorkspaceCombobox id={"device-product-" + line.id} placeholder="Search products or variants" value={line.product} required
             options={products.map(product => ({ value: product.uuid, label: product.name + (product.variant_name ? ` (${product.variant_name})` : "") }))}
             onValueChange={product => setLines(current => current.map(item => item.id === line.id ? { ...item, product } : item))} />
         </Field>
         <Field><FieldLabel htmlFor={"device-qty-" + line.id}>Quantity</FieldLabel>
-          <Input id={"device-qty-" + line.id} type="number" min={1} max={1_000_000} value={line.qty} required
+          <Input id={"device-qty-" + line.id} placeholder="Qty" type="number" min={1} max={1_000_000} value={line.qty} required
             onChange={event => setLines(current => current.map(item => item.id === line.id ? { ...item, qty: event.target.value } : item))} />
         </Field>
         <Button type="button" variant="outline" disabled={lines.length === 1} onClick={() => setLines(current =>
@@ -109,15 +109,15 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
             })
           }}><FieldGroup className="mt-3 grid gap-2 sm:grid-cols-2">
             <Field><FieldLabel htmlFor="device-stock-product">Tracked product</FieldLabel>
-              <WorkspaceCombobox id="device-stock-product" name="product" required
+              <WorkspaceCombobox id="device-stock-product" placeholder="Choose a product" name="product" required
                 options={tracked.map(product => ({ value: product.uuid, label: [product.name, product.variant_name].filter(Boolean).join(" · ") }))} />
             </Field>
             <Field><FieldLabel htmlFor="device-stock-kind">Adjustment type</FieldLabel>
-              <WorkspaceCombobox id="device-stock-kind" name="kind" defaultValue="count" required
+              <WorkspaceSelect id="device-stock-kind" placeholder="Choose an adjustment type" name="kind" defaultValue="count" required
                 options={[{ value: "count", label: "Physical count" }, { value: "movement", label: "Units added or removed" }]} />
             </Field>
             <Field><FieldLabel htmlFor="device-stock-quantity">Quantity</FieldLabel>
-              <Input id="device-stock-quantity" name="quantity" type="number" required />
+              <Input id="device-stock-quantity" placeholder="Enter stock units" name="quantity" type="number" required />
             </Field>
             <Field><FieldLabel htmlFor="device-stock-reason">Reason</FieldLabel>
               <Input id="device-stock-reason" name="reason" maxLength={200} placeholder="Delivery, damage, or stocktake" required />
@@ -128,7 +128,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         </CollapsibleContent>
       </Collapsible>}
     {!!bills.length && <Field><FieldLabel htmlFor="device-sale-history">Saved device bills</FieldLabel>
-      <WorkspaceCombobox id="device-sale-history" value={activeId} onValueChange={setActiveId}
+      <WorkspaceCombobox id="device-sale-history" placeholder="Choose a saved sale" value={activeId} onValueChange={setActiveId}
         options={bills.map(bill => ({ value: bill.id, label: bill.number }))} />
     </Field>}
     {active && <>
@@ -166,7 +166,7 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
         void run(() => updateDeviceSale(store, active, { kind: "settlement", method }))
       }}>
         <Field><FieldLabel htmlFor="device-sale-payment">Payment method</FieldLabel>
-          <WorkspaceCombobox id="device-sale-payment" name="method" required
+          <WorkspaceSelect id="device-sale-payment" placeholder="Choose a payment method" name="method" required
             options={["Cash", "UPI", "Card"].map(method => ({ value: method, label: method }))} />
         </Field>
         <Button type="submit" disabled={busy}>Record payment</Button>
@@ -181,14 +181,14 @@ export function DeviceSales({ store, device, account }: { store: DeviceStore; de
           }))
         }}>
           <Field><FieldLabel htmlFor="device-return-item">Item to return</FieldLabel>
-            <WorkspaceCombobox id="device-return-item" name="item" required
+            <WorkspaceCombobox id="device-return-item" placeholder="Choose an item to return" name="item" required
               options={active.items.filter(item => item.quantity > item.returned)
                 .map(item => ({ value: item.uuid, label: `${item.name} (${item.quantity - item.returned} remaining)` }))} />
           </Field>
           <Field><FieldLabel htmlFor="device-return-qty">Return quantity</FieldLabel>
-            <Input id="device-return-qty" name="quantity" type="number" min={1} step={1} required /></Field>
+            <Input id="device-return-qty" placeholder="Enter return quantity" name="quantity" type="number" min={1} step={1} required /></Field>
           <Field><FieldLabel htmlFor="device-return-reason">Return reason</FieldLabel>
-            <Input id="device-return-reason" name="reason" maxLength={500} required /></Field>
+            <Input id="device-return-reason" placeholder="Describe why the item was returned" name="reason" maxLength={500} required /></Field>
           <Field orientation="horizontal">
             <Checkbox id="device-return-restock" name="restock" />
             <FieldLabel htmlFor="device-return-restock">Restock returned items</FieldLabel>

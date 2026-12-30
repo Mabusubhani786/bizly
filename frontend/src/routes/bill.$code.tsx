@@ -1,3 +1,4 @@
+import { LoadingLayout, SkeletonRows } from "@/components/loading-layout"
 import { Link, createFileRoute, redirect } from "@tanstack/react-router"
 import { Printer } from "lucide-react"
 import { BizlyIcon } from "@/components/bizly-icon"
@@ -22,8 +23,19 @@ export const Route = createFileRoute("/bill/$code")({
     }
   },
   loader: ({ params, abortController }) => getVendorReceipt(params.code, abortController.signal),
-  pendingComponent: () => <main className="mx-auto max-w-xl p-6">
-    <div role="status" aria-label="Loading bill"><Skeleton aria-hidden="true" className="h-48" /></div>
+  pendingComponent: () => <main className="hospitality-page min-h-svh p-4 sm:p-8">
+    <LoadingLayout label="Loading bill" className="mx-auto max-w-xl">
+      <div className="flex justify-between gap-2">
+        <Skeleton className="h-7 w-24" />
+        <Skeleton className="h-7 w-28" />
+      </div>
+      <Card className="bill-paper"><CardContent className="flex flex-col gap-3 p-0">
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-3 w-48 max-w-full" />
+        <SkeletonRows count={3} />
+        <Skeleton className="ml-auto h-3 w-20" />
+      </CardContent></Card>
+    </LoadingLayout>
   </main>,
   errorComponent: () => <main className="mx-auto max-w-xl space-y-4 p-6">
     <h1 className="text-xl font-semibold">Bill unavailable</h1>

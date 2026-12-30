@@ -1,10 +1,25 @@
 {
-  "plan": {
-    "code": "starter",
-    "name": "Starter",
-    "staff_limit": 5,
-    "location_limit": 1
-  },
+  "default_plan": "starter",
+  "plans": [
+    {
+      "code": "starter",
+      "name": "Starter",
+      "staff_limit": 5,
+      "location_limit": 1
+    },
+    {
+      "code": "growth",
+      "name": "Growth",
+      "staff_limit": 25,
+      "location_limit": 5
+    },
+    {
+      "code": "business",
+      "name": "Business",
+      "staff_limit": 100,
+      "location_limit": 20
+    }
+  ],
   "vendor_defaults": {
     "country": "IN",
     "timezone": "Asia/Kolkata",

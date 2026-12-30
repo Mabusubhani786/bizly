@@ -3,7 +3,7 @@ import { BizlyIcon } from "@/components/bizly-icon"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
 import { analyticsPeriods } from "@/config/vendor-records"
 import { downloadImportCsv } from "@/lib/catalog-import"
 import type { AnalyticsChartData } from "@/components/pages/analytics-charts"
@@ -33,14 +33,14 @@ export function ReportControls({
     <div className="report-control-card vendor-report-controls">
       <FieldGroup className="report-controls">
         <Field><FieldLabel htmlFor={prefix + "-period"}>Period</FieldLabel>
-          <WorkspaceCombobox id={prefix + "-period"} value={period} onValueChange={value => { if (value) onPeriod(value) }}
+          <WorkspaceSelect id={prefix + "-period"} placeholder="Choose a report period" value={period} onValueChange={value => { if (value) onPeriod(value) }}
             options={periods.map(([value, label]) => ({ value, label }))} />
         </Field>
         <Field><FieldLabel htmlFor={prefix + "-location"}>Location</FieldLabel>
-          <WorkspaceCombobox id={prefix + "-location"} value={location} onValueChange={onLocation} options={locations} />
+          <WorkspaceCombobox id={prefix + "-location"} placeholder="Choose a location" value={location} onValueChange={onLocation} options={locations} />
         </Field>
         {onMetric && <Field><FieldLabel htmlFor={prefix + "-metric"}>Chart metric</FieldLabel>
-          <WorkspaceCombobox id={prefix + "-metric"} value={metric} onValueChange={value => { if (value) onMetric(value) }}
+          <WorkspaceSelect id={prefix + "-metric"} placeholder="Choose a metric" value={metric} onValueChange={value => { if (value) onMetric(value) }}
             options={[{ value: "paid", label: "Paid sales" }, { value: "volume", label: "Order volume" }]} />
         </Field>}
         {children}

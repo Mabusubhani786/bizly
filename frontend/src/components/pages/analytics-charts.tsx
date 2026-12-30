@@ -91,7 +91,7 @@ export function AnalyticsCharts({ data, currency, hourly, detail = false, metric
   return <div className="flex min-w-0 flex-col gap-4">
     <div className="workspace-analytics-grid grid min-w-0 gap-4">
       <ReportChart title={usePaid ? "Sales performance" : "Order volume"} detail={usePaid ? "Recorded external payments" : "Order counts · selected period"}>
-        {!currency && currencies.size > 1 && <WorkspaceCombobox id="chart-currency" ariaLabel="Chart currency"
+        {!currency && currencies.size > 1 && <WorkspaceCombobox id="chart-currency" placeholder="Choose a currency" ariaLabel="Chart currency"
           value={selected ? currencyKey(selected) : ""} onValueChange={setSelectedKey}
           options={Array.from(currencies, ([value, item]) => ({ value, label: item.currency_code + " (" + item.currency_exponent + ")" }))} />}
         <DashboardChart kind="trend" key={trend} label={trend} rows={samples} format={usePaid ? money : undefined} />

@@ -14,9 +14,9 @@ const tenantSchema = { ...coreSchema, ...workflowSchema };
 import { hashPassword } from "../helper/password.helper.ts";
 import { getRoleDefinition, ROLE_SUPER_ADMIN, ROLE_VENDOR_OWNER, ROLE_VENDOR_STAFF } from "../modules/role.definitions.ts";
 import {
-  ClusterConnections, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
+  ClusterConnections, databaseErrorCode, DatabaseSetupError, isManagedDatabaseName, PARENT_DATABASE, vendorDatabaseName, vendorRuntimeRole, withClusterLock,
 } from "./database-address.ts";
-import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, vendorCredentialKey } from "./vendor-credentials.ts";
+import { decryptVendorPassword, encryptVendorPassword, postgresPasswordVerifier, retryPoolerAuthentication, vendorCredentialKey } from "./vendor-credentials.ts";
 import { applyColumnLayout } from "./column-layout.ts";
 import { vendorProfile, withoutVendorProfile } from "./vendor-profile.ts";
 import { starterVendorTemplates } from "./vendor-templates.ts";
@@ -37,6 +37,7 @@ export type VendorRegistration = Pick<
   seedStaff?: { email: string; name: string };
   existingDatabasePassword?: string;
   existingOrganizationCode?: string;
+  recoverRuntimeLogin?: boolean;
 };
 
 const parentMigrations = new URL("../../drizzle/parent/migrations/", import.meta.url);
@@ -58,7 +59,7 @@ export function newOrganizationCode() {
   return code;
 }
 
-async function ensureDatabase(sql: ReservedSql, name: string) {
+async function managedDatabaseExists(sql: ReservedSql, name: string) {
   if (!isManagedDatabaseName(name)) throw new DatabaseSetupError("Invalid provisioning database name.");
   const marker = "bizly-managed:" + name;
   const [database] = await sql<{ owned: boolean; marker: string | null }[]>`
@@ -66,14 +67,19 @@ async function ensureDatabase(sql: ReservedSql, name: string) {
       shobj_description(oid, 'pg_database') as marker
     from pg_catalog.pg_database where datname = ${name}
   `;
-  if (!database) {
+  if (database && (!database.owned || database.marker !== marker)) {
+    throw new DatabaseSetupError("The target database is not marked as managed by this Bizly provisioner.");
+  }
+  return Boolean(database);
+}
+
+async function ensureDatabase(sql: ReservedSql, name: string) {
+  if (!await managedDatabaseExists(sql, name)) {
     await sql`create database ${sql(name)} with template template0 allow_connections false`;
     const [comment] = await sql<{ command: string }[]>`
-      select format('comment on database %I is %L', ${name}::text, ${marker}::text) as command
+      select format('comment on database %I is %L', ${name}::text, ${"bizly-managed:" + name}::text) as command
     `;
     await sql.unsafe(comment!.command);
-  } else if (!database.owned || database.marker !== marker) {
-    throw new DatabaseSetupError("The target database is not marked as managed by this Bizly provisioner.");
   }
   await sql`revoke connect, temporary on database ${sql(name)} from public`;
   await sql`alter database ${sql(name)} allow_connections true`;
@@ -153,6 +159,7 @@ export async function listVendors(connections: ClusterConnections) {
       owner_name: vendorOwners.name,
       email: vendorOwners.email,
       runtime_role: vendors.runtime_role,
+      status: vendors.status,
       database_status: vendors.database_status,
     }).from(vendors).leftJoin(vendorOwners, eq(vendorOwners.vendor_id, vendors.id)).orderBy(vendors.organization_code);
   } finally {
@@ -220,8 +227,57 @@ async function registerVendor(db: Parent["db"], input: VendorRegistration, datab
   });
 }
 
+async function recoverVendorPassword(connections: ClusterConnections, sql: ReservedSql, db: Parent["db"],
+  vendor: Vendor, connectionUrl: string, key: Buffer,
+) {
+  const exists = await managedDatabaseExists(sql, vendor.database_name);
+  const [dependency] = await sql<{ shared: boolean }[]>`
+    select exists (
+      select 1 from pg_catalog.pg_shdepend d
+      join pg_catalog.pg_roles r on r.oid = d.refobjid
+      left join pg_catalog.pg_database target on target.datname = ${vendor.database_name}
+      where d.refclassid = 'pg_catalog.pg_authid'::regclass and r.rolname = ${vendor.runtime_role}
+        and d.dbid is distinct from target.oid
+        and not (d.dbid = 0 and d.classid = 'pg_catalog.pg_database'::regclass
+          and d.objid is not distinct from target.oid and d.deptype = 'a')
+    ) as shared
+  `;
+  if (dependency?.shared) throw new DatabaseSetupError("The vendor login has permissions or objects outside its own database.");
+
+  if (exists) {
+    const client = connections.connect(vendor.database_name);
+    try {
+      const [schema] = await client<{ hasBusiness: boolean }[]>`select to_regclass('public.business') is not null as "hasBusiness"`;
+      if (schema?.hasBusiness) {
+        const [profile] = await client<{ organization_code: string | null }[]>`
+          select organization_code from public.business where business_key = 'business'
+        `;
+        if (profile && profile.organization_code !== vendor.organization_code) {
+          throw new DatabaseSetupError("The vendor business organization code does not match the parent registry.");
+        }
+      }
+    } finally {
+      await client.end({ timeout: 5 });
+    }
+  }
+
+  const password = randomBytes(32).toString("base64url");
+  const [ddl] = await sql<{ command: string }[]>`
+    select format('alter role %I password %L', ${vendor.runtime_role}::text, ${postgresPasswordVerifier(password)}::text) as command
+  `;
+  // PostgreSQL roles are cluster-wide, so both writes can commit in the parent transaction.
+  await db.transaction(async tx => {
+    await tx.execute(statement.raw(ddl!.command));
+    await tx.insert(vendorDatabaseCredentials).values({
+      vendor_id: vendor.id, connection_url: connectionUrl, password_encrypted: encryptVendorPassword(password, vendor.uuid, key),
+    });
+  });
+  return { password, adopt: false };
+}
+
 async function prepareRuntimeLogin(
-  sql: ReservedSql, db: Parent["db"], vendor: Vendor, connectionUrl: string, key: Buffer, existingPassword?: string,
+  connections: ClusterConnections, sql: ReservedSql, db: Parent["db"], vendor: Vendor, connectionUrl: string, key: Buffer,
+  { existingDatabasePassword, recoverRuntimeLogin }: VendorRegistration,
 ) {
   const role = vendor.runtime_role;
   const [result] = await sql<{ usable: boolean }[]>`
@@ -237,9 +293,10 @@ async function prepareRuntimeLogin(
   }
   const [stored] = await db.select().from(vendorDatabaseCredentials).where(eq(vendorDatabaseCredentials.vendor_id, vendor.id));
   const password = stored ? decryptVendorPassword(stored.password_encrypted, vendor.uuid, key)
-    : result ? existingPassword : randomBytes(32).toString("base64url");
+    : result ? existingDatabasePassword : randomBytes(32).toString("base64url");
   if (!password) {
-    throw new DatabaseSetupError("Adopt the existing database login with db:vendor:provision --upgrade --password-stdin before retrying.");
+    if (recoverRuntimeLogin) return recoverVendorPassword(connections, sql, db, vendor, connectionUrl, key);
+    throw new DatabaseSetupError("Adopt the existing database login with db:child:add --upgrade --password-stdin before retrying.");
   }
   if (!result) {
     if (!stored) {
@@ -256,18 +313,27 @@ async function prepareRuntimeLogin(
 }
 
 async function verifyRuntimeLogin(connections: ClusterConnections, vendor: Vendor, password: string) {
-  const runtime = postgres(connections.vendorUrl(vendor.database_name, vendor.runtime_role, password), {
-    max: 1, prepare: false, connect_timeout: 10,
-  });
+  const url = connections.vendorUrl(vendor.database_name, vendor.runtime_role, password);
   try {
-    const [current] = await runtime<{ database_name: string; role_name: string }[]>`
-      select current_database() as database_name, current_user as role_name
-    `;
+    const current = await retryPoolerAuthentication(new URL(url).hostname, async () => {
+      const runtime = postgres(url, { max: 1, prepare: false, connect_timeout: 10 });
+      try {
+        const [session] = await runtime<{ database_name: string; role_name: string }[]>`
+          select current_database() as database_name, current_user as role_name
+        `;
+        return session;
+      } finally {
+        await runtime.end({ timeout: 5 });
+      }
+    });
     if (current?.database_name !== vendor.database_name || current.role_name !== vendor.runtime_role) {
       throw new DatabaseSetupError("The vendor credential connected to an unexpected database or role.");
     }
-  } finally {
-    await runtime.end({ timeout: 5 });
+  } catch (error) {
+    if (databaseErrorCode(error) === "28P01") {
+      throw new DatabaseSetupError(`Database authentication failed for ${vendor.database_name} (role ${vendor.runtime_role}, 28P01).`, { cause: error });
+    }
+    throw error;
   }
 }
 
@@ -463,7 +529,7 @@ export async function provisionVendor(connections: ClusterConnections, input: Ve
       try {
         const connectionUrl = connections.vendorConnectionUrl(vendor.database_name, vendor.runtime_role);
         const key = vendorCredentialKey();
-        const login = await prepareRuntimeLogin(cluster, db, vendor, connectionUrl, key, input.existingDatabasePassword);
+        const login = await prepareRuntimeLogin(connections, cluster, db, vendor, connectionUrl, key, input);
         await db.update(vendors).set({ database_status: "provisioning" }).where(eq(vendors.id, vendor.id));
         provisioning = true;
         await ensureDatabase(cluster, vendor.database_name);

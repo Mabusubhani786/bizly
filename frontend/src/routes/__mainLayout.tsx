@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { ChevronRight, KeyRound, LogOut, Settings } from "lucide-react"
 import { BizlyIcon } from "@/components/bizly-icon"
 import { WorkspaceIdentity, WorkspaceShell } from "@/components/workspace-shell"
 import {
@@ -27,9 +28,10 @@ import {
 } from "@/components/ui/sidebar"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Separator } from "@/components/ui/separator"
+import { buttonVariants } from "@/components/ui/buttonVariants"
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PlatformPageError } from "@/components/pages/platform-page-state"
 
 export const Route = createFileRoute("/__mainLayout")({
@@ -73,6 +75,10 @@ function RouteComponent() {
   const { account } = Route.useRouteContext()
   return <WorkspaceShell account={account} sidebar={<AppSidebar />}><Outlet /></WorkspaceShell>
 }
+
+const accountLinkClass = buttonVariants({ variant: "ghost", size: "sm", className: "w-full justify-start gap-2 px-1.5" })
+const accountIconClass = "size-5 rounded-control border bg-muted/60 p-0.5 text-muted-foreground"
+
 function AppSidebar() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -80,6 +86,7 @@ function AppSidebar() {
   const { setOpenMobile } = useSidebar()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   // Read once: `beforeLoad` has already guaranteed a live session by the time
   // this renders, and a refresh can move the clock under us mid-render.
   // ponytail: no subscription or interval — the label refreshes on navigation.
@@ -144,7 +151,7 @@ function AppSidebar() {
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
-            <Popover>
+            <Popover open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
               <PopoverTrigger
                 openOnHover
                 delay={200}
@@ -163,53 +170,62 @@ function AppSidebar() {
                     )}
                   </div>
               </PopoverTrigger>
-              <PopoverContent side="right" align="start" sideOffset={8}>
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 rounded-md p-2 hover:bg-muted">
-                    <Avatar size="sm">
-                      <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground">
-                        {initial}
-                      </AvatarFallback>
+              <PopoverContent side="right" align="start" sideOffset={8}
+                className="w-72 max-w-(--available-width) gap-0 overflow-hidden border p-0 shadow-lg ring-0">
+                <header className="grid gap-2.5 border-b bg-linear-to-b from-muted/60 to-popover px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <PopoverTitle className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Account overview</PopoverTitle>
+                    <Badge variant="outline" className="border-[var(--atelier-metal)] bg-muted/45 font-semibold">{role}</Badge>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <Avatar className="ring-1 ring-[var(--atelier-metal)] ring-offset-1 ring-offset-popover" aria-hidden>
+                      <AvatarFallback className="bg-primary font-bold text-primary-foreground">{initial}</AvatarFallback>
                     </Avatar>
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-none">
-                      <span className="truncate font-semibold">{name}</span>
-                      {role && (
-                        <span className="truncate text-xs text-muted-foreground">{role}</span>
-                      )}
-                      {email && (
-                        <span className="truncate text-xs text-muted-foreground">{email}</span>
-                      )}
+                    <div className="grid min-w-0 gap-0.5">
+                      <p className="truncate font-bold" title={name}>{name}</p>
+                      {email && <p className="truncate text-xs text-muted-foreground" title={email}>{email}</p>}
                     </div>
                   </div>
-                  <Separator />
-                  {account.role_code === "VENDOR_OWNER" && <Button
-                    render={<Link to="/settings" />}
-                    nativeButton={false}
-                    variant="ghost"
-                    className="h-auto w-full justify-start p-2 text-sm font-normal"
-                  >
+                </header>
+                <nav aria-label="Account preferences" className="grid gap-1 px-2 py-2">
+                  <p className="px-1.5 pb-0.5 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Preferences</p>
+                  {account.role_code === "VENDOR_OWNER" && <Link to="/settings" className={accountLinkClass}
+                    onClick={() => setAccountMenuOpen(false)}>
+                    <Settings aria-hidden className={accountIconClass} />
                     Settings
-                  </Button>}
-                  <Separator />
-                  <Button render={<Link to="/account-password" search={{ customer: session?.customer_code ?? "", mode: "change" }} />}
-                    nativeButton={false} variant="ghost" className="h-auto w-full justify-start p-2 text-sm font-normal">
+                    <ChevronRight aria-hidden className="ml-auto size-3 text-muted-foreground" />
+                  </Link>}
+                  <Link to="/account-password" search={{ customer: session?.customer_code ?? "", mode: "change" }}
+                    className={accountLinkClass} onClick={() => setAccountMenuOpen(false)}>
+                    <KeyRound aria-hidden className={accountIconClass} />
                     Change password
-                  </Button>
-                  {/* Expiry on the user's own clock, from the stored zone. */}
+                    <ChevronRight aria-hidden className="ml-auto size-3 text-muted-foreground" />
+                  </Link>
+                </nav>
+                <footer className="grid gap-1.5 border-t bg-muted/35 p-2">
                   {session && (
-                    <p className="px-2 text-xs text-muted-foreground">
-                      Session expires {describeInstant(session.access_expires_at, session).local}
-                    </p>
+                    <div className="flex items-center gap-2 rounded-control border bg-popover px-2 py-1.5">
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary ring-2 ring-primary/15" aria-hidden />
+                      <div className="grid min-w-0 gap-0.5">
+                        <p className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Active session</p>
+                        <p className="text-xs font-semibold tabular-nums">
+                          Expires <time dateTime={new Date(session.access_expires_at).toISOString()}>
+                            {describeInstant(session.access_expires_at, session).local}
+                          </time>
+                        </p>
+                      </div>
+                    </div>
                   )}
                   <Button
                     variant="ghost"
-                    className="h-auto w-full justify-start p-2 text-sm font-normal text-destructive hover:bg-destructive/10"
+                    className="w-full justify-start gap-2 px-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
                     disabled={busy}
                     onClick={onLogout}
                   >
+                    <LogOut aria-hidden className="size-5 rounded-control border border-destructive/20 bg-destructive/10 p-0.5" />
                     {busy ? "Signing out…" : "Log out"}
                   </Button>
-                </div>
+                </footer>
               </PopoverContent>
             </Popover>
           </SidebarMenuItem>

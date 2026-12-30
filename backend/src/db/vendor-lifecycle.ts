@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { ownerActivations, platformAdmins, vendorLifecycleEvents, vendorOwners, vendors } from "../../drizzle/parent/schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import { hashToken } from "../helper/token.helper.ts";
@@ -8,8 +8,19 @@ import { withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { lockVendorMutation } from "./vendor-policy.ts";
 
 type Vendor = typeof vendors.$inferSelect;
+export type VendorLifecycleAction = "activate" | "suspend" | "resume" | "delete" | "restore";
 type ParentTransaction = Parameters<Parameters<ParentDb["transaction"]>[0]>[0];
 const days = (count: number) => count * 86400000;
+
+export const canInviteVendorOwner = (vendor: Pick<Vendor, "status" | "database_status">) =>
+  vendor.database_status === "ready" && (vendor.status === "pending" || vendor.status === "active");
+
+export async function ownerInvitationAccepted(db: Pick<ParentDb, "select">, vendorId: number) {
+  const [accepted] = await db.select({ id: ownerActivations.id }).from(ownerActivations)
+    .innerJoin(vendorOwners, eq(ownerActivations.owner_id, vendorOwners.uuid))
+    .where(and(eq(vendorOwners.vendor_id, vendorId), isNotNull(ownerActivations.consumed_at))).limit(1);
+  return Boolean(accepted);
+}
 
 export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, ownerUuid: string, tokenHash: string,
   onIssued?: (tx: ParentTransaction, expiresAt: Date) => Promise<void>,
@@ -22,8 +33,8 @@ export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, 
     const [owner] = await tx.select().from(vendorOwners).where(eq(vendorOwners.uuid, ownerUuid)).for("update");
     if (!owner) throw new DatabaseSetupError("Owner not found.");
     const [vendor] = await tx.select().from(vendors).where(eq(vendors.id, owner.vendor_id));
-    if (vendor?.status !== "pending" || vendor.database_status !== "ready") {
-      throw new DatabaseSetupError("Activation requires a provisioned pending vendor.");
+    if (!vendor || !canInviteVendorOwner(vendor) || await ownerInvitationAccepted(tx, vendor.id)) {
+      throw new DatabaseSetupError("The vendor owner cannot be invited in the current state.");
     }
     const now = new Date();
     await tx.update(ownerActivations).set({ expires_at: now, updated_by: adminUuid })
@@ -39,6 +50,7 @@ export async function issueOwnerActivation(parent: ParentDb, adminUuid: string, 
 export async function activateVendorOwner(
   parent: ParentDb, token: string, passwordHash: string,
   credentials: Parameters<typeof withVendorDatabase>[2],
+  { mustChangePassword = false } = {},
 ) {
   if (!isPasswordHashed(passwordHash)) throw new DatabaseSetupError("A password hash is required.");
   const digest = hashToken(token);
@@ -54,7 +66,7 @@ export async function activateVendorOwner(
       gt(ownerActivations.expires_at, new Date()),
     )).for("update");
     const [vendor] = await tx.select().from(vendors).where(eq(vendors.id, owner.vendor_id)).for("update");
-    if (!activation || !vendor || vendor.status !== "pending" || vendor.database_status !== "ready") {
+    if (!activation || !vendor || !canInviteVendorOwner(vendor)) {
       throw new DatabaseSetupError("Activation link is invalid or expired.");
     }
     await withVendorDatabase(tx, vendor.uuid, credentials, async (db) => {
@@ -66,24 +78,26 @@ export async function activateVendorOwner(
             account.one_time_token.hash === digest) return;
         if (account.status !== "invited") throw new DatabaseSetupError("Vendor owner account is already active.");
         await tenantTx.update(users).set({
-          password: passwordHash, status: "active", must_change_password: false, updated_by: owner.uuid,
+          password: passwordHash, status: "active", must_change_password: mustChangePassword, updated_by: owner.uuid,
           one_time_token: { purpose: "activation_receipt", hash: digest, expires_at: activation.expires_at.toISOString() },
         }).where(eq(users.uuid, owner.uuid));
       });
     });
     await tx.update(ownerActivations).set({ consumed_at: new Date(), updated_by: owner.uuid })
       .where(eq(ownerActivations.id, activation.id));
-    await tx.update(vendors).set({ status: "active", updated_by: owner.uuid }).where(eq(vendors.id, vendor.id));
-    await tx.insert(vendorLifecycleEvents).values({
-      vendor_id: vendor.id, from_status: "pending", to_status: "active", reason: "Owner activation", created_by: owner.uuid,
-    });
+    if (vendor.status === "pending") {
+      await tx.update(vendors).set({ status: "active", updated_by: owner.uuid }).where(eq(vendors.id, vendor.id));
+      await tx.insert(vendorLifecycleEvents).values({
+        vendor_id: vendor.id, from_status: "pending", to_status: "active", reason: "Owner activation", created_by: owner.uuid,
+      });
+    }
     return { vendorUuid: vendor.uuid, ownerUuid: owner.uuid };
   });
 }
 
 export async function changeVendorStatus(
   parent: ParentDb, vendorUuid: string, adminUuid: string,
-  action: "suspend" | "resume" | "delete" | "restore", reason: string, now = new Date(),
+  action: VendorLifecycleAction, reason: string, now = new Date(),
   afterChange?: (tx: ParentTransaction, vendor: Vendor, nextStatus: Vendor["status"]) => Promise<void>,
 ) {
   const note = reason.trim();
@@ -97,7 +111,9 @@ export async function changeVendorStatus(
     const [vendor] = await tx.select().from(vendors).where(eq(vendors.uuid, vendorUuid)).for("update");
     if (!vendor) throw new DatabaseSetupError("Vendor not found.");
     let changes: Partial<Vendor>;
-    if (action === "suspend" && vendor.status === "active") {
+    if (action === "activate" && vendor.status === "pending" && vendor.database_status === "ready") {
+      changes = { status: "active" };
+    } else if (action === "suspend" && vendor.status === "active") {
       changes = { status: "suspended", suspended_at: now };
     } else if (action === "resume" && vendor.status === "suspended") {
       changes = { status: "active", suspended_at: null };

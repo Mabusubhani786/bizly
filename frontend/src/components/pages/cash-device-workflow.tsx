@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
 import { WorkspaceSheet, WorkspaceSheetRoot } from "@/components/workspace-sheet"
 import { acknowledgeDeviceSnapshot, getDeviceGrant, getDeviceSnapshot, workspaceApi, registerCashDevice } from "@/lib/api"
 import { flushDeviceQueue, openDeviceDatabase, type DeviceEvent } from "@/lib/device-db"
@@ -291,7 +291,7 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
         })
       }}>
         <Field className="max-w-48"><FieldLabel htmlFor="offline-device-pin">Eight-digit PIN</FieldLabel>
-          <Input id="offline-device-pin" name="pin" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{8}" required />
+          <Input id="offline-device-pin" placeholder="Choose an 8-digit PIN" name="pin" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{8}" required />
         </Field>
         <Button type="submit" disabled={busy}>Save offline access</Button>
         <Link to="/offline-device" className="self-center text-sm underline">Open offline sales</Link>
@@ -302,24 +302,24 @@ export function CashDeviceWorkflow({ refresh, account }: { refresh: (update: (re
       <form id="cash-device-form" onSubmit={submit} className="space-y-3">
         {problem && <Alert variant="destructive"><AlertDescription>{problem}</AlertDescription></Alert>}
         {panel === "register" ? <>
-          <Field><FieldLabel htmlFor="cash-device-name">Device name</FieldLabel><Input id="cash-device-name" name="name" required maxLength={200} /></Field>
+          <Field><FieldLabel htmlFor="cash-device-name">Device name</FieldLabel><Input id="cash-device-name" placeholder="e.g. Front counter tablet" name="name" required maxLength={200} /></Field>
           <Field><FieldLabel htmlFor="cash-device-site">Location</FieldLabel>
-            <WorkspaceCombobox id="cash-device-site" name="location" required defaultValue={sites[0]?.uuid}
+            <WorkspaceCombobox id="cash-device-site" placeholder="Choose a location" name="location" required defaultValue={sites[0]?.uuid}
               options={sites.map(site => ({ value: site.uuid, label: site.name }))} /></Field>
         </> : <>
           {panel === "open" ? <Field><FieldLabel htmlFor="cash-drawer-name">Drawer name</FieldLabel>
-            <Input id="cash-drawer-name" name="drawer" required maxLength={64} /></Field>
+            <Input id="cash-drawer-name" placeholder="e.g. Front counter" name="drawer" required maxLength={64} /></Field>
             : <Field><FieldLabel htmlFor="cash-session-reference">Drawer</FieldLabel>
-              <WorkspaceCombobox id="cash-session-reference" name="session" required defaultValue={openDrawers[0]?.reference}
+              <WorkspaceCombobox id="cash-session-reference" placeholder="Choose an open cash session" name="session" required defaultValue={openDrawers[0]?.reference}
                 options={openDrawers.map(drawer => ({ value: drawer.reference, label: drawer.name }))} /></Field>}
           {panel === "move" && <Field><FieldLabel htmlFor="cash-direction">Direction</FieldLabel>
-            <WorkspaceCombobox id="cash-direction" name="direction" required defaultValue="in"
+            <WorkspaceSelect id="cash-direction" placeholder="Choose cash in or cash out" name="direction" required defaultValue="in"
               options={[{ value: "in", label: "Cash in" }, { value: "out", label: "Cash out" }]} /></Field>}
           <Field><FieldLabel htmlFor="cash-device-amount">
             {panel === "open" ? "Opening float" : panel === "close" ? "Counted cash" : "Amount"} in minor units
-          </FieldLabel><Input id="cash-device-amount" name="amount" type="number" min={panel === "move" ? 1 : 0} step={1} required /></Field>
+          </FieldLabel><Input id="cash-device-amount" placeholder="e.g. 1500" name="amount" type="number" min={panel === "move" ? 1 : 0} step={1} required /></Field>
           {panel !== "open" && <Field><FieldLabel htmlFor="cash-device-note">{panel === "move" ? "Reason" : "Closing note"}</FieldLabel>
-            <Input id="cash-device-note" name="note" required={panel === "move"} maxLength={500} /></Field>}
+            <Input id="cash-device-note" placeholder="e.g. Cash collected for deposit" name="note" required={panel === "move"} maxLength={500} /></Field>}
         </>}
       </form>
     </WorkspaceSheet>}

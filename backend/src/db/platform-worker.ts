@@ -18,7 +18,7 @@ import { enqueuePlatformJob } from "./platform-operations.ts";
 import { lockVendorMutation } from "./vendor-policy.ts";
 import { provisionVendor } from "./tenant-provisioning.ts";
 import { decryptVendorPassword, encryptVendorPassword, storedVendorConnection, vendorCredentialKey } from "./vendor-credentials.ts";
-import { issueOwnerActivation } from "./vendor-lifecycle.ts";
+import { canInviteVendorOwner, issueOwnerActivation, ownerInvitationAccepted } from "./vendor-lifecycle.ts";
 import { refreshDeviceSnapshots } from "./device-setup.ts";
 import { connectParent, withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { eraseVendorImages } from "./vendor-images.ts";
@@ -132,7 +132,7 @@ export async function purgePlatformVendor(worker: Pick<Worker, "db" | "connectio
 }
 
 async function sendActivation(worker: Worker, job: Job, vendor: Vendor, owner: typeof vendorOwners.$inferSelect) {
-  if (vendor.status !== "pending" || vendor.database_status !== "ready") return;
+  if (!canInviteVendorOwner(vendor) || await ownerInvitationAccepted(worker.db, vendor.id)) return;
   const key = vendorCredentialKey();
   let encrypted = job.payload.token;
   let expiry = job.payload.expiresAt;

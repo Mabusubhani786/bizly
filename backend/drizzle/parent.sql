@@ -1175,6 +1175,14 @@ ALTER TABLE public.vendor_site ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.vendor_template ENABLE ROW LEVEL SECURITY;
 
+-- Default plans from drizzle/post-install.json.
+
+INSERT INTO public.plan (code, name, staff_limit, location_limit) VALUES
+    ('starter', 'Starter', 5, 1),
+    ('growth', 'Growth', 25, 5),
+    ('business', 'Business', 100, 20)
+ON CONFLICT DO NOTHING;
+
 --
 -- PostgreSQL database dump complete
 --

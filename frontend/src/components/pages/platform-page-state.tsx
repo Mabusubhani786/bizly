@@ -1,7 +1,7 @@
 import { Navigate, useRouter, useRouterState, type ErrorComponentProps } from "@tanstack/react-router"
 import type { ReactNode } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Card, CardContent } from "@/components/ui/card"
+import { LoadingLayout, SkeletonCards, SkeletonRows } from "@/components/loading-layout"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"
@@ -15,41 +15,40 @@ export function PlatformTabs({ page, actions, tabsOnly }: { page: string; action
     activePath={parentPages.find(item => item.label === page)?.path} actions={actions} />
 }
 
-export function PlatformPageSkeleton({ page }: { page: string }) {
+export function PlatformPageSkeleton({ page }: { page: "Overview" | "Vendors" | "Plans" }) {
   return (
-    <section aria-label={`Loading ${page}`} className="space-y-4">
+    <section aria-label={`Loading ${page}`} className="flex flex-col gap-4">
       <PlatformTabs page={page} actions={<Skeleton aria-hidden="true" className="h-9 w-24 sm:h-7" />} />
       <span role="status" className="sr-only">Loading {page.toLowerCase()}…</span>
       {page === "Overview" ? (
-        <WorkspaceCardsSkeleton columns="grid-cols-2 lg:grid-cols-4" />
-      ) : (
-        <div aria-hidden="true" className="space-y-4">
-          {page === "Vendors" && <div className="flex flex-wrap gap-2">
-            <Skeleton className="h-9 w-full max-w-sm rounded-control sm:h-7" />
-            {[0, 1, 2].map(filter => <Skeleton key={filter} className="h-9 w-24 rounded-control sm:h-7" />)}
-          </div>}
-          <div className="divide-y rounded-lg border bg-card">
-            {[0, 1, 2, 3, 4].map(row => <div key={row} className="grid h-9 grid-cols-3 items-center gap-3 px-3">
-              <Skeleton className="h-3 w-3/4" />
-              <Skeleton className="h-3 w-1/2" />
-              <Skeleton className="h-3 w-2/3" />
-            </div>)}
+        <div aria-hidden="true" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 rounded-card border bg-card p-4">
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="h-3 w-2/3 max-w-64" />
+            <Skeleton className="h-7 w-24" />
           </div>
+          <SkeletonCards columns="grid-cols-2 lg:grid-cols-4" />
+          <SkeletonCards columns="lg:grid-cols-2" count={2} />
+        </div>
+      ) : (
+        <div aria-hidden="true" className="flex flex-col gap-3">
+          {page === "Vendors" && <SkeletonCards columns="grid-cols-2 lg:grid-cols-3" count={3} />}
+          <div className="flex flex-wrap gap-2">
+            <Skeleton className="h-9 w-full max-w-sm sm:h-7" />
+            <Skeleton className="h-9 w-24 sm:h-7" />
+          </div>
+          {page === "Vendors" && <div className="flex flex-wrap gap-2">
+            {[0, 1, 2].map(filter => <Skeleton key={filter} className="h-9 w-24 sm:h-7" />)}
+          </div>}
+          {page === "Plans" ? <SkeletonCards columns="sm:grid-cols-2 xl:grid-cols-3" count={3} /> : <SkeletonRows count={5} />}
         </div>
       )}
     </section>
   )
 }
 
-export function WorkspaceCardsSkeleton({ label, columns = "sm:grid-cols-2" }: { label?: string; columns?: string }) {
-  return <div role={label ? "status" : undefined} aria-label={label} className={`grid gap-3 ${columns}`}>
-    {[0, 1, 2, 3].map(index => <Card key={index} aria-hidden="true">
-      <CardContent className="space-y-3">
-        <Skeleton className="h-4 w-1/2" />
-        <Skeleton className="h-6 w-2/3" />
-      </CardContent>
-    </Card>)}
-  </div>
+export function WorkspaceCardsSkeleton({ label }: { label: string }) {
+  return <LoadingLayout label={label}><SkeletonCards /></LoadingLayout>
 }
 
 export function PlatformPageError({ error, reset, workspace = "platform" }: ErrorComponentProps & { workspace?: "platform" | "vendor" }) {

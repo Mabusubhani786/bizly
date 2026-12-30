@@ -117,7 +117,7 @@ function OfflineDevicePage() {
     }}>
       <BizlyIcon name="shield" className="offline-unlock-icon" />
       <Field><FieldLabel htmlFor="offline-unlock-pin">Offline PIN</FieldLabel>
-        <Input id="offline-unlock-pin" name="pin" type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{8}" required />
+        <Input id="offline-unlock-pin" placeholder="8-digit device PIN" name="pin" type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{8}" required />
       </Field>
       <Button type="submit" disabled={pending}>Unlock</Button>
     </form> : <p>Open the Cash workspace online to prepare this browser for offline sales.</p>}

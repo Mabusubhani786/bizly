@@ -1,5 +1,5 @@
 import { AuthPage } from "@/components/auth/auth-page"
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router"
+import { Outlet, createFileRoute, redirect, useMatch } from "@tanstack/react-router"
 import { isSessionLive } from "@/lib/session"
 
 export const Route = createFileRoute("/__authLayout")({
@@ -17,5 +17,6 @@ export const Route = createFileRoute("/__authLayout")({
 })
 
 function RouteComponent() {
-  return <AuthPage><Outlet /></AuthPage>
+  const platformSignIn = useMatch({ from: "/__authLayout/platform", shouldThrow: false, select: () => true })
+  return platformSignIn ? <Outlet /> : <AuthPage><Outlet /></AuthPage>
 }

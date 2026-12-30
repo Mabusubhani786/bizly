@@ -323,12 +323,20 @@ try {
   const failed = await check(200, "GET", `/platform/vendors/${vendor.uuid}`, undefined, admin.access_token);
   assert.equal(failed.database_status, "failed");
   assert.equal(failed.jobs.find((job: { kind: string }) => job.kind === "provision")?.status, "failed");
+  const activateVendor = { action: "activate", reason: "Approved by platform admin" };
+  const activationPath = `/platform/vendors/${vendor.uuid}/lifecycle`;
+  await check(401, "POST", activationPath, activateVendor);
+  await check(409, "POST", activationPath, activateVendor, admin.access_token);
   await catalog`drop role ${catalog(stored!.runtime_role)}`;
   await check(202, "POST", `/platform/vendors/${vendor.uuid}/retry`, undefined, admin.access_token);
   await processPlatformJob(worker);
   await processPlatformJob(worker);
   const ready = await check(200, "GET", `/platform/vendors/${vendor.uuid}`, undefined, admin.access_token);
   assert.equal(ready.database_status, "ready");
+  assert.deepEqual(ready.database_connection, {
+    database: stored!.database_name, role: stored!.runtime_role,
+    host: new URL(fixture).hostname, port: Number(new URL(fixture).port || 5432),
+  });
   assert.equal(ready.jobs.find((job: { kind: string }) => job.kind === "activation")?.attempts, 1);
   assert.equal(mail.length, 0);
   await processPlatformJob(worker, new Date(Date.now() + 62000));
@@ -336,12 +344,17 @@ try {
   const expiredToken = activationToken(mail[0]!.text);
   await parent.db.update(ownerActivations).set({ expires_at: new Date(Date.now() - 1000) }).where(eq(ownerActivations.token_hash, hashToken(expiredToken)));
   await check(400, "POST", "/auth/activate-owner", { token: expiredToken, password: ownerPassword });
+  const activated = await check(200, "POST", activationPath, activateVendor, admin.access_token);
+  assert.equal(activated.status, "active");
+  assert.equal(activated.history[0]?.action, "vendor.activate");
+  await check(409, "POST", activationPath, activateVendor, admin.access_token);
   await check(202, "POST", `/platform/vendors/${vendor.uuid}/invite`, undefined, admin.access_token);
   await processPlatformJob(worker);
   const token = activationToken(mail[1]!.text);
   assert.notEqual(token, expiredToken);
   await check(200, "POST", "/auth/activate-owner", { token, password: ownerPassword });
   await check(400, "POST", "/auth/activate-owner", { token, password: ownerPassword });
+  await check(409, "POST", `/platform/vendors/${vendor.uuid}/invite`, undefined, admin.access_token);
   const ownerCredentials = { customer_code: vendor.customer_code, email: vendorInput.owner_email, password: ownerPassword };
   const owner = await check(200, "POST", "/auth/sign-in", ownerCredentials);
   assert.equal(owner.vendor_id, vendor.uuid);

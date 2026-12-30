@@ -1,11 +1,12 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
-import { useState } from "react"
 import { SignInForm } from "@/components/auth/sign-in-form"
+import { SignInLoading, SignInPage } from "@/components/auth/sign-in-page"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Field, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { readPlatformAccount, signInPlatform } from "@/lib/api"
+
+const title = "Platform admin sign-in"
+const description = "Enter your credentials to access the admin console."
 
 export const Route = createFileRoute("/__authLayout/platform")({
   beforeLoad: async () => {
@@ -16,30 +17,28 @@ export const Route = createFileRoute("/__authLayout/platform")({
     if (session.account) throw redirect({ to: "/platform/overview" })
     return { checkFailed: session.checkFailed }
   },
+  pendingComponent: () => <SignInPage title={title} description={description}>
+    <SignInLoading label="Loading platform sign-in" />
+  </SignInPage>,
   component: PlatformSignIn,
 })
 
 function PlatformSignIn() {
   const navigate = useNavigate()
   const { checkFailed } = Route.useRouteContext()
-  const [setupCode, setSetupCode] = useState("")
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="font-display text-4xl leading-tight">Platform admin sign-in</h1>
-      {checkFailed && <p role="status" className="text-sm text-muted-foreground">We couldn’t verify your session. You can try signing in again.</p>}
-      <SignInForm extraFields={<Collapsible>
-        <CollapsibleTrigger render={<Button variant="link" size="sm" />}>Set up or recover a passkey</CollapsibleTrigger>
-        <CollapsibleContent>
-          <Field className="mt-2"><FieldLabel htmlFor="platform-passkey-setup">Administrator setup code</FieldLabel>
-            <Input id="platform-passkey-setup" type="password" autoComplete="off" maxLength={72}
-              value={setupCode} onChange={event => setSetupCode(event.target.value)} />
-          </Field>
-        </CollapsibleContent>
-      </Collapsible>} authenticate={async (identifier, password) => {
-        await signInPlatform(identifier, password, setupCode)
-        setSetupCode("")
-        await navigate({ to: "/platform/overview", replace: true })
-      }} />
-    </div>
+    <SignInPage title={title} description={description}
+      notice={checkFailed ? "We couldn’t verify your session. You can try signing in again." : undefined}>
+      <Collapsible>
+        <SignInForm passwordAction={<CollapsibleTrigger className="sign-in-password-action" render={<Button variant="link" size="sm" />}>Forgot password?</CollapsibleTrigger>}
+          extraFields={<CollapsibleContent className="sign-in-help">
+            <p>Contact your deployment administrator to reset your platform password.</p>
+          </CollapsibleContent>}
+          authenticate={async (identifier, password) => {
+            await signInPlatform(identifier, password)
+            await navigate({ to: "/platform/overview", replace: true })
+          }} />
+      </Collapsible>
+    </SignInPage>
   )
 }

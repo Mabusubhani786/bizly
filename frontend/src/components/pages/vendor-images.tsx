@@ -4,8 +4,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { WorkspaceCombobox } from "@/components/workspace-combobox"
-import { Skeleton } from "@/components/ui/skeleton"
+import { WorkspaceCombobox, WorkspaceSelect } from "@/components/workspace-combobox"
+import { LoadingLayout, SkeletonRows } from "@/components/loading-layout"
 import { ApiError, type PageInfo } from "@/lib/api"
 import { WorkspacePagination } from "@/components/workspace-pagination"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
@@ -83,7 +83,7 @@ export function VendorImages({ load, upload, sign, targets, onUploaded }: {
       <FieldGroup className="gap-3">
         <Field>
           <FieldLabel htmlFor={id + "-kind"}>Image type</FieldLabel>
-          <WorkspaceCombobox id={id + "-kind"} value={kind} disabled={busy} onValueChange={value => {
+          <WorkspaceSelect id={id + "-kind"} placeholder="Choose an image type" value={kind} disabled={busy} onValueChange={value => {
             if (!value) return
             setKind(value as VendorImageKind)
             setEntity("")
@@ -100,7 +100,7 @@ export function VendorImages({ load, upload, sign, targets, onUploaded }: {
         </Field>}
         {!!product?.categories.length && <Field>
           <FieldLabel htmlFor={id + "-category"}>Product category</FieldLabel>
-          <WorkspaceCombobox key={entity} id={id + "-category"} name="category" disabled={busy} defaultValue={String(product.categories[0]?.id)}
+          <WorkspaceCombobox key={entity} id={id + "-category"} placeholder="Choose a product category" name="category" disabled={busy} defaultValue={String(product.categories[0]?.id)}
             options={product.categories.map(category => ({ value: String(category.id), label: category.name }))} />
         </Field>}
         <Field>
@@ -117,7 +117,7 @@ export function VendorImages({ load, upload, sign, targets, onUploaded }: {
       </li>)}
     </ul> : images ? <Empty><EmptyHeader><EmptyDescription>No images on this page.</EmptyDescription></EmptyHeader></Empty> : error ? (
       <Button className="self-start" variant="outline" onClick={() => { setError(""); setVersion(value => value + 1) }}>Retry loading images</Button>
-    ) : <Skeleton className="h-10" />}
+    ) : <LoadingLayout label="Loading images"><SkeletonRows count={2} /></LoadingLayout>}
     <WorkspacePagination pagination={pagination} pageParameter="imagePage" onPageChange={setPage} />
   </div>
 }

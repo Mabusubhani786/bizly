@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
 import {
   ownerActivations, plans, platformAuditEvents, platformHealth, platformJobs, subscriptionPayments,
-  vendorDeletionRequests, vendorOwners, vendors, type OrganizationDetails,
+  vendorDatabaseCredentials, vendorDeletionRequests, vendorOwners, vendors, type OrganizationDetails,
 } from "../../drizzle/parent/schema.ts";
 import { users } from "../../drizzle/schema.ts";
 import { locations } from "../../drizzle/workflow-schema.ts";
@@ -11,7 +11,7 @@ import { hashToken } from "../helper/token.helper.ts";
 import { ClusterConnections, vendorDatabaseName, vendorRuntimeRole } from "./database-address.ts";
 import { newOrganizationCode } from "./tenant-provisioning.ts";
 import { storedVendorConnection } from "./vendor-credentials.ts";
-import { changeVendorStatus } from "./vendor-lifecycle.ts";
+import { canInviteVendorOwner, changeVendorStatus, ownerInvitationAccepted, type VendorLifecycleAction } from "./vendor-lifecycle.ts";
 import { lockVendorMutation } from "./vendor-policy.ts";
 import { withVendorDatabase, type ParentDb } from "./workflow-connections.ts";
 import { storeVendorImage, type readVendorLogoUpload } from "./vendor-images.ts";
@@ -67,11 +67,21 @@ export async function listPlatformVendors(db: ParentDb, input: PageRequest & { s
 export async function platformVendorDetail(db: ParentDb, uuid: string) {
   const [vendor] = await vendorDirectory(db).where(eq(vendors.uuid, uuid));
   if (!vendor) throw new RequestError("Vendor not found.", 404);
-  const [target] = await db.select({ id: vendors.id }).from(vendors).where(eq(vendors.uuid, uuid));
+  const [target] = await db.select({
+    id: vendors.id, database: vendors.database_name, role: vendors.runtime_role,
+    connection: sql<string | null>`to_jsonb(${vendorDatabaseCredentials})->>'connection_url'`,
+  }).from(vendors).leftJoin(vendorDatabaseCredentials, eq(vendorDatabaseCredentials.vendor_id, vendors.id))
+    .where(eq(vendors.uuid, uuid));
+  const endpoint = target?.connection && URL.canParse(target.connection) ? new URL(target.connection) : null;
+  const database_connection = target ? {
+    database: target.database, role: target.role, host: endpoint?.hostname ?? null,
+    port: endpoint ? Number(endpoint.port || 5432) : null,
+  } : null;
   const [owner] = await db.select({ uuid: vendorOwners.uuid }).from(vendorOwners).where(eq(vendorOwners.vendor_id, target!.id));
   const [activation] = owner ? await db.select({ expires_at: ownerActivations.expires_at, consumed_at: ownerActivations.consumed_at })
     .from(ownerActivations).where(eq(ownerActivations.owner_id, owner.uuid)).orderBy(desc(ownerActivations.id)).limit(1) : [];
-  const jobs = await db.select({ kind: platformJobs.kind, status: platformJobs.status, attempts: platformJobs.attempts, failure: platformJobs.failure })
+  const jobs = await db.select({ kind: platformJobs.kind, status: platformJobs.status, attempts: platformJobs.attempts,
+    failure: platformJobs.failure, updated_time: platformJobs.updated_time })
     .from(platformJobs).where(eq(platformJobs.vendor_id, target!.id)).orderBy(desc(platformJobs.id)).limit(25);
   const payments = await db.select({
     id: subscriptionPayments.id, reference: subscriptionPayments.reference, amount_minor: subscriptionPayments.amount_minor,
@@ -82,7 +92,7 @@ export async function platformVendorDetail(db: ParentDb, uuid: string) {
     .from(platformAuditEvents).where(eq(platformAuditEvents.vendor_uuid, uuid)).orderBy(desc(platformAuditEvents.id)).limit(50);
   const [deletion_request] = await db.select({ reason: vendorDeletionRequests.reason, created_time: vendorDeletionRequests.created_time })
     .from(vendorDeletionRequests).where(and(eq(vendorDeletionRequests.vendor_id, target!.id), isNull(vendorDeletionRequests.resolved_at)));
-  return { ...vendor, activation: activation ?? null, jobs, payments, history, deletion_request: deletion_request ?? null };
+  return { ...vendor, database_connection, activation: activation ?? null, jobs, payments, history, deletion_request: deletion_request ?? null };
 }
 
 export async function reservePlatformVendor(
@@ -148,11 +158,12 @@ export async function retryPlatformProvisioning(db: ParentDb, actor: string, uui
 
 export async function resendPlatformActivation(db: ParentDb, actor: string, uuid: string) {
   const vendor = await findVendor(db, uuid);
-  if (vendor.status !== "pending" || vendor.database_status !== "ready") throw new RequestError("Activation requires a ready pending vendor.", 409);
   await db.transaction(async tx => {
     await lockVendorMutation(tx, vendor.organization_code);
     const current = await findVendor(tx, uuid);
-    if (current.status !== "pending" || current.database_status !== "ready") throw new RequestError("Vendor is no longer pending.", 409);
+    if (!canInviteVendorOwner(current) || await ownerInvitationAccepted(tx, current.id)) {
+      throw new RequestError("The vendor owner cannot be invited in the current state.", 409);
+    }
     await tx.update(platformJobs).set({ status: "cancelled", payload: {}, updated_by: actor })
       .where(and(eq(platformJobs.vendor_id, current.id), eq(platformJobs.kind, "activation"), ne(platformJobs.status, "done")));
     await enqueuePlatformJob(tx, { key: "activation:resend:" + crypto.randomUUID(), kind: "activation", vendor_id: current.id, created_by: actor });
@@ -161,13 +172,14 @@ export async function resendPlatformActivation(db: ParentDb, actor: string, uuid
   return platformVendorDetail(db, uuid);
 }
 
-export async function platformLifecycle(db: ParentDb, actor: string, uuid: string, action: "suspend" | "resume" | "delete" | "restore", reason: string, confirmation?: string, now = new Date()) {
+export async function platformLifecycle(db: ParentDb, actor: string, uuid: string, action: VendorLifecycleAction, reason: string, confirmation?: string, now = new Date()) {
   const vendor = await findVendor(db, uuid);
   if (action === "delete" && confirmation !== vendor.business_name) throw new RequestError("Enter the vendor business name to confirm deletion.");
   await changeVendorStatus(db, uuid, actor, action, reason, now, async (tx, target, state) => {
-    const event = crypto.randomUUID();
-    await enqueuePlatformJob(tx, { key: "notice:" + event, kind: "notice", vendor_id: target.id, payload: { notice: action }, created_by: actor });
     await audit(tx, actor, "vendor." + action, uuid, { from: target.status, to: state, reason });
+    if (action !== "activate") {
+      await enqueuePlatformJob(tx, { key: "notice:" + crypto.randomUUID(), kind: "notice", vendor_id: target.id, payload: { notice: action }, created_by: actor });
+    }
     if (action === "delete") {
       await tx.update(vendorDeletionRequests).set({ resolved_at: now })
         .where(and(eq(vendorDeletionRequests.vendor_id, target.id), isNull(vendorDeletionRequests.resolved_at)));

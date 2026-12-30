@@ -74,10 +74,12 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
       const color = (token: string) => styles.getPropertyValue(token).trim()
       const palette = ["--color-current", "--color-prior", "--chart-3", "--chart-4", "--chart-5"].map(color)
       const muted = color("--muted-foreground")
+      const smallFont = Number.parseFloat(styles.getPropertyValue("--app-font-small"))
+      const bodyFont = Number.parseFloat(styles.getPropertyValue("--app-font-body"))
       const tooltip: TooltipComponentOption = {
         trigger: "item", renderMode: "richText", confine: true,
         backgroundColor: color("--popover"), borderColor: color("--border"),
-        textStyle: { color: color("--popover-foreground"), fontFamily: styles.fontFamily },
+        textStyle: { color: color("--popover-foreground"), fontFamily: styles.fontFamily, fontSize: bodyFont },
         valueFormatter: value => typeof value === "number" ? format(value) : "",
       }
       const series = (data: number[], name: string, colorValue: string | undefined): LineSeriesOption | BarSeriesOption =>
@@ -87,8 +89,8 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
           : { name, type: "bar", data, barMaxWidth: 22, itemStyle: { borderRadius: 4, color: colorValue } }
       const option: Option = kind === "trend" ? {
         grid: { left: 8, right: 14, top: 14, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" },
-        xAxis: { type: "category", data: rows.map(row => row.label), axisLabel: { color: muted, hideOverlap: true, fontSize: 10 } },
-        yAxis: { type: "value", min: 0, axisLabel: { color: muted, hideOverlap: true, fontSize: 10, formatter: (value: number) => format(value) },
+        xAxis: { type: "category", data: rows.map(row => row.label), axisLabel: { color: muted, hideOverlap: true, fontSize: smallFont } },
+        yAxis: { type: "value", min: 0, axisLabel: { color: muted, hideOverlap: true, fontSize: smallFont, formatter: (value: number) => format(value) },
           splitLine: { lineStyle: { color: color("--border") } } },
         series: [
           ...(currentVisible ? [series(rows.map(row => row.value), "Current period", palette[0])] : []),
@@ -114,7 +116,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
           data: rows.map(row => ({ name: row.label, value: row.value })),
         }],
       }
-      instance.setOption({ ...option, tooltip, textStyle: { fontFamily: styles.fontFamily }, color: palette, animation: false }, { notMerge: true })
+      instance.setOption({ ...option, tooltip, textStyle: { fontFamily: styles.fontFamily, fontSize: bodyFont }, color: palette, animation: false }, { notMerge: true })
       instance.off("click")
       instance.off("mouseover")
       instance.off("mouseout")
@@ -149,7 +151,7 @@ export function DashboardChart({ label, rows, kind = "bar", format = formatCount
         <strong>{format(kind === "trend" && !currentVisible ? focused?.prior ?? priorTotal : focused?.value ?? total)}</strong>
         {hasPrior && currentVisible && priorVisible && <span className="text-xs text-muted-foreground">Prior period {format(focused?.prior ?? priorTotal)}</span>}
       </div>
-      {kind === "trend" && <ToggleGroup value={[view]} aria-label="Chart view" className="chart-switch" onValueChange={values => {
+      {kind === "trend" && <ToggleGroup value={[view]} aria-label="Chart view" size="sm" className="chart-switch" onValueChange={values => {
         if (values[0] === "line" || values[0] === "bar") setView(values[0])
       }}>
         <ToggleGroupItem value="line"><BizlyIcon name="trend" />Line</ToggleGroupItem><ToggleGroupItem value="bar"><BizlyIcon name="columns" />Columns</ToggleGroupItem>
